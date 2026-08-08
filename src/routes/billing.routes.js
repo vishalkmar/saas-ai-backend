@@ -13,7 +13,7 @@ import {
   resumeSubscriptionSchema,
 } from '../schemas/subscription.schemas.js';
 import { getCreditBalance, listCreditEntries } from '../services/credit.service.js';
-import { getInvoice, issuePaymentLink } from '../services/invoice.service.js';
+import { getInvoice, issuePaymentLink, renderInvoiceDocument } from '../services/invoice.service.js';
 import { calculateOverage } from '../services/overage.service.js';
 import {
   cancelSubscription,
@@ -66,6 +66,36 @@ router.get(
     const invoice = await getInvoice(req.params.id);
     assertOwnInvoice(invoice, req.auth.tenantId);
     res.json({ data: present(invoice) });
+  }),
+);
+
+/**
+ * The customer's own invoice PDF (module 9.02).
+ *
+ * `assertOwnInvoice` below is **load-bearing, not belt-and-braces**:
+ * `renderInvoiceDocument` runs under `runAsSystem`, so the tenant isolation
+ * layer is not filtering this call. Without the check, a customer who guesses
+ * an invoice id downloads another company's invoice — complete with their
+ * legal name, address, GSTIN and what they pay.
+ */
+router.get(
+  '/invoices/:id/pdf',
+  validate({ params: invoiceIdParam }),
+  asyncHandler(async (req, res) => {
+    const invoice = await getInvoice(req.params.id);
+    assertOwnInvoice(invoice, req.auth.tenantId);
+
+    const { buffer, filename } = await renderInvoiceDocument(req.params.id);
+
+    res.setHeader('Content-Type', 'application/pdf');
+    // Without nosniff a browser may decide a malformed PDF is HTML and render
+    // it in our origin, turning a document endpoint into stored XSS.
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader(
+      'Content-Disposition',
+      `${req.query.download === 'true' ? 'attachment' : 'inline'}; filename="${filename}"`,
+    );
+    res.send(buffer);
   }),
 );
 

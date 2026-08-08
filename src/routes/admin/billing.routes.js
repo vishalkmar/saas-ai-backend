@@ -1,6 +1,7 @@
 import { Router } from 'express';
 
 import { asyncHandler } from '../../lib/async-handler.js';
+import { csvMoney, toCsv } from '../../lib/csv.js';
 import { identify, requireAdmin } from '../../middleware/authenticate.middleware.js';
 import { requireAdminRole } from '../../middleware/authorize.middleware.js';
 import { validate } from '../../middleware/validate.middleware.js';
@@ -13,6 +14,7 @@ import {
   refundSchema,
   voidInvoiceSchema,
 } from '../../schemas/billing.schemas.js';
+import { exportInvoicesQuerySchema } from '../../schemas/revenue.schemas.js';
 import {
   refundPayment,
   runDunningSweep,
@@ -21,11 +23,13 @@ import {
 } from '../../services/billing.service.js';
 import {
   createInvoice,
+  exportInvoices,
   getInvoice,
   issuePaymentLink,
   listInvoices,
   markOverdueInvoices,
   recordManualPayment,
+  renderInvoiceDocument,
   voidInvoice,
 } from '../../services/invoice.service.js';
 
@@ -96,6 +100,67 @@ router.get(
   }),
 );
 
+/**
+ * CSV export (module 9.03). Declared before `/invoices/:id` — Express matches
+ * in order, and a literal path after a parameterised one is unreachable.
+ *
+ * One row per invoice, with the latest gateway reference on it: that reference
+ * is what ends a "we paid this" conversation, and having to open each invoice
+ * to find it defeats the point of an export.
+ */
+router.get(
+  '/invoices/export',
+  canRead,
+  validate({ query: exportInvoicesQuerySchema }),
+  asyncHandler(async (req, res) => {
+    const invoices = await exportInvoices(req.query);
+
+    const csv = toCsv(
+      [
+        { label: 'Invoice number', map: (i) => i.number },
+        { label: 'Status', map: (i) => i.status },
+        { label: 'Type', map: (i) => i.type },
+        { label: 'Customer', map: (i) => i.tenant?.name },
+        { label: 'Customer slug', map: (i) => i.tenant?.slug },
+        { label: 'Customer GSTIN', map: (i) => i.tenant?.gstin },
+        { label: 'Currency', map: (i) => i.currency },
+        { label: 'Subtotal', map: (i) => csvMoney(i.subtotalMinor) },
+        { label: 'Discount', map: (i) => csvMoney(i.discountMinor) },
+        { label: 'Tax', map: (i) => csvMoney(i.taxMinor) },
+        { label: 'Tax rate %', map: (i) => ((i.taxRateBps ?? 0) / 100).toFixed(2) },
+        { label: 'Total', map: (i) => csvMoney(i.totalMinor) },
+        { label: 'Paid', map: (i) => csvMoney(i.amountPaidMinor) },
+        { label: 'Outstanding', map: (i) => csvMoney(i.totalMinor - i.amountPaidMinor) },
+        { label: 'Issued', map: (i) => isoDate(i.issuedAt) },
+        { label: 'Due', map: (i) => isoDate(i.dueAt) },
+        { label: 'Paid on', map: (i) => isoDate(i.paidAt) },
+        { label: 'Period start', map: (i) => isoDate(i.periodStart) },
+        { label: 'Period end', map: (i) => isoDate(i.periodEnd) },
+        { label: 'Gateway', map: (i) => i.payments[0]?.gateway },
+        { label: 'Payment reference', map: (i) => i.payments[0]?.gatewayPaymentId },
+        { label: 'Method', map: (i) => i.payments[0]?.method },
+      ],
+      invoices,
+    );
+
+    const stamp = new Date().toISOString().slice(0, 10);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="invoices-${stamp}.csv"`);
+    res.send(csv);
+  }),
+);
+
+/** The PDF, rendered on demand — see `renderInvoiceDocument` for why. */
+router.get(
+  '/invoices/:id/pdf',
+  canRead,
+  validate({ params: invoiceIdParam }),
+  asyncHandler(async (req, res) => {
+    const { buffer, filename } = await renderInvoiceDocument(req.params.id);
+    sendPdf(res, buffer, filename, req.query.download === 'true');
+  }),
+);
+
 router.post(
   '/invoices',
   canMoveMoney,
@@ -154,5 +219,23 @@ router.post(
     });
   }),
 );
+
+/**
+ * `inline` opens in the browser's viewer, `attachment` downloads.
+ *
+ * `X-Content-Type-Options: nosniff` matters here specifically: without it a
+ * browser may sniff the bytes, decide a malformed PDF is HTML, and render it in
+ * our origin — turning a document endpoint into stored XSS.
+ */
+function sendPdf(res, buffer, filename, download) {
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Content-Disposition', `${download ? 'attachment' : 'inline'}; filename="${filename}"`);
+  res.send(buffer);
+}
+
+function isoDate(value) {
+  return value ? new Date(value).toISOString().slice(0, 10) : '';
+}
 
 export default router;

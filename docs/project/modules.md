@@ -147,16 +147,16 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done · `[!]` blocked (r
 
 ## Phase 9 — Invoicing & Revenue Dashboard
 
-- [ ] 9.01 Invoice PDF generation (line items, tax, Cashfree reference)
-- [ ] 9.02 Tenant-facing invoice list + download
-- [ ] 9.03 Admin Payments & Invoices screen with search/filter/export
-- [ ] 9.04 MRR/ARR calculation service
-- [ ] 9.05 Churn rate calculation service
-- [ ] 9.06 Plan-mix + cohort revenue breakdown
-- [ ] 9.07 Revenue Dashboard charts (trend, plan mix, churn)
-- [ ] 9.08 Cost-vs-revenue margin view (ties to Phase 29)
-- [ ] 9.09 Tests for revenue calculation accuracy on seeded data
-- [ ] 9.10 Metric definitions in `docs/metrics.md`
+- [x] 9.01 Invoice PDF generation (line items, tax, Cashfree reference)
+- [x] 9.02 Tenant-facing invoice list + download
+- [x] 9.03 Admin Payments & Invoices screen with search/filter/export
+- [x] 9.04 MRR/ARR calculation service
+- [x] 9.05 Churn rate calculation service
+- [x] 9.06 Plan-mix + cohort revenue breakdown
+- [x] 9.07 Revenue Dashboard charts (trend, plan mix, churn)
+- [~] 9.08 Cost-vs-revenue margin view (ties to Phase 29) — _built and wired; reports costDataAvailable:false until Phase 29 writes UsageRecord.costMinor_
+- [x] 9.09 Tests for revenue calculation accuracy on seeded data
+- [x] 9.10 Metric definitions in `docs/metrics.md`
 
 ## Phase 10 — Email Notification System
 

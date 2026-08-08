@@ -899,6 +899,11 @@ model Tenant {
   state            String?
   postalCode       String?      @map("postal_code")
   country          String       @default("IN") @db.Char(2)
+  /// GST registration number (Phase 9). Needed on the invoice before a business
+  /// customer can claim input tax credit, and it decides the tax split: a
+  /// recipient in the supplier's own state is charged CGST+SGST, one in another
+  /// state is charged IGST.
+  gstin            String?
   taxId            String?      @map("tax_id")
   timezone         String       @default("Asia/Kolkata")
   logoUrl          String?      @map("logo_url")

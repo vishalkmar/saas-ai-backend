@@ -1,4 +1,7 @@
+import { company, missingInvoiceFields } from '../config/company.js';
 import { ConflictError, InvalidStateError, NotFoundError } from '../lib/errors.js';
+import { classifySupply, splitTax } from '../lib/gst.js';
+import { renderInvoicePdf } from '../lib/invoice-pdf.js';
 import { createLogger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
@@ -544,6 +547,120 @@ export async function getInvoice(id) {
   );
   if (!invoice) throw new NotFoundError('Invoice');
   return invoice;
+}
+
+/**
+ * Every invoice matching a filter, flattened for a spreadsheet (module 9.03).
+ *
+ * Takes the **same filters as `listInvoices`** so what you export is exactly
+ * what you were looking at. An export that quietly ignores the active filter is
+ * how a finance team reconciles the wrong rows and only finds out at year end.
+ *
+ * Not paginated, but hard-capped by `limit`: this is a report, and a report
+ * that stops at page one is worse than no report.
+ */
+export async function exportInvoices(query) {
+  /** @type {import('@prisma/client').Prisma.InvoiceWhereInput} */
+  const where = {};
+  if (query.tenantId) where.tenantId = query.tenantId;
+  if (query.status) where.status = query.status;
+  if (query.type) where.type = query.type;
+  if (query.q) {
+    where.OR = [
+      { number: { contains: query.q, mode: 'insensitive' } },
+      { tenant: { name: { contains: query.q, mode: 'insensitive' } } },
+    ];
+  }
+  if (query.issuedFrom || query.issuedTo) {
+    where.issuedAt = {
+      ...(query.issuedFrom ? { gte: query.issuedFrom } : {}),
+      ...(query.issuedTo ? { lte: query.issuedTo } : {}),
+    };
+  }
+
+  return runAsSystem('export invoices across tenants', () =>
+    prisma.invoice.findMany({
+      where,
+      orderBy: { issuedAt: 'desc' },
+      take: query.limit,
+      include: {
+        tenant: { select: { name: true, slug: true, gstin: true } },
+        payments: {
+          where: { status: 'SUCCESS' },
+          orderBy: { processedAt: 'desc' },
+          take: 1,
+          select: { gatewayPaymentId: true, gateway: true, method: true, processedAt: true },
+        },
+      },
+    }),
+  );
+}
+
+/**
+ * Render an invoice as a PDF (module 9.01).
+ *
+ * ## Rendered on demand, never stored
+ *
+ * Unlike a contract — where the signed document *is* the artefact and must be
+ * byte-stable forever — an invoice PDF is a **view** of a row that is already
+ * immutable in the parts that matter. Amounts, lines and tax never change after
+ * issue; only status and payments do. Rendering on demand means a customer who
+ * downloads after paying sees PAID with the gateway reference on it, instead of
+ * a stale file from before the payment landed.
+ *
+ * The cost is that a re-render picks up a since-changed billing address. That
+ * matters for statutory archival, which is Phase 30's problem and needs a real
+ * immutable store rather than a file written here.
+ *
+ * ## The tax split
+ *
+ * `taxMinor` is **not** recomputed — it is divided. The invoice's tax was
+ * calculated and stored when it was raised, and recomputing from the rate could
+ * land a paise away and make the PDF disagree with the database.
+ *
+ * @param {string} id
+ * @returns {Promise<{buffer: Buffer, filename: string, invoice: object}>}
+ */
+export async function renderInvoiceDocument(id) {
+  const invoice = await getInvoice(id);
+
+  const tenant = await runAsSystem('load the bill-to party', () =>
+    prisma.tenant.findUnique({ where: { id: invoice.tenantId } }),
+  );
+  if (!tenant) throw new NotFoundError('Tenant');
+
+  const supply = classifySupply({
+    supplierStateCode: company.stateCode,
+    recipientGstin: tenant.gstin,
+    recipientStateCode: null,
+    recipientCountry: tenant.country,
+  });
+
+  const tax = splitTax({
+    taxMinor: invoice.taxMinor,
+    taxRateBps: invoice.taxRateBps ?? DEFAULT_TAX_RATE_BPS,
+    kind: supply.kind,
+  });
+
+  const missingFields = missingInvoiceFields();
+
+  const buffer = await renderInvoicePdf({
+    invoice,
+    tenant,
+    company,
+    supply,
+    tax,
+    missingFields,
+  });
+
+  if (missingFields.length > 0) {
+    log.warn(
+      { invoice: invoice.number, missingFields },
+      'Rendered as PROFORMA — supplier GST details are not configured',
+    );
+  }
+
+  return { buffer, filename: `${invoice.number}.pdf`, invoice };
 }
 
 export async function listInvoices(query) {

@@ -142,13 +142,14 @@ Two settings that must be deliberate in production:
 | 6     | Tenant provisioning & activation  | ✅ done        |
 | 7     | Billing core — Cashfree           | ✅ done        |
 | 8     | Subscription lifecycle            | ✅ done        |
-| 9     | Invoicing & revenue dashboard     | ⬜ next        |
-| 10–32 | See `docs/project/modules.md`     | ⬜ not started |
+| 9     | Invoicing & revenue dashboard     | ✅ done        |
+| 10    | Email notification system         | ⬜ next        |
+| 11–32 | See `docs/project/modules.md`     | ⬜ not started |
 
 ¹ Cloudinary (Phase 13) and Cloudflare (Phase 30) are still unprovisioned and marked `[!]` in
 `docs/project/modules.md`.
 
-Current test count: **326**.
+Current test count: **396**.
 
 ---
 

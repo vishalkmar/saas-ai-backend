@@ -4,6 +4,7 @@ import adminBillingRoutes from './admin/billing.routes.js';
 import adminContractRoutes from './admin/contracts.routes.js';
 import adminLeadRoutes from './admin/leads.routes.js';
 import adminPlanRoutes from './admin/plans.routes.js';
+import adminRevenueRoutes from './admin/revenue.routes.js';
 import adminSubscriptionRoutes from './admin/subscriptions.routes.js';
 import adminTenantRoutes from './admin/tenants.routes.js';
 import apiKeyRoutes from './api-keys.routes.js';
@@ -73,6 +74,9 @@ router.use('/admin/billing', adminBillingRoutes);
 
 // Phase 8
 router.use('/admin/subscriptions', adminSubscriptionRoutes);
+
+// Phase 9
+router.use('/admin/revenue', adminRevenueRoutes);
 
 router.get('/', (req, res) => {
   res.json({
