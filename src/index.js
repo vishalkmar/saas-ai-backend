@@ -36,7 +36,9 @@ async function main() {
 
   const app = createApp();
   const server = app.listen(env.PORT, () => {
-    logger.info({ port: env.PORT, env: env.NODE_ENV }, `API listening on ${env.API_PUBLIC_URL}`);
+    // `env` is already on the logger's base object — repeating it here emitted
+    // a duplicate JSON key, which aggregators resolve arbitrarily.
+    logger.info({ port: env.PORT, publicUrl: env.API_PUBLIC_URL }, `API listening on port ${env.PORT}`);
   });
 
   let shuttingDown = false;
