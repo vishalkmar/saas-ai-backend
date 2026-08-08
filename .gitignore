@@ -1,0 +1,39 @@
+# dependencies
+node_modules/
+.pnp/
+.pnp.js
+
+# env / secrets — NEVER commit
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# generated Prisma client (rebuilt by `postinstall`)
+src/generated/
+prisma/*.db
+prisma/*.db-journal
+
+# uploaded and generated files — customer data, not source
+storage/
+!storage/.gitkeep
+
+# coverage / caches
+coverage/
+.eslintcache
+
+# logs
+logs/
+*.log
+npm-debug.log*
+
+# editors / os
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# scratch
+tmp/

@@ -1,0 +1,75 @@
+# Lint, test and migrate on every PR.
+#
+# This repo deploys on its own, so CI covers only the API. The web app has its
+# own workflow in its own repository.
+
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Lint, test
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        # pgvector's image, not stock postgres: the schema declares the `vector`
+        # extension (Phase 17) and stock postgres cannot create it.
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: saas_system_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/saas_system_test?schema=public
+      DIRECT_URL: postgresql://postgres:postgres@localhost:5432/saas_system_test?schema=public
+      TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/saas_system_test?schema=public
+      # The suite must never reach a third party. tests/setup.js blanks these
+      # anyway; setting them here means a CI run cannot inherit them either.
+      CASHFREE_APP_ID: ''
+      CASHFREE_SECRET_KEY: ''
+      BREVO_API_KEY: ''
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20.x'
+          cache: npm
+
+      # `postinstall` generates the Prisma client, so there is no separate
+      # generate step to forget.
+      - run: npm ci
+
+      - name: Validate schema
+        run: npx prisma validate
+
+      - name: Apply migrations
+        run: npx prisma migrate deploy
+
+      - run: npm run lint
+
+      - run: npm run format:check
+
+      - run: npm test
+
+      - name: Audit dependencies
+        # Advisory until Phase 30 turns the security gate on for real.
+        run: npm audit --audit-level=high || true

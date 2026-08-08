@@ -1,0 +1,215 @@
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import dotenv from 'dotenv';
+import { z } from 'zod';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const backendRoot = path.resolve(here, '../..');
+
+// Load `.env.<NODE_ENV>` first (if present) then `.env` as the fallback.
+// dotenv never overwrites an already-set variable, so real process env — what
+// the deploy platform injects — always wins over any file on disk.
+const nodeEnv = process.env.NODE_ENV ?? 'development';
+for (const file of [`.env.${nodeEnv}`, '.env']) {
+  const candidate = path.join(backendRoot, file);
+  if (existsSync(candidate)) dotenv.config({ path: candidate });
+}
+
+const bool = (defaultValue) =>
+  z
+    .enum(['true', 'false', '1', '0'])
+    .default(defaultValue)
+    .transform((v) => v === 'true' || v === '1');
+
+const port = z.coerce.number().int().min(1).max(65535);
+
+/**
+ * Only variables that Phase 0–1 actually needs are `required` today. Each later
+ * phase moves its own keys from the "optional" block into a required group as
+ * that phase lands — a missing Cashfree key must fail the boot of a build that
+ * charges cards, but must not block Phase 1 development.
+ */
+const schema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'staging', 'production']).default('development'),
+  PORT: port.default(4000),
+  LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
+
+  // --- required from Phase 1 -------------------------------------------------
+  DATABASE_URL: z.string().url({ message: 'DATABASE_URL must be a valid Postgres connection URL' }),
+  /// Unpooled endpoint. Prisma Migrate needs it because DDL and advisory locks
+  /// do not survive PgBouncer. Optional for a plain (non-pooled) Postgres.
+  DIRECT_URL: z.string().url().optional(),
+  TEST_DATABASE_URL: z.string().url().optional(),
+  /// Apply pending migrations at boot, so deploying is just starting the
+  /// server. On by default: a schema that can drift from the code it ships
+  /// with is a bug waiting for its first request. Turn it off only where
+  /// migrations are genuinely run by something else.
+  AUTO_MIGRATE: bool('true'),
+
+  // --- public URLs -----------------------------------------------------------
+  API_PUBLIC_URL: z.string().url().default('http://localhost:4000'),
+  APP_PUBLIC_URL: z.string().url().default('http://localhost:5173'),
+  /// Comma-separated list of browser origins allowed to call the API.
+  CORS_ORIGINS: z
+    .string()
+    .default('http://localhost:5173')
+    .transform((v) =>
+      v
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean),
+    ),
+
+  // --- rate limiting ---------------------------------------------------------
+  RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60_000),
+  RATE_LIMIT_MAX: z.coerce.number().int().positive().default(300),
+
+  // --- observability ---------------------------------------------------------
+  SENTRY_DSN: z.string().url().optional(),
+  SENTRY_TRACES_SAMPLE_RATE: z.coerce.number().min(0).max(1).default(0.1),
+  TRUST_PROXY: bool('false'),
+
+  // --- Phase 2: auth (required from Phase 2 onwards) -------------------------
+  // 32 chars is the floor, not a recommendation — generate 48 random bytes.
+  JWT_ACCESS_SECRET: z.string().min(32, 'JWT_ACCESS_SECRET must be at least 32 characters'),
+  JWT_REFRESH_SECRET: z.string().min(32, 'JWT_REFRESH_SECRET must be at least 32 characters'),
+  ACCESS_TOKEN_TTL: z.string().default('15m'),
+  REFRESH_TOKEN_TTL: z.string().default('30d'),
+  /// Mixed into API-key hashes so a leaked database alone cannot forge a key.
+  API_KEY_PEPPER: z.string().min(16, 'API_KEY_PEPPER must be at least 16 characters'),
+  PASSWORD_RESET_TTL_MIN: z.coerce.number().int().positive().default(30),
+  LOGIN_MAX_ATTEMPTS: z.coerce.number().int().positive().default(8),
+  LOGIN_LOCKOUT_MIN: z.coerce.number().int().positive().default(15),
+
+  // --- Phase 7: payments -----------------------------------------------------
+  CASHFREE_APP_ID: z.string().optional(),
+  CASHFREE_SECRET_KEY: z.string().optional(),
+  CASHFREE_ENV: z.enum(['sandbox', 'production']).default('sandbox'),
+  CASHFREE_API_URL: z.string().url().default('https://sandbox.cashfree.com/pg'),
+  CASHFREE_API_VERSION: z.string().default('2023-08-01'),
+  CASHFREE_WEBHOOK_SECRET: z.string().optional(),
+
+  // --- Phase 8: subscription lifecycle + scheduler ---------------------------
+  /// Off by default, and deliberately so. These jobs raise invoices, charge
+  /// cards and suspend customers; a developer running the API against a shared
+  /// database must not start doing that by accident. Enable on exactly **one**
+  /// deployment — with REDIS_URL set, so the distributed lock exists.
+  SCHEDULER_ENABLED: bool('false'),
+  /// Billing dates are business dates. Running "the 1st of the month" in UTC
+  /// when the business operates in IST bills a day early for half the year.
+  SCHEDULER_TIMEZONE: z.string().default('Asia/Kolkata'),
+  /// How long after a trial ends before the first real charge is attempted.
+  TRIAL_GRACE_DAYS: z.coerce.number().int().min(0).max(30).default(0),
+  /// Lead time on the "your subscription renews soon" email.
+  RENEWAL_REMINDER_DAYS: z.coerce.number().int().min(1).max(30).default(7),
+  /// Lead time on the "your trial ends soon" email.
+  TRIAL_REMINDER_DAYS: z.coerce.number().int().min(1).max(30).default(3),
+
+  // --- email: Brevo ----------------------------------------------------------
+  // Used from Phase 2 (password reset); Phase 10 layers templates on top.
+  BREVO_API_KEY: z.string().optional(),
+  BREVO_SMTP_HOST: z.string().default('smtp-relay.brevo.com'),
+  BREVO_SMTP_PORT: port.default(587),
+  EMAIL_FROM: z.string().default('AI Agent Platform <no-reply@example.com>'),
+  EMAIL_REPLY_TO: z.string().optional(),
+
+  // --- Phase 13: storage -----------------------------------------------------
+  CLOUDINARY_CLOUD_NAME: z.string().optional(),
+  CLOUDINARY_API_KEY: z.string().optional(),
+  CLOUDINARY_API_SECRET: z.string().optional(),
+
+  // --- Phase 13: queue -------------------------------------------------------
+  REDIS_URL: z.string().optional(),
+
+  // --- Phase 18: model provider (OpenAI-compatible) --------------------------
+  LLM_PROVIDER: z.string().default('nvidia'),
+  LLM_BASE_URL: z.string().url().default('https://integrate.api.nvidia.com/v1'),
+  LLM_API_KEY: z.string().optional(),
+  LLM_TEMPERATURE: z.coerce.number().min(0).max(2).default(0.4),
+  LLM_MAX_TOKENS: z.coerce.number().int().positive().default(2048),
+  LLM_FIRST_TOKEN_TIMEOUT_MS: z.coerce.number().int().positive().default(15_000),
+  LLM_DISABLE_THINKING: bool('true'),
+  /// Failover chain, highest priority first. Collected into `env.llmModels`.
+  LLM_1_MODEL: z.string().optional(),
+  LLM_2_MODEL: z.string().optional(),
+  LLM_3_MODEL: z.string().optional(),
+  LLM_4_MODEL: z.string().optional(),
+  LLM_5_MODEL: z.string().optional(),
+
+  // --- Phase 17: embeddings + vector store -----------------------------------
+  EMBED_PROVIDER: z.string().default('nvidia'),
+  EMBED_BASE_URL: z.string().url().default('https://integrate.api.nvidia.com/v1'),
+  EMBED_API_KEY: z.string().optional(),
+  EMBED_MODEL: z.string().default('nvidia/nv-embedqa-e5-v5'),
+  /// Must match the model's output dimension — a mismatch only shows up as
+  /// nonsense retrieval results, so it is asserted at startup in Phase 17.
+  EMBED_DIM: z.coerce.number().int().positive().default(1024),
+  VECTOR_DB_URL: z.string().optional(),
+  VECTOR_DB_API_KEY: z.string().optional(),
+
+  // --- Phase 15: vision + speech ---------------------------------------------
+  VISION_MODEL: z.string().optional(),
+  VISION_BASE_URL: z.string().url().optional(),
+  VISION_API_KEY: z.string().optional(),
+  STT_MODEL: z.string().optional(),
+  STT_BASE_URL: z.string().url().optional(),
+  STT_API_KEY: z.string().optional(),
+
+  // --- Phase 30: encryption --------------------------------------------------
+  /// 32-byte key, base64-encoded, used for AES-256-GCM field encryption.
+  FIELD_ENCRYPTION_KEY: z.string().optional(),
+});
+
+/**
+ * `.env` files carry blank placeholders (`SENTRY_DSN=`) for keys a later phase
+ * will fill in. An empty string is "not configured", not "configured with an
+ * empty value" — without this, every unfilled placeholder fails its own
+ * type check and blocks boot.
+ */
+const rawEnv = Object.fromEntries(
+  Object.entries(process.env).filter(([, value]) => value !== undefined && value !== ''),
+);
+
+const parsed = schema.safeParse(rawEnv);
+
+if (!parsed.success) {
+  const issues = parsed.error.issues
+    .map((i) => `  • ${i.path.join('.') || '(root)'}: ${i.message}`)
+    .join('\n');
+  // Deliberately not the logger: the logger itself is configured from env.
+  console.error(`\nInvalid environment configuration:\n${issues}\n`);
+  console.error('See backend/.env.example for the full list of variables.\n');
+  process.exit(1);
+}
+
+/**
+ * The LLM failover chain, collapsed from LLM_1_MODEL…LLM_5_MODEL into an
+ * ordered array with the gaps removed, so Phase 18 iterates a list instead of
+ * probing five numbered variables.
+ */
+const llmModels = [1, 2, 3, 4, 5]
+  .map((n) => parsed.data[`LLM_${n}_MODEL`])
+  .filter((model) => typeof model === 'string' && model.length > 0);
+
+export const env = Object.freeze({ ...parsed.data, llmModels });
+
+export const isProduction = env.NODE_ENV === 'production';
+export const isTest = env.NODE_ENV === 'test';
+export const isDevelopment = env.NODE_ENV === 'development';
+
+/**
+ * Assert that a later phase's variables are present before using that phase's
+ * feature. Call this at the top of the service that needs them, so a missing
+ * key fails loudly at the seam that needs it instead of somewhere downstream.
+ *
+ * @param {string} feature human-readable feature name, used in the error
+ * @param {string[]} keys env keys that must be set
+ */
+export function requireEnv(feature, keys) {
+  const missing = keys.filter((k) => !env[k]);
+  if (missing.length > 0) {
+    throw new Error(`${feature} is not configured — missing env: ${missing.join(', ')}`);
+  }
+}

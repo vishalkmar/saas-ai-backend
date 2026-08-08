@@ -1,0 +1,146 @@
+import { registerJob } from '../lib/scheduler.js';
+import { runDunningSweep, runReconciliation, runRecurringBilling } from '../services/billing.service.js';
+import {
+  expireStaleContracts,
+  runRenewalReminders as runContractRenewalReminders,
+} from '../services/contract.service.js';
+import { markOverdueInvoices } from '../services/invoice.service.js';
+import { runOverageBilling } from '../services/overage.service.js';
+import {
+  runCancellationSweep,
+  runRenewalReminders,
+  runTrialExpiry,
+  runWinBackCampaign,
+} from '../services/subscription.service.js';
+import { runRetentionSweep } from '../services/tenant-provisioning.service.js';
+
+/**
+ * Everything that runs on a clock.
+ *
+ * One file, deliberately. Scattering `registerJob` calls through the services
+ * makes "what runs at 3am and in what order" a question you answer by grepping,
+ * and the order genuinely matters here.
+ *
+ * ## The order of the nightly billing chain
+ *
+ * ```
+ * 01:00  overage      bills the period that just closed …
+ * 02:00  recurring    … before that period rolls forward and the next invoice is raised
+ * 03:00  trial-expiry converts trials whose first period starts now
+ * 03:30  cancellations ends the ones that asked to stop
+ * 04:00  dunning      escalates what is still unpaid
+ * 05:00  reconcile    asks the gateway what it actually took
+ * ```
+ *
+ * Overage must run before recurring billing, because recurring billing moves
+ * `currentPeriodStart` forward and the closed period would no longer be
+ * addressable. Reconciliation runs last so it sees the night's work.
+ *
+ * Everything here is idempotent. A job that runs twice, or that is triggered by
+ * hand after a failure, must produce the same result as running once — which is
+ * what makes the manual re-run button on the admin screen safe.
+ */
+export function registerAllJobs() {
+  // --- billing chain ---------------------------------------------------------
+
+  registerJob({
+    name: 'billing:overage',
+    schedule: '0 1 * * *',
+    description: 'Invoice usage above plan quota for periods that have closed',
+    handler: () => runOverageBilling({}),
+  });
+
+  registerJob({
+    name: 'billing:recurring',
+    schedule: '0 2 * * *',
+    description: 'Raise the next period’s invoice and roll the billing period forward',
+    // The longest-running job here: one invoice per due subscription, each
+    // with its own gateway order. Given room so the lock is never the reason
+    // a run is cut short.
+    lockTtlMs: 30 * 60_000,
+    handler: () => runRecurringBilling({}),
+  });
+
+  registerJob({
+    name: 'subscriptions:trial-expiry',
+    // Hourly, not daily: a trial that ends at 09:00 should not get fifteen more
+    // free hours because the daily run is at midnight.
+    schedule: '5 * * * *',
+    description: 'Convert trials that have ended into paying subscriptions',
+    handler: () => runTrialExpiry({}),
+  });
+
+  registerJob({
+    name: 'subscriptions:cancellations',
+    schedule: '30 3 * * *',
+    description: 'End subscriptions whose cancellation date has arrived',
+    handler: () => runCancellationSweep({}),
+  });
+
+  registerJob({
+    name: 'billing:dunning',
+    schedule: '0 4 * * *',
+    description: 'Suspend workspaces whose grace period has run out',
+    handler: () => runDunningSweep({}),
+  });
+
+  registerJob({
+    name: 'billing:reconciliation',
+    schedule: '0 5 * * *',
+    description: 'Ask the gateway what it actually collected, and fix what we missed',
+    handler: () => runReconciliation({}),
+  });
+
+  registerJob({
+    name: 'billing:mark-overdue',
+    // Hourly. An invoice that passed its due date at 09:00 should read OVERDUE
+    // when somebody looks at 10:00, not the next morning.
+    schedule: '15 * * * *',
+    description: 'Move invoices past their due date to OVERDUE',
+    handler: () => markOverdueInvoices({}),
+  });
+
+  // --- customer communication ------------------------------------------------
+
+  registerJob({
+    name: 'subscriptions:renewal-reminders',
+    // 10:00 local, not 03:00. These are read by people.
+    schedule: '0 10 * * *',
+    description: 'Warn about upcoming renewals and trials about to end',
+    handler: () => runRenewalReminders({}),
+  });
+
+  registerJob({
+    name: 'subscriptions:win-back',
+    // Weekly. A daily win-back job is a daily opportunity to email somebody
+    // who has already left.
+    schedule: '0 11 * * 2',
+    description: 'One email to customers who left a few weeks ago',
+    handler: () => runWinBackCampaign({}),
+  });
+
+  registerJob({
+    name: 'contracts:renewal-reminders',
+    schedule: '0 9 * * *',
+    description: 'Remind admins about contracts approaching their renewal date',
+    handler: () => runContractRenewalReminders({}),
+  });
+
+  registerJob({
+    name: 'contracts:expiry',
+    schedule: '0 6 * * *',
+    description: 'Expire contracts that were never signed',
+    handler: () => expireStaleContracts({}),
+  });
+
+  // --- housekeeping ----------------------------------------------------------
+
+  registerJob({
+    name: 'tenants:retention-sweep',
+    schedule: '0 7 * * *',
+    description: 'Delete data for churned tenants whose retention window has passed',
+    // Irreversible. Given a long lock so a slow run cannot be started twice.
+    lockTtlMs: 30 * 60_000,
+    handler: () => runRetentionSweep({}),
+  });
+}

@@ -1,0 +1,14 @@
+# Normalise line endings.
+#
+# Prettier is configured with `endOfLine: "lf"` and CI runs on Linux. Without
+# this, a Windows checkout rewrites every file to CRLF and `format:check` fails
+# on files nobody touched.
+* text=auto eol=lf
+
+# Binary — never touch, never diff.
+*.pdf binary
+*.png binary
+*.jpg binary
+*.ico binary
+*.woff binary
+*.woff2 binary

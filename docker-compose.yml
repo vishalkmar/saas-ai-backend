@@ -1,0 +1,52 @@
+# Local development dependencies (Phase 0 module 0.15).
+#
+#   docker compose up -d
+#
+# Production uses NeonDB and a managed Redis; this file exists so the platform
+# can be developed and tested offline, and so CI has a database to run
+# integration tests against.
+#
+# The Postgres image is pgvector's, not the stock one: the schema declares the
+# `vector` extension (Phase 17), and stock postgres cannot create it.
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: saas_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: saas_system
+    ports:
+      # Override POSTGRES_PORT in backend/.env if you already run Postgres
+      # natively on 5432 — otherwise the local install silently wins the
+      # connection and migrations fail on the missing `vector` extension.
+      - '${POSTGRES_PORT:-5432}:5432'
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./prisma/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U postgres -d saas_system']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: saas_redis
+    restart: unless-stopped
+    command: ['redis-server', '--appendonly', 'yes']
+    ports:
+      - '${REDIS_PORT:-6379}:6379'
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  postgres_data:
+  redis_data:

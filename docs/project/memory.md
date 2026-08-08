@@ -1,0 +1,229 @@
+# memory.md — Running Project Memory
+
+> Single source of truth for decisions, conventions and open questions across build sessions.
+> Read this file **first** in every new session, before touching code.
+> Companion files: `modules.md` (flat module checklist), `phase-N.md` (one per completed phase),
+> `docs/` (deep reference docs), `AI_SaaS_System_Documentation.pdf` (the build spec).
+
+---
+
+## 1. What this project is
+
+A multi-tenant **AI-Agent-as-a-SaaS** platform. A business (the _tenant_) trains its own AI agent
+from its own documents through a no-code GUI, then deploys that agent via chat widget, voice/call,
+WhatsApp, email, or a public REST API + SDKs — while the platform itself is run as a real SaaS
+business (leads → contracts → activation → plans → billing → support).
+
+Key product constraint: **no public self-serve signup.** Admin staff capture a lead, issue a
+contract, and only after the contract is signed does an Admin explicitly _activate_ the tenant and
+assign a plan. Everything a tenant can do afterwards is gated by that plan's feature flags.
+
+---
+
+## 2. Repository layout (two folders 2026-08-01, two separate repos 2026-08-02)
+
+The spec (Section 13, Phase 0) proposes an `apps/*` monorepo. The project owner asked instead for
+**two folders**, and then — because the two deploy separately onto their own servers — for **two
+independent git repositories**. Each stands alone: clone it, `npm ci`, run it.
+
+```
+<api repo>/                      <web repo>/
+├─ src/                          ├─ src/
+├─ prisma/                       ├─ tests/
+├─ tests/                        ├─ docs/coding-standards.md
+├─ storage/                      ├─ .github/workflows/ci.yml
+├─ docs/                         ├─ .gitignore
+│  ├─ schema.md, auth.md, …      ├─ .env.example
+│  ├─ coding-standards.md        └─ vite.config.js
+│  └─ project/
+│     ├─ memory.md   ← this file
+│     ├─ modules.md
+│     └─ phase-NN-*.md
+├─ docker-compose.yml
+├─ .github/workflows/ci.yml
+└─ .env.example
+```
+
+**Nothing is shared between them at build time.** The ESLint rule block is duplicated rather than
+published as a package: a config that reaches outside its own directory cannot be cloned or built on
+its own, which defeats the point of splitting them. `.prettierrc.json` is likewise copied.
+
+`docs/project/` is the system of record for the whole product, including the phases that build the
+web app. The web repo carries its own conventions but not this history — two copies of an
+append-only log drift.
+
+**Decision — one frontend, four route trees.** Rather than four separate Vite apps, `frontend/` is a
+single Vite app with four isolated route trees and four layout shells:
+
+| Route prefix | Surface            | Auth realm     |
+| ------------ | ------------------ | -------------- |
+| `/`          | Marketing site     | public         |
+| `/admin/*`   | Admin Console      | AdminStaff JWT |
+| `/app/*`     | Tenant Dashboard   | TenantUser JWT |
+| `/docs/*`    | Developer/API docs | public         |
+
+_Why:_ one build pipeline, one design-token set, one API client, no duplicated auth plumbing —
+while route-level code-splitting keeps the admin bundle out of a tenant's download. The embeddable
+widget is deliberately **not** part of this app; it ships from `frontend/widget/` as a standalone
+vanilla-JS bundle (Phase 25) because it must stay tiny and dependency-free.
+
+---
+
+## 3. Conventions
+
+- **Language:** JavaScript (ESM, `"type": "module"`) everywhere — no TypeScript, per the spec's
+  stated stack. Type safety comes from Prisma's generated client + Zod schemas at the boundaries.
+- **Naming:** DB tables/columns `snake_case`; Prisma models `PascalCase`; JS variables `camelCase`;
+  React components `PascalCase.jsx`; everything else kebab-case files.
+- **API:** every route lives under `/v1/...` and is grouped exactly as in Section 6 of the spec.
+- **Layering (backend):** `routes/` (HTTP + Zod validation) → `services/` (business logic, no
+  `req`/`res`) → `lib/` (infrastructure: prisma, mail, queue, storage). Controllers are thin.
+- **Errors:** every failure throws an `AppError` subclass; one Express error middleware maps them to
+  the frozen error envelope `{ error: { code, message, details, requestId } }`.
+- **Validation:** Zod on every route. Frontend validation is UX only, never the security boundary.
+- **Commits:** Conventional Commits (`feat(billing): …`, `fix(auth): …`, `chore(deps): …`).
+
+---
+
+## 4. Decisions log
+
+| Date       | Decision                                                                                                     | Rationale                                                                                                                                                                                                                                                                                                                                 |
+| ---------- | ------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-08-01 | Two-folder repo (`backend/`, `frontend/`) instead of `apps/*` monorepo                                       | Explicit owner instruction; avoids workspace tooling overhead at this stage.                                                                                                                                                                                                                                                              |
+| 2026-08-01 | Single Vite app, four route trees, separate widget bundle                                                    | One pipeline + shared tokens; widget kept standalone for bundle size.                                                                                                                                                                                                                                                                     |
+| 2026-08-01 | Plain JavaScript + JSDoc, not TypeScript                                                                     | Spec's stated stack is "React 18 + Vite, JavaScript".                                                                                                                                                                                                                                                                                     |
+| 2026-08-01 | **Prisma** as ORM (not Drizzle)                                                                              | Spec's recommendation; mature migration workflow, good NeonDB support.                                                                                                                                                                                                                                                                    |
+| 2026-08-01 | **pgvector on NeonDB** as the vector store for v1                                                            | Keeps infra to one database, no extra vendor/bill during build; the RAG layer sits behind a `VectorStore` interface so Pinecone/Weaviate can be swapped in Phase 17 without touching callers.                                                                                                                                             |
+| 2026-08-01 | Money stored as **integer minor units** (paise) + ISO currency code, never floats                            | Float arithmetic on money is a correctness bug waiting to happen in billing/revenue maths.                                                                                                                                                                                                                                                |
+| 2026-08-01 | Every tenant-scoped table carries `tenant_id` **and** is only ever reached through `tenantScope()` helpers   | Row-level isolation is the single highest-severity risk in a multi-tenant AI platform.                                                                                                                                                                                                                                                    |
+| 2026-08-01 | Soft delete (`deleted_at`) on tenant-visible entities; hard delete only via the Phase 6 offboarding job      | Accidental data loss is unrecoverable; churn flow handles real deletion with a retention window.                                                                                                                                                                                                                                          |
+| 2026-08-02 | Stay on **Prisma 6.19**, not 7                                                                               | 7 is out but needs a documented major-version migration and a `prisma.config.ts`; not worth the detour mid-Phase-1. Revisit before Phase 17.                                                                                                                                                                                              |
+| 2026-08-02 | A mismatched explicit `tenantId` is **rejected**, never silently rewritten — on reads _and_ writes           | Rewriting it puts the row in the right place but reports success for an attempted cross-tenant write, hiding exactly the signal a leak investigation needs. Found by the Phase 1 integration tests.                                                                                                                                       |
+| 2026-08-02 | `Subscription` points at a **`PlanVersion`**, not a `Plan`                                                   | Satisfies spec module 5.05 structurally in Phase 1: editing a live plan cannot retroactively re-price existing subscribers.                                                                                                                                                                                                               |
+| 2026-08-02 | Postgres container host port is `POSTGRES_PORT` (default 5432)                                               | This machine runs a native Postgres on 5432 that shadowed the container and broke migrations (stock Postgres has no pgvector). Local root `.env` sets `5433`.                                                                                                                                                                             |
+| 2026-08-02 | **NeonDB is now the app database**; local Docker Postgres is the _test_ database only                        | Integration tests create and delete fixtures; pointing them at a shared database would destroy real data. `DATABASE_URL`=pooled, `DIRECT_URL`=unpooled (Prisma Migrate needs it — DDL and advisory locks do not survive PgBouncer).                                                                                                       |
+| 2026-08-02 | **Brevo** replaces Google Workspace SMTP for transactional email                                             | Owner supplied Brevo credentials. Uses Brevo's HTTP API, not the SMTP relay: it returns a `messageId` synchronously (needed by `EmailLog` in Phase 10) and holds no long-lived socket.                                                                                                                                                    |
+| 2026-08-02 | **argon2id** for passwords, via `@node-rs/argon2`                                                            | Prebuilt Rust bindings — no native build toolchain needed on Windows. The verifier also accepts the Phase 1 seed's scrypt hashes and rehashes on login, so no seeded account had to be invalidated.                                                                                                                                       |
+| 2026-08-02 | Refresh token is `<sessionId>.<secret>`, stored hashed, rotated per use                                      | The clear session id is what makes reuse detection possible — a replayed, already-rotated token can be traced to its session and kill it. Without it, a stolen token is indistinguishable from a typo.                                                                                                                                    |
+| 2026-08-02 | Refresh token in an httpOnly cookie; access token in a JS variable                                           | `localStorage` is readable by any injected script. A 15-minute token in memory is a far smaller prize than a 30-day one on disk.                                                                                                                                                                                                          |
+| 2026-08-02 | `runAsSystem` **awaits its callback internally**                                                             | Prisma promises are lazy, so the natural spelling `() => prisma.x.find()` executed after the scope closed and was rejected. Fixing the helper beats asking every call site to remember `async () =>`. Note: it now always returns a Promise.                                                                                              |
+| 2026-08-02 | Every sub-router mounted under an explicit path prefix                                                       | `router.use(subRouter)` with no path leaks that router's own middleware onto every request reaching it — this cost an hour of debugging a 401 that looked like a token problem.                                                                                                                                                           |
+| 2026-08-02 | Impersonation issues **no refresh token** and blocks all writes                                              | A forgotten view-as tab must not become standing access, and an admin write under a customer's identity is indistinguishable in the logs from the customer doing it.                                                                                                                                                                      |
+| 2026-08-02 | Lead stage transitions are an explicit map, not free movement                                                | The pipeline is a report as well as a workflow — a lead jumping NEW→SIGNED makes the conversion funnel lie.                                                                                                                                                                                                                               |
+| 2026-08-02 | `ACTIVATED` is unreachable from the stage endpoint                                                           | It is a consequence of Phase 6 provisioning, not something asserted by dragging a card.                                                                                                                                                                                                                                                   |
+| 2026-08-02 | Lead conversion creates a **PENDING** tenant only                                                            | Keeps "we won the deal" and "the customer has a working account" as two separately-authorised events.                                                                                                                                                                                                                                     |
+| 2026-08-02 | Public and admin lead schemas are separate                                                                   | A shared schema would let a form on the public internet set its own owner and stage.                                                                                                                                                                                                                                                      |
+| 2026-08-02 | New-lead email is fire-and-forget                                                                            | Proven correct in practice: Brevo rejected a send on an IP restriction and the lead was still captured.                                                                                                                                                                                                                                   |
+| 2026-08-02 | `SIGNED` contracts are terminal and immutable; `bodySnapshot` freezes the text at send                       | A record that can be edited afterwards is not a record. Template edits must not change what a customer agreed to.                                                                                                                                                                                                                         |
+| 2026-08-02 | The signing link is the credential — unauthenticated, hashed, single-use, expires with the offer             | The recipient is a prospect with no account; requiring one would invert the onboarding flow.                                                                                                                                                                                                                                              |
+| 2026-08-02 | **pdfkit**, not Puppeteer, for documents                                                                     | ~300 MB of Chromium per deploy is a heavy price for headings and a pricing table. Cost is a restricted template syntax, validated on save.                                                                                                                                                                                                |
+| 2026-08-02 | `storage.js` is a 3-function seam; local driver **refuses to boot in production**                            | Cloudinary lands in Phase 13 with no caller changes. Writing signed contracts to ephemeral disk is worse than failing loudly.                                                                                                                                                                                                             |
+| 2026-08-02 | `renderPdf` (no storage) is separate from `generatePdf` (stores a version)                                   | Downloading a document must not add to its version history — that history exists to answer "what did we actually send them?".                                                                                                                                                                                                             |
+| 2026-08-02 | Contract numbers are chosen **before** insert, with the unique index as arbiter                              | Inserting a placeholder and patching it meant every concurrent create collided on the placeholder.                                                                                                                                                                                                                                        |
+| 2026-08-02 | Feature-flag **registry lives in code**, the matrix lives in data                                            | Keys are referenced by code and should be typo-catchable; which plan has which flag is a daily business decision. Unknown keys are rejected at the API, not stored.                                                                                                                                                                       |
+| 2026-08-02 | Plan edit creates a new version **only when somebody is subscribed**                                         | A version per keystroke buries the real history; editing in place with live subscribers retroactively changes what they agreed to.                                                                                                                                                                                                        |
+| 2026-08-02 | No active subscription ⇒ **no features at all**, not defaults                                                | Suspension has to actually remove capability.                                                                                                                                                                                                                                                                                             |
+| 2026-08-02 | Plan entitlements memoised **per request**, never in a TTL cache                                             | Caching authorisation across requests means a downgrade keeps granting access until it expires.                                                                                                                                                                                                                                           |
+| 2026-08-02 | Cashfree needs uppercase `plan_interval_type` and rejects parentheses in `plan_name`                         | Learned from the real sandbox, not the docs. Both would have been guesses otherwise.                                                                                                                                                                                                                                                      |
+| 2026-08-02 | argon2 uses the **cheapest legal parameters in tests only**                                                  | The suite hashes hundreds of passwords across parallel workers; at 39 MiB each that killed Vitest workers twice. Test hashes are discarded and defend nothing. Production params unchanged.                                                                                                                                               |
+| 2026-08-02 | Activation provisions in **one transaction**; API keys are issued outside it                                 | A half-provisioned tenant is worse than a retryable failure, but a rolled-back transaction must not invalidate a key already shown to somebody.                                                                                                                                                                                           |
+| 2026-08-02 | The subscription amount comes from the **contract**, not the plan list price                                 | Negotiated enterprise deals must be billed what was actually signed.                                                                                                                                                                                                                                                                      |
+| 2026-08-02 | New owners get a **set-password link**, never an emailed password                                            | A credential in an inbox is permanent; a single-use link is not. Reuses `PasswordResetToken` rather than a second implementation.                                                                                                                                                                                                         |
+| 2026-08-02 | Offboarding deletes nothing; a separate sweep does, and it **defaults to a dry run**                         | The reversible and destructive halves must not be the same action.                                                                                                                                                                                                                                                                        |
+| 2026-08-02 | `resolveTemplate` **refuses an ambiguous contract template**                                                 | It used to pick whichever active template sorted first — fine with one, silently wrong with two, and two is a normal state.                                                                                                                                                                                                               |
+| 2026-08-02 | Vitest uses `pool: forks` and test files **never call `$disconnect()`**                                      | Worker threads share the parent heap and died under Prisma+argon2+pdfkit; a manual disconnect raced the engine shutdown. `singleFork` is wrong — it shares module state across files.                                                                                                                                                     |
+| 2026-08-02 | **Kimi-K3 (TokenRouter, free) is a fallback/background model, not the primary chat model**                   | Tested live: quality is good (refusals, RAG grounding with citations, JSON mode all correct) but latency ranged 1.7s–51s for identical prompts and ~13% of requests timed out past 180s. It is a reasoning model and thinking cannot be disabled (400 from the API) — `reasoning_effort: low` is mandatory. Credentials are in `LLM_5_*`. |
+| 2026-08-02 | **No card data ever touches the platform** — hosted checkout only                                            | PCI scope is avoided, not managed. There is no endpoint that accepts a card number and there should never be one.                                                                                                                                                                                                                         |
+| 2026-08-02 | The **invoice number is the Cashfree order id**                                                              | Makes order creation idempotent for free. A duplicate returns 409, which is handled by fetching the existing order — not an error.                                                                                                                                                                                                        |
+| 2026-08-02 | `amountPaidMinor` is **recomputed from payment rows**, never incremented                                     | Webhooks arrive twice and out of order; recomputation converges, incrementing accumulates.                                                                                                                                                                                                                                                |
+| 2026-08-02 | Webhooks always answer **200 after a valid signature**                                                       | A non-2xx makes the gateway retry a permanent failure forever. The log and reconciliation are what recover it.                                                                                                                                                                                                                            |
+| 2026-08-02 | Suspension for non-payment lives in a **scheduled sweep**, not the webhook                                   | Cutting a customer off is a consequence of elapsed time, not of one declined charge.                                                                                                                                                                                                                                                      |
+| 2026-08-02 | Tax is **basis points** with a single `Math.round` at the end                                                | Truncation under-charges by a paise on every invoice; floats produce 5999.940000000001.                                                                                                                                                                                                                                                   |
+| 2026-08-02 | `src/config/env.js` **freezes the environment on first import**                                              | A variable set in a `beforeAll` is too late — the frozen copy has the old value. Test env vars belong in `tests/setup.js`.                                                                                                                                                                                                                |
+| 2026-08-02 | **Upgrades apply now, downgrades at period end**                                                             | An immediate downgrade removes features already paid for _and_ leaves us owing money. `effective: 'immediate'` forces it and issues a credit note.                                                                                                                                                                                        |
+| 2026-08-02 | A pending plan change **never touches `planVersionId`**                                                      | Entitlement is read through it, so a scheduled downgrade must not take features away early.                                                                                                                                                                                                                                               |
+| 2026-08-02 | **`cancelledAt` ≠ `endedAt`**                                                                                | One records the request, the other the last day of service. Conflating them takes away access already paid for.                                                                                                                                                                                                                           |
+| 2026-08-02 | `SERVING_STATUSES` (incl. CANCELLED) vs `LIVE_STATUSES` (MRR)                                                | A customer who cancelled is not future revenue but is still a customer — using the wrong list hides their own subscription from them.                                                                                                                                                                                                     |
+| 2026-08-02 | Credit is an **append-only ledger**, applied as a Payment (`gateway: 'credit'`)                              | A stored balance has nothing to rebuild it from; as a discount it would wrongly reduce the taxable amount.                                                                                                                                                                                                                                |
+| 2026-08-02 | `immediate` is **absent** from the tenant cancel schema, not defaulted false                                 | No client bug or crafted request can cost a customer access they paid for.                                                                                                                                                                                                                                                                |
+| 2026-08-02 | Scheduler is **off by default** and refuses without `REDIS_URL` in production                                | Two instances with a naive cron double-bills everyone. No billing beats double billing.                                                                                                                                                                                                                                                   |
+| 2026-08-02 | `addMonths` **clamps** to month end                                                                          | `setMonth` turns Jan 31 into Mar 3, and the billing day never recovers.                                                                                                                                                                                                                                                                   |
+| 2026-08-02 | **`tests/setup.js` parses `.env` but never applies it**                                                      | Loading it puts real credentials in the test process and the services then make live calls — the Phase 7 flakiness, reintroduced. Only `TEST_DATABASE_URL` is taken; everything else is blanked.                                                                                                                                          |
+| 2026-08-02 | Test env defaults use `                                                                                      |                                                                                                                                                                                                                                                                                                                                           | =`, not `??=` | A placeholder line (`FOO=`) sets the empty string, which `??=` leaves alone and `env.js` then discards. |
+| 2026-08-02 | **The test suite never calls a live payment gateway** — Cashfree credentials are blanked in `tests/setup.js` | `plans.test.js` was firing ~30 live HTTPS calls per run, some in flight at teardown, which was the main cause of the long-running "Worker exited unexpectedly" flakiness. A suite that depends on a third party fails for reasons that are not ours. Combined with `teardownTimeout: 30s`, six consecutive runs are clean.                |
+
+---
+
+## 5. Environment / accounts status
+
+| Service                           | Status             | Note                                                                                                                                                                                |
+| --------------------------------- | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **NeonDB (app database)**         | ✅ live            | `ep-aged-sea-azs90dgj`, ap-southeast-1. Migrated + seeded. Pooled URL for the app, direct URL for migrations.                                                                       |
+| Local Postgres (Docker)           | ✅ running         | pgvector image on host port **5433**. Used **only** as the integration-test database.                                                                                               |
+| Local Redis (Docker)              | ✅ running         | Port 6379. Backs rate limiting today; queues from Phase 13.                                                                                                                         |
+| **Brevo (email)**                 | ✅ key supplied    | HTTP API. Sender must be verified in the Brevo account or sends are rejected.                                                                                                       |
+| **NVIDIA NIM (LLM + embeddings)** | ✅ key supplied    | Failover chain in `env.llmModels`; embeddings `nv-embedqa-e5-v5` @ 1024 dims. Wired in Phases 17–18.                                                                                |
+| **Cashfree (sandbox)**            | ✅ live            | Plan sync + orders + hosted checkout verified against the real sandbox. ⚠ `CASHFREE_WEBHOOK_SECRET` is still blank — **live webhooks are rejected until it is set** (deliberately). |
+| Cloudinary                        | ⏳ not provisioned | Phase 13 blocker only.                                                                                                                                                              |
+| Cloudflare                        | ⏳ not provisioned | Phase 30.                                                                                                                                                                           |
+| Vision / STT keys                 | ⏳ blank           | Optional; Phase 15.                                                                                                                                                                 |
+
+> ⚠️ The Neon, Brevo, NVIDIA and Cashfree credentials in `backend/.env` were supplied over chat.
+> They work and nothing is blocked, but **rotate them before anything real runs on them.**
+
+Nothing above blocks Phase 3.
+
+---
+
+## 6. Open questions
+
+1. **Currency / tax** — INR-only with GST, or multi-currency? Affects Invoice line items and the
+   Cashfree integration. _Assumed for now:_ INR (`paise`), GST fields present but nullable.
+2. **E-signature provider** (Phase 4) — embedded vendor (DocuSign/Zoho Sign) or generate-PDF +
+   signed-upload? _Assumed for now:_ generate-PDF + upload, with a `SignatureProvider` seam.
+3. **Telephony provider** (Phase 21) — Twilio vs Plivo vs Exotel (India numbers). Undecided.
+4. **Data residency** — any tenant contract requiring India-only storage? Affects Neon region choice.
+
+---
+
+## 7. Current state
+
+- **Phase 0 — Foundations:** ✅ complete. Only Cloudinary and Cloudflare remain unprovisioned.
+- **Phase 1 — Core schema:** ✅ complete. 37 tables, isolation enforced and tested.
+- **Phase 2 — Auth & access control:** ✅ complete. All 12 modules; see `phase-02-authentication.md`.
+- **Phase 3 — Admin leads & onboarding pipeline:** ✅ complete. See `phase-03-leads-pipeline.md`.
+- **Phase 4 — Contracts management:** ✅ complete. See `phase-04-contracts.md`.
+- **Phase 5 — Plans & pricing configuration engine:** ✅ complete. See `phase-05-plans-pricing.md`.
+- **Phase 6 — Tenant provisioning & activation engine:** ✅ complete. See `phase-06-provisioning.md`.
+- **Phase 7 — Billing core (Cashfree payments):** ✅ complete. See `phase-07-billing.md`.
+- **Phase 8 — Subscription lifecycle management:** ✅ complete. See `phase-08-subscriptions.md`.
+- **Phase 9 — Invoicing & revenue dashboard:** ⬜ next.
+- Test suite: **326 backend + 10 frontend**, all green (5 consecutive clean runs). Lint clean both sides. Frontend builds.
+- Nothing deployed. Nothing committed to git yet.
+
+### Gotchas to remember
+
+**Prisma promises are lazy.** The tenant-isolation extension runs at `await` time, not at query
+build time. `runAsSystem` awaits internally so it is safe, but `runWithContext` cannot (Express
+calls it with a synchronous `() => next()`), so awaiting a query outside that scope loses the
+tenant. It fails closed with a `TenantIsolationError` — the right direction, but a confusing error
+the first time.
+
+**Mount every sub-router under an explicit path.** `router.use(subRouter)` with no path applies that
+router's `router.use(...)` middleware to _every_ request that reaches it, not just its own routes.
+This produced a 401 on the impersonation endpoint that looked entirely like a token bug.
+
+**Tests must never touch a live third party.** Cashfree is switched off in `tests/setup.js`. If a
+new phase adds a provider, blank its credentials there too — in-flight requests at worker teardown
+produce crashes that look like anything but a network call.
+
+**Kill stray dev servers before starting a new one.** A stale `node src/index.js` holding port
+4000 makes a freshly started server exit while the old build keeps answering — which looks exactly
+like new routes not existing.
+
+**Brevo's API key has IP restrictions.** Sends fail with `401 unrecognised IP address` until the
+sending IP is authorised at app.brevo.com/security/authorised_ips.
+
+**Refresh must be single-flight on the client.** Refresh tokens rotate, so two concurrent refreshes
+mean the second presents an already-exchanged token — which the backend correctly treats as theft
+and punishes by killing the session. The api-client serialises them.

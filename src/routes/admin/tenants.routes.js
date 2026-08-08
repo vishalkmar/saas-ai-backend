@@ -1,0 +1,191 @@
+import { Router } from 'express';
+
+import { asyncHandler } from '../../lib/async-handler.js';
+import { identify, requireAdmin } from '../../middleware/authenticate.middleware.js';
+import { requireAdminRole } from '../../middleware/authorize.middleware.js';
+import { validate } from '../../middleware/validate.middleware.js';
+import { impersonateSchema } from '../../schemas/auth.schemas.js';
+import {
+  activateTenantSchema,
+  changePlanSchema,
+  listTenantsQuerySchema,
+  offboardTenantSchema,
+  reactivateTenantSchema,
+  suspendTenantSchema,
+  tenantIdParam,
+} from '../../schemas/tenant.schemas.js';
+import {
+  assertMayImpersonate,
+  endImpersonation,
+  startImpersonation,
+} from '../../services/impersonation.service.js';
+import {
+  activateTenant,
+  changePlan,
+  exportTenantData,
+  offboardTenant,
+  reactivateTenant,
+  runRetentionSweep,
+  suspendTenant,
+} from '../../services/tenant-provisioning.service.js';
+import { getTenantAuditLog, getTenantDetail, listTenants } from '../../services/tenant.service.js';
+
+const router = Router();
+
+/**
+ * Customer directory and provisioning (spec §6, "Admin — Tenants").
+ *
+ * Read is wide — Support and Finance both need to look a customer up. Write is
+ * narrow: activating, suspending, re-pricing and closing an account are all
+ * things that change what somebody pays or whether they can work, so they are
+ * Super Admin only. Impersonation lives here too, since it is scoped to a
+ * tenant; the role check for it is its own (Support may view, Finance may not).
+ */
+router.use(identify, requireAdmin);
+
+const canRead = requireAdminRole('SALES', 'FINANCE_ADMIN', 'SUPPORT_AGENT');
+const canProvision = requireAdminRole(); // Super Admin only
+
+// --- jobs, before /:id so they are not parsed as a tenant id -----------------
+
+router.post(
+  '/jobs/retention-sweep',
+  canProvision,
+  asyncHandler(async (req, res) => {
+    // `dryRun` first is the point: the destructive version should be something
+    // you opt into after seeing the list.
+    res.json(await runRetentionSweep({ dryRun: req.query.dryRun !== 'false' }));
+  }),
+);
+
+// --- directory ---------------------------------------------------------------
+
+router.get(
+  '/',
+  canRead,
+  validate({ query: listTenantsQuerySchema }),
+  asyncHandler(async (req, res) => {
+    res.json(await listTenants(req.query));
+  }),
+);
+
+router.get(
+  '/:id',
+  canRead,
+  validate({ params: tenantIdParam }),
+  asyncHandler(async (req, res) => {
+    res.json({ data: await getTenantDetail(req.params.id) });
+  }),
+);
+
+router.get(
+  '/:id/audit',
+  canRead,
+  validate({ params: tenantIdParam }),
+  asyncHandler(async (req, res) => {
+    res.json({ data: await getTenantAuditLog(req.params.id) });
+  }),
+);
+
+router.get(
+  '/:id/export',
+  canProvision,
+  validate({ params: tenantIdParam }),
+  asyncHandler(async (req, res) => {
+    const data = await exportTenantData(req.params.id);
+
+    res.setHeader('Content-Type', 'application/json');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${data.tenant.slug}-export-${new Date().toISOString().slice(0, 10)}.json"`,
+    );
+    res.send(JSON.stringify(data, null, 2));
+  }),
+);
+
+// --- provisioning ------------------------------------------------------------
+
+router.post(
+  '/:id/activate',
+  canProvision,
+  validate({ params: tenantIdParam, body: activateTenantSchema }),
+  asyncHandler(async (req, res) => {
+    const result = await activateTenant(req.params.id, req.body);
+
+    // The API keys in this response are plaintext and are never retrievable
+    // again — the response body says so, so nobody discards it by accident.
+    res.status(201).json({
+      data: result,
+      message: 'Workspace activated. Copy the API keys now — they cannot be shown again.',
+    });
+  }),
+);
+
+router.post(
+  '/:id/suspend',
+  canProvision,
+  validate({ params: tenantIdParam, body: suspendTenantSchema }),
+  asyncHandler(async (req, res) => {
+    res.json({ data: await suspendTenant(req.params.id, req.body.reason) });
+  }),
+);
+
+router.post(
+  '/:id/reactivate',
+  canProvision,
+  validate({ params: tenantIdParam, body: reactivateTenantSchema }),
+  asyncHandler(async (req, res) => {
+    res.json({ data: await reactivateTenant(req.params.id, req.body.reason) });
+  }),
+);
+
+router.post(
+  '/:id/change-plan',
+  canProvision,
+  validate({ params: tenantIdParam, body: changePlanSchema }),
+  asyncHandler(async (req, res) => {
+    res.json({ data: await changePlan(req.params.id, req.body) });
+  }),
+);
+
+router.post(
+  '/:id/offboard',
+  canProvision,
+  validate({ params: tenantIdParam, body: offboardTenantSchema }),
+  asyncHandler(async (req, res) => {
+    res.json({ data: await offboardTenant(req.params.id, req.body) });
+  }),
+);
+
+// --- impersonation (module 2.10, scoped to a tenant) -------------------------
+
+router.post(
+  '/:id/impersonate',
+  validate({ params: tenantIdParam, body: impersonateSchema }),
+  asyncHandler(async (req, res) => {
+    assertMayImpersonate(req.auth.role);
+
+    res.json(
+      await startImpersonation({
+        tenantId: req.params.id,
+        admin: { id: req.auth.userId, email: req.auth.email ?? null, role: req.auth.role },
+        reason: req.body.reason,
+      }),
+    );
+  }),
+);
+
+router.post(
+  '/:id/impersonate/end',
+  validate({ params: tenantIdParam }),
+  asyncHandler(async (req, res) => {
+    res.json(
+      await endImpersonation({
+        tenantId: req.params.id,
+        admin: { id: req.auth.userId, email: req.auth.email ?? null },
+      }),
+    );
+  }),
+);
+
+export default router;

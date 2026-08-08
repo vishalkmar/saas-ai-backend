@@ -1,0 +1,88 @@
+import { createApp } from './app.js';
+import { env } from './config/env.js';
+import { registerAllJobs } from './jobs/index.js';
+import { logger } from './lib/logger.js';
+import { applyMigrations } from './lib/migrate.js';
+import { initObservability, installProcessHandlers } from './lib/observability.js';
+import { connectDatabase, disconnectDatabase } from './lib/prisma.js';
+import { startScheduler, stopScheduler } from './lib/scheduler.js';
+
+const SHUTDOWN_TIMEOUT_MS = 15_000;
+
+async function main() {
+  initObservability();
+
+  /*
+   * Migrations first, before anything connects or serves.
+   *
+   * This is what makes deploying just "start the server": the code and the
+   * schema it needs ship together and cannot separate. It throws on failure,
+   * and `main().catch` below exits — an API answering requests against a schema
+   * it was not built for corrupts data quietly, which is worse than being down
+   * loudly.
+   */
+  await applyMigrations();
+
+  await connectDatabase();
+
+  /*
+   * Jobs are registered on every instance so the admin console can list them
+   * and trigger one by hand, but the cron timers only start where
+   * SCHEDULER_ENABLED is set. Registration is free; running is the part that
+   * needs to happen in exactly one place.
+   */
+  registerAllJobs();
+  startScheduler();
+
+  const app = createApp();
+  const server = app.listen(env.PORT, () => {
+    logger.info({ port: env.PORT, env: env.NODE_ENV }, `API listening on ${env.API_PUBLIC_URL}`);
+  });
+
+  let shuttingDown = false;
+
+  /**
+   * Graceful shutdown: stop accepting connections, let in-flight requests
+   * finish, then close the DB pool. The hard timeout exists because a hung
+   * keep-alive socket would otherwise block a deploy indefinitely.
+   * @param {number} code
+   */
+  async function shutdown(code = 0) {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    logger.info('Shutting down…');
+
+    // Before the server stops accepting connections, so a job cannot start
+    // against a database that is about to close underneath it.
+    stopScheduler();
+
+    const forceExit = setTimeout(() => {
+      logger.fatal('Graceful shutdown timed out — forcing exit');
+      process.exit(code || 1);
+    }, SHUTDOWN_TIMEOUT_MS);
+    forceExit.unref();
+
+    server.close(async () => {
+      try {
+        await disconnectDatabase();
+      } catch (error) {
+        logger.error({ err: error }, 'Failed to close the database connection');
+      }
+      clearTimeout(forceExit);
+      process.exit(code);
+    });
+  }
+
+  installProcessHandlers({ onShutdown: shutdown });
+  for (const signal of ['SIGTERM', 'SIGINT']) {
+    process.on(signal, () => {
+      logger.info({ signal }, 'Received shutdown signal');
+      void shutdown(0);
+    });
+  }
+}
+
+main().catch((error) => {
+  logger.fatal({ err: error }, 'Failed to start the API');
+  process.exit(1);
+});

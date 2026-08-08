@@ -1,0 +1,86 @@
+import { Router } from 'express';
+
+import adminBillingRoutes from './admin/billing.routes.js';
+import adminContractRoutes from './admin/contracts.routes.js';
+import adminLeadRoutes from './admin/leads.routes.js';
+import adminPlanRoutes from './admin/plans.routes.js';
+import adminSubscriptionRoutes from './admin/subscriptions.routes.js';
+import adminTenantRoutes from './admin/tenants.routes.js';
+import apiKeyRoutes from './api-keys.routes.js';
+import authRoutes from './auth.routes.js';
+import billingRoutes from './billing.routes.js';
+import billingWebhookRoutes from './billing.webhook.routes.js';
+import healthRoutes from './health.routes.js';
+import publicContractRoutes from './contracts.public.routes.js';
+import fileRoutes from './files.routes.js';
+import publicLeadRoutes from './leads.public.routes.js';
+import publicPlanRoutes from './plans.public.routes.js';
+
+/**
+ * The v1 route table.
+ *
+ * Groups are mounted in the order of the API Route Reference (spec §6). Each
+ * later phase adds its own router here and nowhere else:
+ *
+ *   Phase 3  → admin/leads.routes.js     /v1/admin/leads/*
+ *   Phase 4  → admin/contracts.routes.js /v1/admin/contracts/*
+ *   Phase 5  → admin/plans.routes.js     /v1/admin/plans/*
+ *   Phase 6  → admin/tenants.routes.js   /v1/admin/tenants/*
+ *   Phase 7  → billing.routes.js         /v1/billing/*
+ *   Phase 8  → admin/subscriptions.routes.js /v1/admin/subscriptions/*
+ *   Phase 12 → tenant.routes.js          /v1/tenant/*
+ *   Phase 13 → agents.routes.js          /v1/agents/*
+ *   Phase 20 → chat.routes.js            /v1/chat
+ *   …
+ */
+const router = Router();
+
+// Health first: it must answer even if something below fails to initialise.
+router.use(healthRoutes);
+
+/*
+ * Every sub-router is mounted under an explicit prefix.
+ *
+ * Mounting at `/` instead would leak that router's `router.use(...)` middleware
+ * onto every request that reaches it — the API-key router's `requireTenantUser`
+ * would reject admin requests to entirely unrelated paths, which is exactly the
+ * kind of failure that looks like a broken token rather than a routing mistake.
+ */
+router.use('/auth', authRoutes);
+router.use('/api-keys', apiKeyRoutes);
+
+// Phase 3
+router.use('/leads', publicLeadRoutes);
+router.use('/admin/leads', adminLeadRoutes);
+
+// Phase 4
+router.use('/contracts', publicContractRoutes);
+router.use('/admin/contracts', adminContractRoutes);
+router.use('/files', fileRoutes);
+
+// Phase 5
+router.use('/plans', publicPlanRoutes);
+router.use('/admin/plans', adminPlanRoutes);
+
+// Phase 6 — the customer directory also owns impersonation, which is tenant-scoped.
+router.use('/admin/tenants', adminTenantRoutes);
+
+// Phase 7 — the webhook is mounted before the authenticated billing routes so a
+// gateway callback never passes through tenant auth it cannot satisfy.
+router.use('/billing/webhook', billingWebhookRoutes);
+router.use('/billing', billingRoutes);
+router.use('/admin/billing', adminBillingRoutes);
+
+// Phase 8
+router.use('/admin/subscriptions', adminSubscriptionRoutes);
+
+router.get('/', (req, res) => {
+  res.json({
+    name: 'AI-Agent SaaS Platform API',
+    version: 'v1',
+    documentation: '/docs',
+    status: 'ok',
+  });
+});
+
+export default router;

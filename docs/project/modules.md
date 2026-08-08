@@ -1,0 +1,447 @@
+# modules.md — Flat Module Checklist (Phase 0 → Phase 32)
+
+Every module from the build spec, in one checkable list. Tick an item **only** when it satisfies the
+Definition of Done (Section 12 of the spec): backend wired to Postgres, Zod validation, role checks,
+unit + integration + one E2E test, security review, real (non-mock) frontend, loading/empty/error
+states, notification/email hooks, and a `phase-N.md` written.
+
+Legend: `[ ]` not started · `[~]` in progress · `[x]` done · `[!]` blocked (reason in brackets)
+
+---
+
+## Phase 0 — Foundations, Monorepo & Environment Setup
+
+- [x] 0.01 Initialise repo structure (`backend/`, `frontend/`, `docs/`) — _two-folder layout per owner; see memory.md §2_
+- [x] 0.02 Configure NeonDB Postgres project + branching — _project live, migrated and seeded; per-env branches still to create_
+- [x] 0.03 Set up Prisma schema project and migration workflow
+- [x] 0.04 Environment variable strategy (`.env` per app, never committed) + documented `.env.example`
+- [x] 0.05 Shared ESLint/Prettier config across backend + frontend
+- [x] 0.06 GitHub Actions skeleton: lint + test on PR
+- [!] 0.07 Provision Cloudflare zone (DNS, proxy) — [needs domain + owner account]
+- [!] 0.08 Set up Cloudinary account/buckets — [needs owner account]
+- [x] 0.09 Transactional email credentials — _switched to Brevo (HTTP API) per owner; see phase-02_
+- [x] 0.10 Cashfree sandbox account + test credentials — _supplied; wiring lands in Phase 7_
+- [x] 0.11 NVIDIA NIM API key + model failover chain — _supplied; wiring lands in Phase 18_
+- [x] 0.12 Create `memory.md`, `modules.md`, phase-log convention (now `backend/docs/project/`)
+- [x] 0.13 Coding standards doc (naming, folder structure, commit conventions)
+- [x] 0.14 Error tracking (Sentry-compatible) skeleton
+- [x] 0.15 Local dev `docker-compose` (Postgres + pgvector, Redis) for offline dev
+
+## Phase 1 — Core Database Schema & Entities
+
+- [x] 1.01 Tenant, TenantUser, AdminStaff, Role/Permission tables
+- [x] 1.02 Lead, Contract tables with status enums
+- [x] 1.03 Plan, Subscription, Invoice, Payment/Transaction tables
+- [x] 1.04 Agent, DataSource, KnowledgeChunk metadata, SystemPromptConfig tables
+- [x] 1.05 Integration, ApiKey, UsageRecord tables
+- [x] 1.06 Conversation, Message tables
+- [x] 1.07 Report, NotificationEvent, NotificationLog, EmailLog tables
+- [x] 1.08 SupportTicket, AuditLog tables
+- [x] 1.09 `tenant_id` FK + index on every tenant-scoped table
+- [x] 1.10 Seed scripts for local/staging demo data
+- [~] 1.11 ERD documentation versioned alongside migrations
+- [x] 1.12 DB-level constraints (unique emails, safe cascades, soft-delete pattern)
+- [x] 1.13 Row-level access helper functions/middleware for tenant isolation
+- [x] 1.14 Integration tests asserting cross-tenant data leakage is impossible
+- [x] 1.15 Document schema in `docs/schema.md`
+
+## Phase 2 — Authentication & Access Control
+
+- [x] 2.01 JWT access + refresh token issuing service
+- [x] 2.02 Password hashing (argon2) + password reset flow
+- [x] 2.03 Admin staff login + role middleware (Super Admin, Finance, Support, Sales)
+- [x] 2.04 Tenant login + role middleware (Owner, Editor, Developer)
+- [x] 2.05 API-key issuing, hashing/storage, per-request auth middleware
+- [x] 2.06 Scoped permissions per API key (chat-only, train, admin)
+- [x] 2.07 Session/device management (list + revoke)
+- [x] 2.08 Rate limiting per auth type (staff, tenant, api key, public widget key)
+- [x] 2.09 Domain-lock for public widget keys
+- [x] 2.10 'Impersonate tenant / view-as' for Admin support, fully audit-logged
+- [x] 2.11 Auth unit + integration tests for every realm
+- [x] 2.12 Pen-test checklist pass: token expiry, refresh rotation, brute-force protection
+
+## Phase 3 — Admin Portal: Leads & Onboarding Pipeline
+
+- [x] 3.01 Lead model API (create from marketing form, list, update stage)
+- [x] 3.02 Kanban onboarding pipeline UI (New/Contacted/Contract Sent/Signed/Activated)
+- [x] 3.03 Lead detail view: notes, activity timeline, assigned sales owner
+- [x] 3.04 Wire marketing 'Book a Demo' form to Lead creation endpoint
+- [x] 3.05 Lead source tracking (UTM/referrer capture)
+- [x] 3.06 Email notification to Sales on new lead
+- [x] 3.07 Lead-to-tenant conversion action (creates pending Tenant)
+- [x] 3.08 Search/filter (stage, owner, date, plan interest)
+- [x] 3.09 CSV export of leads
+- [~] 3.10 Reminder/follow-up scheduling on stalled leads — _overdue + stalled queries and board filters ship; the reminder email needs the Phase 8 scheduler_
+- [x] 3.11 API + UI tests for the full pipeline
+- [x] 3.12 Audit logging for every stage change
+
+## Phase 4 — Admin Portal: Contracts Management
+
+- [x] 4.01 Contract templates model (editable clauses, plan-linked pricing tables)
+- [x] 4.02 'Generate Contract' flow from Lead/Tenant + selected Plan
+- [x] 4.03 E-signature integration (embedded provider or PDF + signed-upload)
+- [x] 4.04 Contract status tracking (Draft/Sent/Viewed/Signed/Expired)
+- [x] 4.05 Auto-send 'Contract Sent' + 'Contract Signed' emails
+- [~] 4.06 Renewal reminder logic (T-30 / T-7) — _job written, idempotent and tested; scheduling lands with Phase 8_
+- [x] 4.07 Contract document storage with versioning
+- [x] 4.08 Admin UI: contracts list, filters, detail/download
+- [x] 4.09 Signed contract enables the 'Activate Tenant' action
+- [x] 4.10 Custom/negotiated Enterprise contracts (manual price override)
+- [x] 4.11 Tests for contract lifecycle state machine
+- [x] 4.12 Audit logging on every contract action
+
+## Phase 5 — Admin Portal: Plans & Pricing Configuration Engine
+
+- [x] 5.01 Plan CRUD (name, monthly/yearly price, trial days)
+- [x] 5.02 Quota fields per plan (messages/mo, storage GB, max agents, max sources)
+- [x] 5.03 Feature-flag matrix per plan (whatsapp, voice, custom DB, SSH, …)
+- [x] 5.04 Overage pricing config (per 1k messages, per call-minute)
+- [x] 5.05 Plan versioning so live plan edits don't break existing subscribers
+- [x] 5.06 'Feature Comparison Table' data source shared by marketing + admin
+- [x] 5.07 Plan-to-Cashfree subscription-plan sync
+- [x] 5.08 Admin UI: plan list, edit form, feature toggle grid
+- [x] 5.09 Helper service `hasFeature(tenantId, featureKey)`
+- [x] 5.10 Tests for feature-gating helper + plan versioning edge cases
+- [x] 5.11 Document every feature flag key in `docs/feature-flags.md`
+
+## Phase 6 — Tenant Provisioning & Activation Engine
+
+- [x] 6.01 'Activate Tenant' action (requires signed Contract + selected Plan)
+- [x] 6.02 Provision Tenant, default Owner TenantUser, default Agent shell
+- [x] 6.03 Auto-generate initial API keys (test + placeholder live)
+- [x] 6.04 'Account Activated — Login Details' email with secure first-login link
+- [x] 6.05 Tenant status state machine (pending/active/suspended/churned)
+- [x] 6.06 Admin 'Suspend' / 'Reactivate' with reason capture
+- [x] 6.07 Admin 'Change Plan' with quota recalculation
+- [~] 6.08 Offboarding/churn flow (retention window, export, deletion) — _flow, export and dry-run sweep ship; cascade deletion of content is a Phase 30 task_
+- [x] 6.09 Internal notification to Finance + Support on activation
+- [x] 6.10 E2E test: lead → contract → signed → activated → tenant logs in
+- [x] 6.11 Audit logging for every provisioning action
+
+## Phase 7 — Billing Core: Cashfree Payment Gateway Integration
+
+- [x] 7.01 Cashfree one-time payment links (setup fee)
+- [~] 7.02 Cashfree Subscriptions API for recurring billing — _recurring cycle ships as one order per period (one settlement path); mandate-based auto-debit is a Phase 8 decision_
+- [x] 7.03 Webhook receiver + signature verification
+- [x] 7.04 Map webhook events to Payment/Invoice status
+- [x] 7.05 Retry/dunning logic on failed recurring payment
+- [x] 7.06 Manual payment/refund action (Finance role only)
+- [x] 7.07 Sandbox vs live key switching per environment
+- [x] 7.08 PCI-safe practices: no raw card data, hosted checkout only
+- [x] 7.09 Nightly reconciliation job (Cashfree txns vs internal Invoices)
+- [x] 7.10 Sandbox tests: success / failure / timeout
+- [x] 7.11 Audit logging for all payment-affecting actions
+
+## Phase 8 — Billing: Subscription Lifecycle Management
+
+- [x] 8.01 Renewal scheduler (auto-charge on cycle date)
+- [x] 8.02 Upgrade/downgrade proration logic
+- [x] 8.03 Trial handling + trial-to-paid conversion
+- [x] 8.04 Grace period + auto-suspend on repeated failure
+- [x] 8.05 Cancellation flow with confirmation + win-back email
+- [~] 8.06 Usage-overage calculation job feeding next invoice — _calculation, pricing, invoicing and tests are complete; reads zero until Phase 29 writes `UsageRollup`_
+- [x] 8.07 'Renewal Reminder (T-7)' + 'Subscription Expired' triggers
+- [x] 8.08 Admin visibility into subscription health across tenants
+- [x] 8.09 Tests for every subscription state transition
+- [x] 8.10 Subscription state machine diagram in `docs/billing.md`
+
+## Phase 9 — Invoicing & Revenue Dashboard
+
+- [ ] 9.01 Invoice PDF generation (line items, tax, Cashfree reference)
+- [ ] 9.02 Tenant-facing invoice list + download
+- [ ] 9.03 Admin Payments & Invoices screen with search/filter/export
+- [ ] 9.04 MRR/ARR calculation service
+- [ ] 9.05 Churn rate calculation service
+- [ ] 9.06 Plan-mix + cohort revenue breakdown
+- [ ] 9.07 Revenue Dashboard charts (trend, plan mix, churn)
+- [ ] 9.08 Cost-vs-revenue margin view (ties to Phase 29)
+- [ ] 9.09 Tests for revenue calculation accuracy on seeded data
+- [ ] 9.10 Metric definitions in `docs/metrics.md`
+
+## Phase 10 — Email Notification System
+
+- [ ] 10.01 Transactional email service wrapper (Nodemailer + Google SMTP)
+- [ ] 10.02 Template engine (MJML/Handlebars) with variable injection
+- [ ] 10.03 Admin 'Email Template Manager' UI (list, edit, preview, versioning)
+- [ ] 10.04 Welcome/Account Created, Contract Sent, Contract Signed
+- [ ] 10.05 Account Activated, Payment Receipt, Payment Failed/Retry
+- [ ] 10.06 Plan Upgraded/Downgraded, Renewal Reminder (T-7), Subscription Expired
+- [ ] 10.07 Usage Quota Warning, Password Reset, Support Ticket Update
+- [ ] 10.08 EmailLog persistence (sent/opened/bounced/failed)
+- [ ] 10.09 Retry-on-failure queue for transient SMTP errors
+- [ ] 10.10 Unsubscribe/preference handling for non-critical categories
+- [ ] 10.11 Tests for template rendering + trigger firing
+- [ ] 10.12 Event → Email matrix in `docs/emails.md`
+
+## Phase 11 — In-App & Cross-Channel Notification System
+
+- [ ] 11.01 Internal event schema (type, payload, tenant/admin scope)
+- [ ] 11.02 Notification service fanning events to in-app + email + webhook
+- [ ] 11.03 In-app notification storage + read/unread state
+- [ ] 11.04 Real-time delivery (SSE/WebSocket)
+- [ ] 11.05 Admin 'Notification Center' config UI (event → channel matrix)
+- [ ] 11.06 Tenant-facing Notifications screen
+- [ ] 11.07 Events: lead submitted, contract signed, payment success/failure, plan expiring, quota 90%, ticket raised
+- [ ] 11.08 Webhook signing + delivery + retry for tenant webhooks
+- [ ] 11.09 Notification digesting (batch low-priority events)
+- [ ] 11.10 Tests for event fan-out correctness
+- [ ] 11.11 Event catalog in `docs/events.md`
+
+## Phase 12 — Customer Dashboard: Shell, Navigation & Tenant Settings
+
+- [ ] 12.01 Tenant Dashboard app shell (sidebar, header, breadcrumb)
+- [ ] 12.02 Tenant Overview screen (KPIs, charts) on real data
+- [ ] 12.03 Tenant profile/settings (company info, branding/logo for widget)
+- [ ] 12.04 Team & Roles screen (invite, assign Owner/Editor/Developer)
+- [ ] 12.05 Plan-aware UI gating matching Phase 5 flags
+- [ ] 12.06 Responsive layout down to tablet width
+- [ ] 12.07 Empty/loading/error states for every dashboard screen
+- [ ] 12.08 Global dashboard search (agents, sources, conversations)
+- [ ] 12.09 Component tests for shell + navigation
+- [ ] 12.10 E2E: tenant login → Overview → navigate every section
+
+## Phase 13 — AI Training Studio: File Upload Infrastructure
+
+- [ ] 13.01 Cloudinary signed/resumable upload SDK on frontend
+- [ ] 13.02 Backend endpoint issuing signed Cloudinary upload params
+- [ ] 13.03 DataSource record creation on upload complete
+- [ ] 13.04 File-type/size validation against plan storage quota
+- [ ] 13.05 Virus/malware scanning before queueing
+- [ ] 13.06 Ingestion job queue (BullMQ/Redis)
+- [ ] 13.07 Ingestion status tracking (uploaded → parsing → embedding → indexed/failed)
+- [ ] 13.08 Training Studio upload-zone UI per file category
+- [ ] 13.09 Ingestion queue/status table UI with live progress
+- [ ] 13.10 Tests for upload → queued → processed pipeline
+- [ ] 13.11 Storage-quota enforcement + 'quota exceeded' UI messaging
+
+## Phase 14 — AI Training Studio: Document Parsing Pipeline
+
+- [ ] 14.01 PDF text extraction
+- [ ] 14.02 DOCX extraction preserving heading structure
+- [ ] 14.03 XLSX/CSV tabular extraction (row/column-aware chunking)
+- [ ] 14.04 PPTX slide + speaker-notes extraction
+- [ ] 14.05 Shared `ParsedDocument` intermediate format
+- [ ] 14.06 Content cleaning (boilerplate, headers/footers, page numbers)
+- [ ] 14.07 Per-type chunking strategy configuration
+- [ ] 14.08 Error handling for corrupt/unsupported files
+- [ ] 14.09 Tests against sample files for every format
+- [ ] 14.10 `docs/training-formats.md`
+
+## Phase 15 — AI Training Studio: Media Pipeline (Image, Audio, Video)
+
+- [ ] 15.01 OCR for images
+- [ ] 15.02 Vision captioning for images without text
+- [ ] 15.03 Speech-to-text transcription for audio
+- [ ] 15.04 Video pipeline: audio-track transcription + keyframe captioning
+- [ ] 15.05 Duration/size limits per plan
+- [ ] 15.06 Transcript review/edit UI before commit
+- [ ] 15.07 Async job handling with progress %
+- [ ] 15.08 Tests for media → transcript → chunk pipeline
+- [ ] 15.09 Cost/latency notes in `docs/training-formats.md`
+
+## Phase 16 — AI Training Studio: Webpage & HTML Ingestion
+
+- [ ] 16.01 Single-URL crawler (fetch + HTML-to-clean-text)
+- [ ] 16.02 Multi-page crawl with depth/page limit
+- [ ] 16.03 robots.txt respect + same-domain-only by default
+- [ ] 16.04 Re-crawl/refresh scheduling (daily/weekly)
+- [ ] 16.05 Raw HTML paste option
+- [ ] 16.06 Crawl status + page list UI
+- [ ] 16.07 Crawler edge-case tests (redirects, non-HTML, broken links)
+- [ ] 16.08 Crawler limits/etiquette in `docs/training-formats.md`
+
+## Phase 17 — RAG Core: Chunking, Embeddings & Vector Database
+
+- [ ] 17.01 Provision vector DB with per-tenant namespace strategy
+- [ ] 17.02 Embedding generation service (batched, retry-safe)
+- [ ] 17.03 Chunk metadata schema (source, tags, page/section, tenant_id, agent_id)
+- [ ] 17.04 Re-embedding/versioning without corrupting the live index
+- [ ] 17.05 Similarity search with configurable top-k + score threshold
+- [ ] 17.06 Hybrid search (keyword + vector)
+- [ ] 17.07 Vector deletion when a DataSource is removed
+- [ ] 17.08 Tests verifying strict tenant/agent isolation in retrieval
+- [ ] 17.09 Load-test vector search latency
+- [ ] 17.10 `docs/rag-architecture.md`
+
+## Phase 18 — RAG Core: LangChain / LangGraph Orchestration
+
+- [ ] 18.01 LangChain retrieval chain wired to Phase 17 vector service
+- [ ] 18.02 LangGraph state graph (KB vs connected DB vs fallback)
+- [ ] 18.03 Prompt templates injecting SystemPromptConfig
+- [ ] 18.04 Citation/source attribution in answers
+- [ ] 18.05 Fallback handling below confidence threshold
+- [ ] 18.06 Conversation memory (short-term context window)
+- [ ] 18.07 Guardrail checks (restricted topics) before returning a response
+- [ ] 18.08 Model-provider abstraction (NVIDIA NIM → production model per plan)
+- [ ] 18.09 Tests for orchestration branching logic
+- [ ] 18.10 Load-test end-to-end response latency
+
+## Phase 19 — System Prompt & Persona Configuration Engine
+
+- [ ] 19.01 SystemPromptConfig CRUD API per Agent
+- [ ] 19.02 Persona editor UI (name, tone, prompt, restricted topics, fallback, languages)
+- [ ] 19.03 Prompt versioning with rollback
+- [ ] 19.04 Prompt preview against a sample question
+- [ ] 19.05 Guardrail enforcement hook into Phase 18 pipeline
+- [ ] 19.06 Tests for versioning + guardrail enforcement
+- [ ] 19.07 In-product prompt-writing guidance
+
+## Phase 20 — Chat Engine & Playground
+
+- [ ] 20.01 Core `/v1/chat` endpoint (retrieval + persona + model call)
+- [ ] 20.02 Conversation/Message persistence for every channel
+- [ ] 20.03 Streaming response support (SSE)
+- [ ] 20.04 Playground chat mode against draft agent version
+- [ ] 20.05 Playground call-mode simulation UI
+- [ ] 20.06 Publish/Rollback mechanism (live vs draft agent version)
+- [ ] 20.07 Conversation rating/feedback capture
+- [ ] 20.08 Tests for chat correctness + streaming
+- [ ] 20.09 Load-test concurrent conversations
+
+## Phase 21 — Voice / Call Agent Engine
+
+- [ ] 21.01 Telephony/voice provider integration (SIP/PSTN or WebRTC)
+- [ ] 21.02 Streaming speech-to-text for live transcription
+- [ ] 21.03 Wire live transcript into the Phase 18/20 pipeline
+- [ ] 21.04 Text-to-speech for agent responses
+- [ ] 21.05 Call recording + storage with consent messaging
+- [ ] 21.06 Transfer-to-human fallback flow
+- [ ] 21.07 Call UI (Playground + widget) with live transcript
+- [ ] 21.08 Call-minute metering feeding Phase 29
+- [ ] 21.09 Tests using recorded sample audio
+- [ ] 21.10 `docs/voice.md`
+
+## Phase 22 — Integration: WhatsApp Business Connector
+
+- [ ] 22.01 WhatsApp Cloud API credential storage per tenant
+- [ ] 22.02 Inbound webhook receiver + signature verification
+- [ ] 22.03 Outbound message sending
+- [ ] 22.04 Template message support
+- [ ] 22.05 Webhook → Conversation/Message mapping
+- [ ] 22.06 Connection status/health check in Integrations Hub
+- [ ] 22.07 WhatsApp Setup screen with test-send
+- [ ] 22.08 Tests using sandbox/test numbers
+- [ ] 22.09 `docs/integrations/whatsapp.md`
+
+## Phase 23 — Integration: Email Channel Connector
+
+- [ ] 23.01 IMAP polling / push inbound ingestion
+- [ ] 23.02 SMTP outbound as tenant's configured address
+- [ ] 23.03 Auto-send vs draft-for-review toggle
+- [ ] 23.04 Thread → Conversation mapping
+- [ ] 23.05 Spam/loop protection
+- [ ] 23.06 Email Channel Setup screen
+- [ ] 23.07 Tests for inbound → parse → reply loop
+- [ ] 23.08 `docs/integrations/email.md`
+
+## Phase 24 — Integration: Custom Database Connector (Read-Only Sandbox)
+
+- [ ] 24.01 DB credential storage (Postgres/MySQL/MongoDB) encrypted at rest
+- [ ] 24.02 Connection test + schema introspection
+- [ ] 24.03 Table/view/column allow-list configuration
+- [ ] 24.04 Strictly read-only query sandbox (separate role, timeout, row limits)
+- [ ] 24.05 NL → safe scoped SQL generation in the LangGraph pipeline
+- [ ] 24.06 Query logging/audit trail
+- [ ] 24.07 Database Connector setup screen with read-only messaging
+- [ ] 24.08 Tests proving write/delete are impossible
+- [ ] 24.09 `docs/integrations/database.md`
+
+## Phase 25 — Integration: Website Widget SDK
+
+- [ ] 25.01 Lightweight embeddable `widget.js` (script-tag install)
+- [ ] 25.02 Bubble + full chat window UI, brandable per tenant
+- [ ] 25.03 Domain-lock enforcement using the public widget key
+- [ ] 25.04 Widget → `/v1/chat` wiring with session persistence
+- [ ] 25.05 Bundle size optimisation
+- [ ] 25.06 Widget customisation options in the dashboard
+- [ ] 25.07 Cross-browser tests for the embed script
+- [ ] 25.08 `docs/integrations/website-widget.md`
+
+## Phase 26 — Public API & Multi-Language SDKs
+
+- [ ] 26.01 Finalise and freeze the v1 REST API contract
+- [ ] 26.02 Node.js/npm SDK
+- [ ] 26.03 Python/pip SDK
+- [ ] 26.04 PHP/composer SDK
+- [ ] 26.05 Consistent error-response shape + status codes
+- [ ] 26.06 Per-plan rate limiting at the gateway layer
+- [ ] 26.07 API Keys & SDK screen with copy-paste snippets
+- [ ] 26.08 Publish SDKs to npm/PyPI/Packagist
+- [ ] 26.09 SDK integration tests against staging
+- [ ] 26.10 `docs/api-versioning.md`
+
+## Phase 27 — API Documentation Portal
+
+- [ ] 27.01 Docs site scaffold
+- [ ] 27.02 Getting Started, Authentication, SDK Install pages
+- [ ] 27.03 Auto-generated Core Endpoints reference from OpenAPI
+- [ ] 27.04 Training API, Webhooks, Rate Limits & Errors pages
+- [ ] 27.05 Interactive 'try it' console (test keys only, rate-limited)
+- [ ] 27.06 Changelog page fed by release notes
+- [ ] 27.07 Docs search
+- [ ] 27.08 Tests ensuring doc code samples execute against staging
+
+## Phase 28 — Reports Generator (Query → PDF/Excel/PPT)
+
+- [ ] 28.01 NL-to-data-query pipeline reusing Phase 18 orchestration
+- [ ] 28.02 PDF report generation
+- [ ] 28.03 Excel report generation (formatted, charted)
+- [ ] 28.04 PowerPoint report generation
+- [ ] 28.05 Reports Generator screen with format selector
+- [ ] 28.06 Report history + re-download
+- [ ] 28.07 Per-plan limits on generation frequency/complexity
+- [ ] 28.08 Tests for each output format
+- [ ] 28.09 `docs/reports.md`
+
+## Phase 29 — Usage Metering & AI Cost Monitoring
+
+- [ ] 29.01 UsageRecord capture on every chat/call/report/training event
+- [ ] 29.02 Per-tenant daily aggregation rollups
+- [ ] 29.03 Quota-vs-usage comparison feeding Quota Warning notification
+- [ ] 29.04 Model-cost calculation per tenant
+- [ ] 29.05 Admin 'Platform Usage & AI Cost Monitor' screen
+- [ ] 29.06 Tenant-facing usage screen (used/quota, overage so far)
+- [ ] 29.07 Margin-threshold alerting
+- [ ] 29.08 Tests for aggregation accuracy
+- [ ] 29.09 `docs/cost-model.md`
+
+## Phase 30 — Security Hardening & Compliance
+
+- [ ] 30.01 All public traffic behind Cloudflare (proxy, WAF, DDoS, origin hidden)
+- [ ] 30.02 HTTPS/TLS everywhere + HSTS
+- [ ] 30.03 Dependency vulnerability scanning in CI + fixes
+- [ ] 30.04 Review/harden every endpoint's input validation
+- [ ] 30.05 Rate limiting + brute-force protection across auth/chat/API-key
+- [ ] 30.06 Secrets management (environment-injected at deploy)
+- [ ] 30.07 Encryption at rest for sensitive fields
+- [ ] 30.08 Tenant-isolation penetration tests on every module
+- [ ] 30.09 CSRF protection + per-app CORS allow-lists
+- [ ] 30.10 Audit logging coverage review
+- [ ] 30.11 Automated backups + restore drill for NeonDB
+- [ ] 30.12 Full security review checklist before launch
+- [ ] 30.13 `docs/security.md`
+
+## Phase 31 — Support Ticket System
+
+- [ ] 31.01 SupportTicket CRUD API
+- [ ] 31.02 Ticket threading (tenant + agent replies)
+- [ ] 31.03 SLA timer logic per priority
+- [ ] 31.04 Admin Support Tickets queue screen
+- [ ] 31.05 Tenant 'raise a ticket' + history screen
+- [ ] 31.06 'Ticket raised' / 'Ticket Update' notifications + emails
+- [ ] 31.07 Internal ticket assignment/ownership
+- [ ] 31.08 Tests for ticket lifecycle
+- [ ] 31.09 `docs/support-sla.md`
+
+## Phase 32 — QA, Load Testing, Deployment & Launch Readiness
+
+- [ ] 32.01 Full regression suite (unit + integration + E2E)
+- [ ] 32.02 Load tests on chat, ingestion, payment webhooks
+- [ ] 32.03 Multi-tenant isolation stress test
+- [ ] 32.04 Finalise CI/CD pipelines per environment
+- [ ] 32.05 Production monitoring/alerting
+- [ ] 32.06 Log aggregation across services
+- [ ] 32.07 Staged rollout plan (internal → beta → GA)
+- [ ] 32.08 Roll `phase-N.md` files into `launch-readiness.md`
+- [ ] 32.09 Go-live checklist review against every phase's DoD
+- [ ] 32.10 Rollback plan for critical production issues
