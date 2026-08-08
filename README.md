@@ -131,25 +131,26 @@ Two settings that must be deliberate in production:
 
 ## Build status
 
-| Phase | Title                             | Status         |
-| ----- | --------------------------------- | -------------- |
-| 0     | Foundations & environment setup   | ✅ done¹       |
-| 1     | Core database schema & entities   | ✅ done        |
-| 2     | Authentication & access control   | ✅ done        |
-| 3     | Admin portal — leads & onboarding | ✅ done        |
-| 4     | Admin portal — contracts          | ✅ done        |
-| 5     | Plans & pricing configuration     | ✅ done        |
-| 6     | Tenant provisioning & activation  | ✅ done        |
-| 7     | Billing core — Cashfree           | ✅ done        |
-| 8     | Subscription lifecycle            | ✅ done        |
-| 9     | Invoicing & revenue dashboard     | ✅ done        |
-| 10    | Email notification system         | ⬜ next        |
-| 11–32 | See `docs/project/modules.md`     | ⬜ not started |
+| Phase | Title                                | Status         |
+| ----- | ------------------------------------ | -------------- |
+| 0     | Foundations & environment setup      | ✅ done¹       |
+| 1     | Core database schema & entities      | ✅ done        |
+| 2     | Authentication & access control      | ✅ done        |
+| 3     | Admin portal — leads & onboarding    | ✅ done        |
+| 4     | Admin portal — contracts             | ✅ done        |
+| 5     | Plans & pricing configuration        | ✅ done        |
+| 6     | Tenant provisioning & activation     | ✅ done        |
+| 7     | Billing core — Cashfree              | ✅ done        |
+| 8     | Subscription lifecycle               | ✅ done        |
+| 9     | Invoicing & revenue dashboard        | ✅ done        |
+| 10    | Email notification system            | ✅ done        |
+| 11    | In-app & cross-channel notifications | ⬜ next        |
+| 12–32 | See `docs/project/modules.md`        | ⬜ not started |
 
 ¹ Cloudinary (Phase 13) and Cloudflare (Phase 30) are still unprovisioned and marked `[!]` in
 `docs/project/modules.md`.
 
-Current test count: **396**.
+Current test count: **439**.
 
 ---
 

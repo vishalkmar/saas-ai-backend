@@ -749,7 +749,7 @@ describe('reminders', () => {
     const { tenant } = await makeSubscriber({ daysIntoPeriod: 25, periodDays: 30 });
 
     await runRenewalReminders({});
-    const first = sentMailbox.filter((m) => m.tag === 'renewal-reminder').length;
+    const first = sentMailbox.filter((m) => m.tag === 'subscription.renewal_reminder').length;
     expect(first).toBeGreaterThanOrEqual(1);
 
     sentMailbox.length = 0;
@@ -757,7 +757,7 @@ describe('reminders', () => {
 
     // Guarded by a column, not by the date window — a window is not idempotent
     // and a job that runs twice must not email the customer twice.
-    const forTenant = sentMailbox.filter((m) => m.tag === 'renewal-reminder');
+    const forTenant = sentMailbox.filter((m) => m.tag === 'subscription.renewal_reminder');
     expect(forTenant.some((m) => m.to === tenant.contactEmail)).toBe(false);
   });
 
@@ -774,7 +774,9 @@ describe('reminders', () => {
     sentMailbox.length = 0;
     await runRenewalReminders({});
 
-    expect(sentMailbox.some((m) => m.tag === 'renewal-reminder' && m.to === tenant.contactEmail)).toBe(false);
+    expect(
+      sentMailbox.some((m) => m.tag === 'subscription.renewal_reminder' && m.to === tenant.contactEmail),
+    ).toBe(false);
   });
 
   it('warns about a trial ending', async () => {
@@ -785,7 +787,9 @@ describe('reminders', () => {
 
     await runRenewalReminders({});
 
-    expect(sentMailbox.some((m) => m.tag === 'trial-ending' && m.to === tenant.contactEmail)).toBe(true);
+    expect(
+      sentMailbox.some((m) => m.tag === 'subscription.trial_ending' && m.to === tenant.contactEmail),
+    ).toBe(true);
   });
 
   it('sends one win-back email and never a second', async () => {
@@ -798,11 +802,15 @@ describe('reminders', () => {
     );
 
     await runWinBackCampaign({});
-    expect(sentMailbox.some((m) => m.tag === 'win-back' && m.to === tenant.contactEmail)).toBe(true);
+    expect(sentMailbox.some((m) => m.tag === 'subscription.win_back' && m.to === tenant.contactEmail)).toBe(
+      true,
+    );
 
     sentMailbox.length = 0;
     await runWinBackCampaign({});
-    expect(sentMailbox.some((m) => m.tag === 'win-back' && m.to === tenant.contactEmail)).toBe(false);
+    expect(sentMailbox.some((m) => m.tag === 'subscription.win_back' && m.to === tenant.contactEmail)).toBe(
+      false,
+    );
   });
 });
 

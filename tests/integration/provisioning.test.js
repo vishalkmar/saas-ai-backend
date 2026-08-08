@@ -77,9 +77,20 @@ async function prepareSignedDeal(token, { companyName = `Journey Co ${Math.rando
   await request(app)
     .post(`/v1/admin/contracts/${contract.body.data.id}/send`)
     .set('Authorization', `Bearer ${token}`)
-    .send({});
+    .send({})
+    .expect(200);
 
-  const signingToken = /contracts\/sign\/([^\s"<]+)/.exec(sentMailbox.at(-1)?.html ?? '')?.[1];
+  /*
+   * Find the contract email by its tag, rather than taking the last entry.
+   *
+   * `at(-1)` used to work and stopped in Phase 10, when internal notices became
+   * one send per recipient instead of one to a shared `to` list. Those are
+   * fire-and-forget from the lead route, so five of them now land *after* the
+   * mailbox is cleared and one of them is last. The test was asserting on
+   * ordering it never actually controlled.
+   */
+  const contractEmail = sentMailbox.find((m) => m.tag === 'contract.sent');
+  const signingToken = /contracts\/sign\/([^\s"<]+)/.exec(contractEmail?.html ?? '')?.[1];
 
   await request(app)
     .post(`/v1/contracts/sign/${signingToken}`)
@@ -203,7 +214,7 @@ describe('the whole journey (module 6.10)', () => {
     expect(lead.stage).toBe('ACTIVATED');
 
     // --- 7: the owner gets a set-password link, never a password
-    const activationEmail = sentMailbox.find((m) => m.subject.includes('workspace is ready'));
+    const activationEmail = sentMailbox.find((m) => m.tag === 'account.welcome');
     expect(activationEmail).toBeTruthy();
     expect(activationEmail.html).not.toMatch(/password is|temporary password/i);
 
@@ -378,7 +389,7 @@ describe('suspend and reactivate (module 6.06)', () => {
 
     // Give the owner a working password and a live session first.
     const setToken = /set-password\?token=([^\s"&<]+)/.exec(
-      sentMailbox.find((m) => m.subject.includes('workspace is ready')).html,
+      sentMailbox.find((m) => m.tag === 'account.welcome').html,
     )[1];
     await request(app)
       .post('/v1/auth/reset-password')
@@ -420,7 +431,7 @@ describe('suspend and reactivate (module 6.06)', () => {
     const { tenant, ownerEmail } = await activatedTenant(token);
 
     const setToken = /set-password\?token=([^\s"&<]+)/.exec(
-      sentMailbox.find((m) => m.subject.includes('workspace is ready')).html,
+      sentMailbox.find((m) => m.tag === 'account.welcome').html,
     )[1];
     await request(app)
       .post('/v1/auth/reset-password')

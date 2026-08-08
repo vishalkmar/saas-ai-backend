@@ -1,16 +1,15 @@
 import { env } from '../config/env.js';
 import { createLogger } from '../lib/logger.js';
-import { sendMail } from '../lib/mailer.js';
 import { prisma } from '../lib/prisma.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
+import { sendTemplatedEmail } from './email.service.js';
 
 const log = createLogger('lead-notification');
 
 /**
- * "A new lead came in" (module 3.06).
+ * "A new lead came in" (module 3.06; rewired in Phase 10).
  *
- * Phase 10 replaces the inline HTML here with the template manager and adds
- * `EmailLog` persistence and a retry queue. What stays is the recipient
+ * The markup moved to the template manager. What stays is the recipient
  * logic — who should hear about a lead is a business rule, not a template
  * concern.
  */
@@ -30,29 +29,26 @@ export async function notifySalesOfNewLead(lead) {
     return { sent: false, reason: 'no_recipients' };
   }
 
-  const link = `${env.APP_PUBLIC_URL}/admin/leads/${lead.id}`;
+  const data = {
+    companyName: lead.companyName,
+    contactName: lead.contactName,
+    contactEmail: lead.email,
+    phone: lead.phone,
+    planInterest: lead.interestedPlan?.name ?? null,
+    notes: lead.message ?? '(no message)',
+    leadUrl: `${env.APP_PUBLIC_URL}/admin/leads/${lead.id}`,
+  };
 
-  await sendMail({
-    to: recipients,
-    subject: `New lead: ${lead.companyName}`,
-    tag: 'lead-new',
-    text: [
-      `New lead from the marketing site.`,
-      ``,
-      `Company:  ${lead.companyName}`,
-      `Contact:  ${lead.contactName} <${lead.email}>`,
-      lead.phone ? `Phone:    ${lead.phone}` : null,
-      lead.interestedPlan ? `Interest: ${lead.interestedPlan.name}` : null,
-      lead.utmSource ? `Source:   ${lead.utmSource} / ${lead.utmCampaign ?? '—'}` : null,
-      ``,
-      lead.message ? `Message:\n${lead.message}` : null,
-      ``,
-      `Open it: ${link}`,
-    ]
-      .filter((line) => line !== null)
-      .join('\n'),
-    html: newLeadHtml(lead, link),
-  });
+  // One send per recipient — see tenant-notification.service.js for why a
+  // shared `to` list is the wrong shape for an internal notice.
+  for (const to of recipients) {
+    await sendTemplatedEmail({
+      templateKey: 'lead.new_internal',
+      to,
+      idempotencyKey: `lead-new:${lead.id}:${to}`,
+      data,
+    });
+  }
 
   return { sent: true, recipients: recipients.length };
 }
@@ -68,53 +64,4 @@ async function resolveRecipients(lead) {
   );
 
   return salesTeam.map((staff) => staff.email);
-}
-
-function newLeadHtml(lead, link) {
-  const row = (label, value) =>
-    value
-      ? `<tr>
-           <td style="padding:6px 12px 6px 0;color:#6b7280;font-size:13px;white-space:nowrap">${label}</td>
-           <td style="padding:6px 0;font-size:14px;color:#1f2430">${escapeHtml(value)}</td>
-         </tr>`
-      : '';
-
-  return `<!doctype html>
-<html><body style="margin:0;padding:24px;background:#f6f7f9;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:#1f2430">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center">
-    <table role="presentation" width="100%" style="max-width:560px;background:#fff;border-radius:12px;padding:28px">
-      <tr><td>
-        <p style="margin:0 0 4px;font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:#6b7280">New lead</p>
-        <h1 style="margin:0 0 20px;font-size:20px">${escapeHtml(lead.companyName)}</h1>
-
-        <table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;margin-bottom:20px">
-          ${row('Contact', lead.contactName)}
-          ${row('Email', lead.email)}
-          ${row('Phone', lead.phone)}
-          ${row('Company size', lead.companySize)}
-          ${row('Website', lead.website)}
-          ${row('Plan interest', lead.interestedPlan?.name)}
-          ${row('Campaign', lead.utmSource ? `${lead.utmSource} / ${lead.utmCampaign ?? '—'}` : null)}
-        </table>
-
-        ${
-          lead.message
-            ? `<div style="background:#f6f7f9;border-radius:8px;padding:14px;margin-bottom:20px">
-                 <p style="margin:0;font-size:14px;line-height:1.6;white-space:pre-wrap">${escapeHtml(lead.message)}</p>
-               </div>`
-            : ''
-        }
-
-        <a href="${link}" style="display:inline-block;background:#4f46e5;color:#fff;text-decoration:none;padding:11px 22px;border-radius:8px;font-size:14px;font-weight:600">Open in the Admin Portal</a>
-      </td></tr>
-    </table>
-  </td></tr></table>
-</body></html>`;
-}
-
-function escapeHtml(value) {
-  return String(value ?? '').replace(
-    /[&<>"']/g,
-    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
-  );
 }

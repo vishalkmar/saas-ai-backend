@@ -1374,6 +1374,33 @@ model WebhookDelivery {
   @@map("webhook_deliveries")
 }
 
+/// Who has asked not to receive a category of mail (Phase 10, module 10.10).
+///
+/// Keyed on the **email address**, not on a user id: the person who
+/// unsubscribes may not have an account, may have several, and may have left
+/// the company whose workspace they were in. The address is what the message
+/// was sent to and the only thing that identifies the recipient.
+///
+/// `transactional` never appears here. A password reset or an invoice is not
+/// marketing, and a system that lets someone unsubscribe from their own
+/// receipts is one that loses a dispute.
+model EmailSuppression {
+  id        String   @id @default(uuid()) @db.Uuid
+  email     String   @db.Citext
+  /// `lifecycle`, `marketing`, or `all`.
+  category  String
+  /// `unsubscribed`, `bounced`, `complained`, `manual`.
+  reason    String   @default("unsubscribed")
+  /// Set when the provider told us, rather than the recipient.
+  source    String   @default("recipient")
+  note      String?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@unique([email, category])
+  @@index([email])
+  @@map("email_suppressions")
+}
+
 model EmailTemplate {
   id          String   @id @default(uuid()) @db.Uuid
   key         String
@@ -1400,6 +1427,18 @@ model EmailLog {
   tenantId          String?     @map("tenant_id") @db.Uuid
   templateKey       String      @map("template_key")
   templateVersion   Int?        @map("template_version")
+  /// What kind of message this is. Decides whether an unsubscribe applies:
+  /// `transactional` mail is always delivered, `marketing` and `lifecycle` are
+  /// suppressible. Copied onto the log so a later template edit cannot
+  /// retroactively change what a past send was classified as.
+  category          String      @default("transactional")
+  /// Set by the caller for anything that must not send twice. A retried job or
+  /// a redelivered webhook finds the existing row instead of mailing again.
+  idempotencyKey    String?     @unique @map("idempotency_key")
+  /// When the retry sweep should try again. Null means no retry is pending —
+  /// either it succeeded, or it failed permanently.
+  nextRetryAt       DateTime?   @map("next_retry_at")
+  lastAttemptAt     DateTime?   @map("last_attempt_at")
   toEmail           String      @map("to_email") @db.Citext
   ccEmails          String[]    @default([]) @map("cc_emails")
   subject           String

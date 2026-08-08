@@ -160,18 +160,18 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done · `[!]` blocked (r
 
 ## Phase 10 — Email Notification System
 
-- [ ] 10.01 Transactional email service wrapper (Nodemailer + Google SMTP)
-- [ ] 10.02 Template engine (MJML/Handlebars) with variable injection
-- [ ] 10.03 Admin 'Email Template Manager' UI (list, edit, preview, versioning)
-- [ ] 10.04 Welcome/Account Created, Contract Sent, Contract Signed
-- [ ] 10.05 Account Activated, Payment Receipt, Payment Failed/Retry
-- [ ] 10.06 Plan Upgraded/Downgraded, Renewal Reminder (T-7), Subscription Expired
-- [ ] 10.07 Usage Quota Warning, Password Reset, Support Ticket Update
-- [ ] 10.08 EmailLog persistence (sent/opened/bounced/failed)
-- [ ] 10.09 Retry-on-failure queue for transient SMTP errors
-- [ ] 10.10 Unsubscribe/preference handling for non-critical categories
-- [ ] 10.11 Tests for template rendering + trigger firing
-- [ ] 10.12 Event → Email matrix in `docs/emails.md`
+- [x] 10.01 Transactional email service wrapper — _Brevo HTTP API, not Nodemailer/Google SMTP: the owner moved to Brevo in Phase 2, and the HTTP API returns a messageId synchronously for `EmailLog` and needs no long-lived socket_
+- [x] 10.02 Template engine (MJML/Handlebars) with variable injection
+- [x] 10.03 Admin 'Email Template Manager' UI (list, edit, preview, versioning)
+- [x] 10.04 Welcome/Account Created, Contract Sent, Contract Signed
+- [x] 10.05 Account Activated, Payment Receipt, Payment Failed/Retry
+- [x] 10.06 Plan Upgraded/Downgraded, Renewal Reminder (T-7), Subscription Expired
+- [~] 10.07 Usage Quota Warning, Password Reset, Support Ticket Update — _password reset is live; quota warning and ticket update are written and wired but fired by Phases 29 and 31_
+- [x] 10.08 EmailLog persistence (sent/opened/bounced/failed)
+- [x] 10.09 Retry-on-failure queue for transient SMTP errors
+- [x] 10.10 Unsubscribe/preference handling for non-critical categories
+- [x] 10.11 Tests for template rendering + trigger firing
+- [x] 10.12 Event → Email matrix in `docs/emails.md`
 
 ## Phase 11 — In-App & Cross-Channel Notification System
 

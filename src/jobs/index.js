@@ -5,6 +5,7 @@ import {
   runRenewalReminders as runContractRenewalReminders,
 } from '../services/contract.service.js';
 import { markOverdueInvoices } from '../services/invoice.service.js';
+import { runEmailRetries } from '../services/email.service.js';
 import { runOverageBilling } from '../services/overage.service.js';
 import {
   runCancellationSweep,
@@ -131,6 +132,21 @@ export function registerAllJobs() {
     schedule: '0 6 * * *',
     description: 'Expire contracts that were never signed',
     handler: () => expireStaleContracts({}),
+  });
+
+  registerJob({
+    name: 'emails:retry',
+    /*
+     * Every ten minutes, not hourly.
+     *
+     * The backoff schedule starts at one minute, so an hourly sweep would turn
+     * "retry in a minute" into "retry in up to an hour" and make the first two
+     * steps of the schedule meaningless. Ten minutes keeps the early retries
+     * roughly honest without polling an empty table constantly.
+     */
+    schedule: '*/10 * * * *',
+    description: 'Re-send emails that failed for a transient reason',
+    handler: () => runEmailRetries({}),
   });
 
   // --- housekeeping ----------------------------------------------------------

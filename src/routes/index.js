@@ -2,6 +2,7 @@ import { Router } from 'express';
 
 import adminBillingRoutes from './admin/billing.routes.js';
 import adminContractRoutes from './admin/contracts.routes.js';
+import adminEmailRoutes from './admin/emails.routes.js';
 import adminLeadRoutes from './admin/leads.routes.js';
 import adminPlanRoutes from './admin/plans.routes.js';
 import adminRevenueRoutes from './admin/revenue.routes.js';
@@ -14,6 +15,7 @@ import billingWebhookRoutes from './billing.webhook.routes.js';
 import healthRoutes from './health.routes.js';
 import publicContractRoutes from './contracts.public.routes.js';
 import fileRoutes from './files.routes.js';
+import publicEmailRoutes from './emails.public.routes.js';
 import publicLeadRoutes from './leads.public.routes.js';
 import publicPlanRoutes from './plans.public.routes.js';
 
@@ -77,6 +79,11 @@ router.use('/admin/subscriptions', adminSubscriptionRoutes);
 
 // Phase 9
 router.use('/admin/revenue', adminRevenueRoutes);
+
+// Phase 10 — the unsubscribe link is public: it is clicked from an email by
+// somebody who is very likely not logged in.
+router.use('/emails', publicEmailRoutes);
+router.use('/admin/emails', adminEmailRoutes);
 
 router.get('/', (req, res) => {
   res.json({

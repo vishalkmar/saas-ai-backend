@@ -2,10 +2,10 @@ import { env } from '../config/env.js';
 import { hashPassword, hashSecret, randomToken } from '../lib/crypto.js';
 import { ValidationError } from '../lib/errors.js';
 import { createLogger } from '../lib/logger.js';
-import { sendMail } from '../lib/mailer.js';
 import { prisma } from '../lib/prisma.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
 import { recordAudit } from './audit.service.js';
+import { sendTemplatedEmail } from './email.service.js';
 import { REALM, revokeAllSessions } from './token.service.js';
 
 const log = createLogger('password-reset');
@@ -68,16 +68,22 @@ export async function requestPasswordReset({ email, realm }) {
   const path = realm === REALM.ADMIN ? '/admin/reset-password' : '/reset-password';
   const link = `${env.APP_PUBLIC_URL}${path}?token=${encodeURIComponent(token)}`;
 
-  await sendMail({
+  await sendTemplatedEmail({
+    templateKey: 'account.password_reset',
     to: subject.email,
-    subject: 'Reset your password',
-    tag: 'password-reset',
-    text:
-      `Hi ${subject.firstName},\n\n` +
-      `Use this link to set a new password. It expires in ${env.PASSWORD_RESET_TTL_MIN} minutes:\n` +
-      `${link}\n\n` +
-      `If you did not ask for this, you can ignore this email — your password will not change.\n`,
-    html: resetEmailHtml({ firstName: subject.firstName, link }),
+    tenantId: subject.tenantId ?? null,
+    data: {
+      firstName: subject.firstName,
+      resetUrl: link,
+      expiryMinutes: env.PASSWORD_RESET_TTL_MIN,
+    },
+    /*
+     * `force` because this is the one message that must arrive no matter what.
+     * It is transactional, so suppression does not apply anyway — but somebody
+     * locking themselves out of their own account by clicking unsubscribe is
+     * not an outcome to leave to a category lookup being right.
+     */
+    force: true,
   }).catch((error) => {
     // The token is already valid. Failing the request now would tell the caller
     // the address exists — exactly the leak this flow is built to avoid.
@@ -161,38 +167,4 @@ async function findSubject(realm, email) {
     if (!user || user.tenant.deletedAt || user.tenant.status !== 'ACTIVE') return null;
     return user;
   });
-}
-
-function resetEmailHtml({ firstName, link }) {
-  return `<!doctype html>
-<html><body style="margin:0;padding:24px;background:#f6f7f9;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:#1f2430">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
-    <tr><td align="center">
-      <table role="presentation" width="100%" style="max-width:520px;background:#fff;border-radius:12px;padding:32px">
-        <tr><td>
-          <h1 style="margin:0 0 16px;font-size:20px">Reset your password</h1>
-          <p style="margin:0 0 16px;font-size:15px;line-height:1.6">Hi ${escapeHtml(firstName)},</p>
-          <p style="margin:0 0 24px;font-size:15px;line-height:1.6">
-            Click the button below to choose a new password. This link expires in
-            ${env.PASSWORD_RESET_TTL_MIN} minutes and can only be used once.
-          </p>
-          <a href="${link}" style="display:inline-block;background:#4f46e5;color:#fff;text-decoration:none;padding:12px 24px;border-radius:8px;font-size:15px;font-weight:600">Set a new password</a>
-          <p style="margin:24px 0 0;font-size:13px;line-height:1.6;color:#6b7280">
-            If you did not request this, you can safely ignore this email — your password will not change.
-          </p>
-          <p style="margin:16px 0 0;font-size:12px;line-height:1.6;color:#9ca3af;word-break:break-all">
-            If the button does not work, paste this into your browser:<br>${link}
-          </p>
-        </td></tr>
-      </table>
-    </td></tr>
-  </table>
-</body></html>`;
-}
-
-function escapeHtml(value) {
-  return String(value).replace(
-    /[&<>"']/g,
-    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
-  );
 }

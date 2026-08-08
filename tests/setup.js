@@ -25,7 +25,7 @@ import dotenv from 'dotenv';
  * written explicitly below, where it can be read.
  */
 process.env.NODE_ENV = 'test';
-process.env.LOG_LEVEL = 'silent';
+process.env.LOG_LEVEL = process.env.TEST_LOG_LEVEL ?? 'silent';
 
 /**
  * `TEST_DATABASE_URL`, read straight from `.env` without applying the rest.

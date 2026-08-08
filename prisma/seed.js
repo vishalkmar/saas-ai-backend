@@ -725,6 +725,19 @@ async function seedContractTemplate() {
   console.log('  ✓ default contract template (standard-msa v1)');
 }
 
+/**
+ * Write the code registry into `EmailTemplate`, so an admin has something to
+ * edit on the Template Manager screen.
+ *
+ * Idempotent — a key that already has a stored version is left alone, so
+ * re-seeding never overwrites somebody's edit.
+ */
+async function seedEmailTemplates() {
+  const { seedTemplates } = await import('../src/services/email-template.service.js');
+  const { created, total } = await seedTemplates();
+  console.log(`  ✓ email templates (${created} created, ${total} total)`);
+}
+
 async function main() {
   if (process.env.NODE_ENV === 'production') {
     throw new Error('Refusing to seed a production database.');
@@ -735,6 +748,7 @@ async function main() {
   const staff = await seedAdminStaff();
   const plans = await seedPlans();
   await seedContractTemplate();
+  await seedEmailTemplates();
   await seedLeads(staff, plans);
   await seedDemoTenant(staff, plans);
   console.log('\nDone.\n');

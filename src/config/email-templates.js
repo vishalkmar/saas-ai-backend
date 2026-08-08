@@ -1,0 +1,410 @@
+import { button } from '../lib/email-template.js';
+
+/**
+ * Every email this platform can send (modules 10.04–10.07).
+ *
+ * ## Why the defaults live in code
+ *
+ * The registry is the **source of truth for which templates exist**; the
+ * database holds edits. A template somebody deleted from the admin screen must
+ * not stop a payment receipt from going out, and a new template added in a
+ * release must not need a manual insert on every environment.
+ *
+ * So: the seed writes these into `EmailTemplate` on first run, admins edit the
+ * rows afterwards, and the resolver falls back here if a row is missing. Same
+ * shape as `feature-flags.js`, for the same reason — a test asserts every key
+ * here is documented in `docs/emails.md`.
+ *
+ * ## Categories decide who can opt out
+ *
+ * | Category | Suppressible | What it is |
+ * | -------- | ------------ | ---------- |
+ * | `transactional` | **never** | Password reset, receipt, contract, anything they asked for or must have |
+ * | `lifecycle` | yes | Renewal reminders, trial nudges, quota warnings |
+ * | `marketing` | yes | Win-back, announcements |
+ *
+ * Getting this wrong in the safe direction — marking something transactional
+ * that is really marketing — is the abuse people rightly complain about. The
+ * test at the bottom of `tests/integration/emails.test.js` asserts the split.
+ */
+
+const h1 = (text) => `<h1 style="margin:0 0 16px;font-size:20px;font-weight:600">${text}</h1>`;
+const p = (text) => `<p style="margin:0 0 16px">${text}</p>`;
+const muted = (text) => `<p style="margin:16px 0 0;font-size:13px;color:#6b7280">${text}</p>`;
+
+export const EMAIL_TEMPLATES = {
+  // ---------------------------------------------------------------- accounts
+  'account.welcome': {
+    name: 'Welcome — account created',
+    category: 'transactional',
+    subject: 'Set your password for {{tenantName}}',
+    description: 'Sent to a workspace owner when their account is provisioned.',
+    body: [
+      h1('Your workspace is ready'),
+      p('Hi {{firstName}},'),
+      p(
+        '{{tenantName}} has been set up on the AI Agent Platform. Set a password and you are in — ' +
+          'nobody here can see it, including us.',
+      ),
+      button('{{inviteUrl}}', 'Set your password'),
+      muted('This link expires in {{expiryHours}} hours. If it has, ask your admin for a new one.'),
+    ].join('\n'),
+  },
+
+  'account.password_reset': {
+    name: 'Password reset',
+    category: 'transactional',
+    subject: 'Reset your password',
+    description: 'Sent on request. Always delivered — never suppressible.',
+    body: [
+      h1('Reset your password'),
+      p('Hi,'),
+      p('Use the link below to choose a new password. It is valid for {{expiryMinutes}} minutes.'),
+      button('{{resetUrl}}', 'Choose a new password'),
+      muted(
+        'If you did not ask for this, nothing has changed and you can ignore this message. ' +
+          'Your current password still works.',
+      ),
+    ].join('\n'),
+  },
+
+  'account.activated': {
+    name: 'Account activated',
+    category: 'transactional',
+    subject: 'Your {{planName}} workspace is live',
+    description: 'Sent when an admin activates a tenant after contract signature.',
+    body: [
+      h1('You are live'),
+      p('Hi {{firstName}},'),
+      p('{{tenantName}} is now active on the <strong>{{planName}}</strong> plan.'),
+      button('{{appUrl}}', 'Open your workspace'),
+      muted('Your first agent is waiting in the AI Training Studio.'),
+    ].join('\n'),
+  },
+
+  // --------------------------------------------------------------- contracts
+  'contract.sent': {
+    name: 'Contract sent for signature',
+    category: 'transactional',
+    subject: 'Please review and sign — {{contractNumber}}',
+    description: 'Sent to the signatory when a contract is issued.',
+    body: [
+      h1('A contract is ready for you'),
+      p('Hi {{signerName}},'),
+      p('{{contractTitle}} is ready to review and sign.'),
+      button('{{signUrl}}', 'Review and sign'),
+      muted('This link is unique to you and expires on {{date expiresAt}}.'),
+    ].join('\n'),
+  },
+
+  'contract.signed': {
+    name: 'Contract signed',
+    category: 'transactional',
+    subject: 'Signed — {{contractNumber}}',
+    description: 'Confirmation to the signatory, with a copy of what was signed.',
+    body: [
+      h1('Thank you — that is signed'),
+      p('Hi {{signerName}},'),
+      p('{{contractTitle}} was signed on {{date signedAt}}. A copy is attached to your account.'),
+      button('{{contractUrl}}', 'View the contract'),
+      muted('Signed from {{ipAddress}}. Keep this email — it is your record of the signature.'),
+    ].join('\n'),
+  },
+
+  // ----------------------------------------------------------------- billing
+  'billing.receipt': {
+    name: 'Payment receipt',
+    category: 'transactional',
+    subject: 'Payment received — {{invoiceNumber}}',
+    description: 'Sent when a payment settles an invoice.',
+    body: [
+      h1('Payment received'),
+      p('Thank you — we have received {{money amountMinor currency}} for {{invoiceNumber}}.'),
+      p('Paid on {{date paidAt}}.'),
+      button('{{invoicesUrl}}', 'Download your invoice'),
+    ].join('\n'),
+  },
+
+  'billing.payment_failed': {
+    name: 'Payment failed',
+    category: 'transactional',
+    subject: 'We could not take your payment',
+    description: 'First step of the dunning sequence. Helpful, not threatening.',
+    body: [
+      h1('We could not take your payment'),
+      p('Hi,'),
+      p(
+        'Your payment of {{money amountMinor currency}} did not go through. This is usually an ' +
+          'expired or replaced card — nothing has changed on your account.',
+      ),
+      button('{{payUrl}}', 'Update payment details'),
+      muted('Invoice {{invoiceNumber}}.'),
+    ].join('\n'),
+  },
+
+  'billing.payment_overdue': {
+    name: 'Payment overdue — final notice',
+    category: 'transactional',
+    subject: 'Final notice — {{tenantName}}',
+    description: 'Last step of dunning, before suspension.',
+    body: [
+      h1('Your workspace will be suspended'),
+      p('Hi,'),
+      p(
+        'We have not been able to collect {{money amountMinor currency}}. Access will be suspended ' +
+          'shortly if it stays unpaid.',
+      ),
+      p('<strong>Nothing will be deleted</strong>, and everything resumes the moment payment goes through.'),
+      button('{{payUrl}}', 'Settle the invoice'),
+      muted('Invoice {{invoiceNumber}}.'),
+    ].join('\n'),
+  },
+
+  // ----------------------------------------------------------- subscriptions
+  'subscription.plan_changed': {
+    name: 'Plan changed',
+    category: 'transactional',
+    subject: 'Your plan has changed — now on {{planName}}',
+    description: 'Sent on an upgrade, or when a scheduled downgrade is booked.',
+    body: [
+      h1(
+        '{{#if effectiveAt}}Your plan changes on {{date effectiveAt}}{{else}}You are now on {{planName}}{{/if}}',
+      ),
+      p('Hi {{firstName}},'),
+      p(
+        '{{#if effectiveAt}}Your workspace moves to the <strong>{{planName}}</strong> plan on ' +
+          '{{date effectiveAt}}, at the end of the period you have already paid for. Nothing ' +
+          'changes before then.{{else}}Your workspace has moved to the <strong>{{planName}}</strong> ' +
+          'plan.{{/if}}',
+      ),
+      p('You will be billed {{money amountMinor currency}} per {{period}}.'),
+      button('{{billingUrl}}', 'View your subscription'),
+    ].join('\n'),
+  },
+
+  'subscription.renewal_reminder': {
+    name: 'Renewal reminder (T-7)',
+    category: 'lifecycle',
+    subject: 'Your subscription renews on {{date renewsAt}}',
+    description: 'A courtesy so nobody is surprised by a charge. Suppressible.',
+    body: [
+      h1('Your subscription renews soon'),
+      p('Hi,'),
+      p(
+        'Your <strong>{{planName}}</strong> subscription renews in {{daysUntil}} ' +
+          '{{plural daysUntil "day"}}, on {{date renewsAt}}. We will charge ' +
+          '{{money amountMinor currency}} to your saved payment method.',
+      ),
+      p('There is nothing to do if that all looks right.'),
+      button('{{billingUrl}}', 'Manage your subscription'),
+    ].join('\n'),
+  },
+
+  'subscription.trial_ending': {
+    name: 'Trial ending',
+    category: 'lifecycle',
+    subject: 'Your trial ends on {{date trialEndsAt}}',
+    description: 'Sent a few days before a trial converts. Suppressible.',
+    body: [
+      h1('Your trial ends on {{date trialEndsAt}}'),
+      p('Hi,'),
+      p(
+        'Your free trial of <strong>{{planName}}</strong> ends in {{daysUntil}} ' +
+          '{{plural daysUntil "day"}}. After that your subscription starts at ' +
+          '{{money amountMinor currency}} per {{period}}.',
+      ),
+      p('Everything you have built stays exactly as it is.'),
+      button('{{billingUrl}}', 'Manage your subscription'),
+    ].join('\n'),
+  },
+
+  'subscription.cancelled': {
+    name: 'Subscription cancelled',
+    category: 'transactional',
+    subject: 'Your subscription has been cancelled',
+    description: 'Confirms a cancellation. States the end date; does not argue.',
+    body: [
+      h1('Your subscription has been cancelled'),
+      p(
+        '{{#if immediate}}Your {{planName}} subscription has been cancelled and access has ended ' +
+          'today. Any unused part of the period you paid for is on your account as credit.' +
+          '{{else}}Your {{planName}} subscription has been cancelled. You keep full access until ' +
+          '{{date endsAt}} — the period you have already paid for.{{/if}}',
+      ),
+      '{{#unless immediate}}',
+      button('{{billingUrl}}', 'Undo cancellation'),
+      '{{/unless}}',
+      muted('Your data is kept safe either way — nothing is deleted when a subscription ends.'),
+    ].join('\n'),
+  },
+
+  'subscription.expired': {
+    name: 'Subscription expired',
+    category: 'transactional',
+    subject: 'Your subscription has ended',
+    description: 'Sent when service actually stops.',
+    body: [
+      h1('Your subscription has ended'),
+      p('Your <strong>{{planName}}</strong> subscription has now ended.'),
+      p(
+        'Your workspace and everything in it is kept safe. If you come back it will all be exactly ' +
+          'where you left it — you will not have to train your agent again.',
+      ),
+      button('{{billingUrl}}', 'Restart your subscription'),
+    ].join('\n'),
+  },
+
+  'subscription.win_back': {
+    name: 'Win-back',
+    category: 'marketing',
+    subject: 'Your {{tenantName}} workspace is still here',
+    description: 'One email, weeks after they left. Marketing — always suppressible.',
+    body: [
+      h1('Your workspace is still here'),
+      p('Everything is exactly as you left it — your agent, its training, every document.'),
+      p('Restarting takes one click, and you would not be starting over.'),
+      button('{{billingUrl}}', 'Restart your subscription'),
+      muted('If we were not the right fit, a one-line reply telling us why would genuinely help.'),
+    ].join('\n'),
+  },
+
+  // -------------------------------------------------------------------- usage
+  'usage.quota_warning': {
+    name: 'Usage quota warning',
+    category: 'lifecycle',
+    subject: 'You have used {{percentUsed}}% of your {{metricLabel}}',
+    description: 'Warns before overage is charged. Suppressible.',
+    body: [
+      h1('You are approaching your limit'),
+      p('Hi,'),
+      p(
+        '{{tenantName}} has used <strong>{{percentUsed}}%</strong> of the {{metricLabel}} included ' +
+          'in the {{planName}} plan this period.',
+      ),
+      p(
+        '{{#if overagePriced}}Going over is charged at {{money overageRateMinor currency}} per ' +
+          '{{overageUnit}}.{{else}}Going over is not charged — the limit simply applies.{{/if}}',
+      ),
+      button('{{usageUrl}}', 'View your usage'),
+    ].join('\n'),
+  },
+
+  // ------------------------------------------------------------------ leads
+  'lead.acknowledged': {
+    name: 'Enquiry acknowledged',
+    category: 'transactional',
+    subject: 'Thanks for getting in touch',
+    description: 'Auto-reply to a public enquiry form submission.',
+    body: [
+      h1('Thanks for getting in touch'),
+      p('Hi {{firstName}},'),
+      p('We have your enquiry about {{companyName}} and somebody will reply within one working day.'),
+      muted('This is an automatic acknowledgement — you do not need to reply to it.'),
+    ].join('\n'),
+  },
+
+  'lead.new_internal': {
+    name: 'New lead — internal',
+    category: 'transactional',
+    subject: 'New lead: {{companyName}}',
+    description: 'Sent to Sales when a public enquiry arrives. Internal, not to a customer.',
+    body: [
+      h1('New lead'),
+      p('<strong>{{companyName}}</strong> — {{contactName}} &lt;{{contactEmail}}&gt;'),
+      p('{{#if planInterest}}Interested in: {{planInterest}}{{/if}}'),
+      `<blockquote style="margin:0 0 16px;padding:12px 16px;border-left:3px solid #d8dbe2;color:#4b5563">{{notes}}</blockquote>`,
+      button('{{leadUrl}}', 'Open the lead'),
+    ].join('\n'),
+  },
+
+  'contract.signed_internal': {
+    name: 'Contract signed — internal',
+    category: 'transactional',
+    subject: 'Signed: {{contractNumber}} — {{companyName}}',
+    description: 'Tells the team a contract came back signed, so activation can start.',
+    body: [
+      h1('A contract was signed'),
+      p(
+        '{{contractNumber}} for <strong>{{companyName}}</strong> was signed by {{signerName}} on {{date signedAt}}.',
+      ),
+      button('{{contractUrl}}', 'Review and activate'),
+    ].join('\n'),
+  },
+
+  'account.activated_internal': {
+    name: 'Workspace activated — internal',
+    category: 'transactional',
+    subject: 'Activated: {{tenantName}} on {{planName}}',
+    description: 'Tells the team a workspace went live.',
+    body: [
+      h1('Workspace activated'),
+      p(
+        '<strong>{{tenantName}}</strong> is live on {{planName}}, billing {{money amountMinor currency}} per {{period}}.',
+      ),
+      p('Owner: {{ownerEmail}}'),
+      button('{{tenantUrl}}', 'Open the customer'),
+    ].join('\n'),
+  },
+
+  'account.suspended': {
+    name: 'Workspace suspended',
+    category: 'transactional',
+    subject: 'Your workspace has been suspended',
+    description: 'Sent when access is cut off. States the reason and that nothing is deleted.',
+    body: [
+      h1('Your workspace has been suspended'),
+      p('Hi {{firstName}},'),
+      p('Access to {{tenantName}} has been suspended.'),
+      p('<strong>Reason:</strong> {{reason}}'),
+      p(
+        'Your data is safe and nothing has been deleted. Reply to this email or contact your ' +
+          'account manager and we will get it resolved.',
+      ),
+    ].join('\n'),
+  },
+
+  'subscription.trial_started': {
+    name: 'Trial started',
+    category: 'transactional',
+    subject: 'Your {{planName}} trial has started',
+    description: 'Sent when a workspace is activated onto a plan with a trial.',
+    body: [
+      h1('Your trial has started'),
+      p('Hi,'),
+      p(
+        'Your <strong>{{planName}}</strong> trial is live until {{date trialEndsAt}}. Nothing is ' +
+          'charged until then, and we will remind you before it ends.',
+      ),
+      button('{{appUrl}}', 'Open your workspace'),
+    ].join('\n'),
+  },
+
+  // ---------------------------------------------------------------- support
+  'support.ticket_update': {
+    name: 'Support ticket updated',
+    category: 'transactional',
+    subject: 'Re: {{ticketSubject}} ({{ticketNumber}})',
+    description: 'Sent when support replies on a ticket. Phase 31 fires it.',
+    body: [
+      h1('{{ticketSubject}}'),
+      p('{{authorName}} replied to your ticket:'),
+      `<blockquote style="margin:0 0 16px;padding:12px 16px;border-left:3px solid #d8dbe2;color:#4b5563">{{message}}</blockquote>`,
+      button('{{ticketUrl}}', 'View the ticket'),
+      muted('Ticket {{ticketNumber}} · {{ticketStatus}}'),
+    ].join('\n'),
+  },
+};
+
+/** Categories a recipient may unsubscribe from. `transactional` is not one. */
+export const SUPPRESSIBLE_CATEGORIES = ['lifecycle', 'marketing'];
+
+export const EMAIL_CATEGORIES = ['transactional', 'lifecycle', 'marketing'];
+
+/** @param {string} key */
+export function isKnownTemplate(key) {
+  return Object.hasOwn(EMAIL_TEMPLATES, key);
+}
+
+export function templateKeys() {
+  return Object.keys(EMAIL_TEMPLATES).sort();
+}

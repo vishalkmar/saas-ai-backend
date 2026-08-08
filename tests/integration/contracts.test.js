@@ -341,7 +341,7 @@ describe('sending (modules 4.04, 4.05)', () => {
     expect(contract.bodySnapshot).toContain('The Provider will serve');
     // Variables resolved at send time, not left as placeholders.
     expect(contract.bodySnapshot).not.toContain('{{CUSTOMER_NAME}}');
-    expect(sentMailbox.some((m) => m.subject.includes('ready to sign'))).toBe(true);
+    expect(sentMailbox.some((m) => m.tag === 'contract.sent')).toBe(true);
   });
 
   it('stores a PDF version on send', async () => {
@@ -529,8 +529,8 @@ describe('signature side effects (modules 4.09, 4.12)', () => {
       .send({ signerName: 'Cora Contract', agreedToTerms: true })
       .expect(200);
 
-    expect(sentMailbox.some((m) => m.subject.startsWith('Signed —'))).toBe(true);
-    expect(sentMailbox.some((m) => m.subject.startsWith('Contract signed:'))).toBe(true);
+    expect(sentMailbox.some((m) => m.tag === 'contract.signed')).toBe(true);
+    expect(sentMailbox.some((m) => m.tag === 'contract.signed_internal')).toBe(true);
   });
 
   it('stores a second, countersigned PDF version', async () => {
