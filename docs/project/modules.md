@@ -175,17 +175,17 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done · `[!]` blocked (r
 
 ## Phase 11 — In-App & Cross-Channel Notification System
 
-- [ ] 11.01 Internal event schema (type, payload, tenant/admin scope)
-- [ ] 11.02 Notification service fanning events to in-app + email + webhook
-- [ ] 11.03 In-app notification storage + read/unread state
-- [ ] 11.04 Real-time delivery (SSE/WebSocket)
-- [ ] 11.05 Admin 'Notification Center' config UI (event → channel matrix)
-- [ ] 11.06 Tenant-facing Notifications screen
-- [ ] 11.07 Events: lead submitted, contract signed, payment success/failure, plan expiring, quota 90%, ticket raised
-- [ ] 11.08 Webhook signing + delivery + retry for tenant webhooks
-- [ ] 11.09 Notification digesting (batch low-priority events)
-- [ ] 11.10 Tests for event fan-out correctness
-- [ ] 11.11 Event catalog in `docs/events.md`
+- [x] 11.01 Internal event schema (type, payload, tenant/admin scope)
+- [x] 11.02 Notification service fanning events to in-app + email + webhook
+- [x] 11.03 In-app notification storage + read/unread state
+- [x] 11.04 Real-time delivery (SSE/WebSocket)
+- [x] 11.05 Admin 'Notification Center' config UI (event → channel matrix)
+- [x] 11.06 Tenant-facing Notifications screen
+- [~] 11.07 Events: lead submitted, contract signed, payment success/failure, plan expiring, quota 90%, ticket raised — _all 17 catalogued and routed; quota and ticket events are fired by Phases 29 and 31, agent events by Phase 13_
+- [x] 11.08 Webhook signing + delivery + retry for tenant webhooks
+- [x] 11.09 Notification digesting (batch low-priority events)
+- [x] 11.10 Tests for event fan-out correctness
+- [x] 11.11 Event catalog in `docs/events.md`
 
 ## Phase 12 — Customer Dashboard: Shell, Navigation & Tenant Settings
 

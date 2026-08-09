@@ -144,13 +144,14 @@ Two settings that must be deliberate in production:
 | 8     | Subscription lifecycle               | ✅ done        |
 | 9     | Invoicing & revenue dashboard        | ✅ done        |
 | 10    | Email notification system            | ✅ done        |
-| 11    | In-app & cross-channel notifications | ⬜ next        |
-| 12–32 | See `docs/project/modules.md`        | ⬜ not started |
+| 11    | In-app & cross-channel notifications | ✅ done        |
+| 12    | Customer dashboard shell             | ⬜ next        |
+| 13–32 | See `docs/project/modules.md`        | ⬜ not started |
 
 ¹ Cloudinary (Phase 13) and Cloudflare (Phase 30) are still unprovisioned and marked `[!]` in
 `docs/project/modules.md`.
 
-Current test count: **439**.
+Current test count: **485**.
 
 ---
 

@@ -19,12 +19,12 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
+  provider   = "postgresql"
   // Pooled endpoint for the running API…
-  url      = env("DATABASE_URL")
+  url        = env("DATABASE_URL")
   // …and the unpooled one for migrations: DDL and advisory locks do not work
   // through PgBouncer, so `prisma migrate` must bypass the pooler.
-  directUrl = env("DIRECT_URL")
+  directUrl  = env("DIRECT_URL")
   // citext  -> case-insensitive email uniqueness enforced by the DB, not by
   //            remembering to .toLowerCase() at every call site.
   // pgcrypto -> gen_random_uuid(), digest() for checksums.
@@ -324,12 +324,13 @@ model AdminStaff {
   updatedAt    DateTime      @updatedAt @map("updated_at")
   deletedAt    DateTime?     @map("deleted_at")
 
-  customRole      Role?           @relation(fields: [customRoleId], references: [id], onDelete: SetNull)
-  ownedLeads      Lead[]          @relation("LeadOwner")
-  managedTenants  Tenant[]        @relation("TenantAccountManager")
-  assignedTickets SupportTicket[] @relation("TicketAssignee")
-  sessions        Session[]
-  notifications   Notification[]
+  customRole              Role?                    @relation(fields: [customRoleId], references: [id], onDelete: SetNull)
+  ownedLeads              Lead[]                   @relation("LeadOwner")
+  managedTenants          Tenant[]                 @relation("TenantAccountManager")
+  assignedTickets         SupportTicket[]          @relation("TicketAssignee")
+  sessions                Session[]
+  notifications           Notification[]
+  notificationPreferences NotificationPreference[]
 
   @@index([role])
   @@index([status])
@@ -357,15 +358,16 @@ model TenantUser {
   updatedAt    DateTime      @updatedAt @map("updated_at")
   deletedAt    DateTime?     @map("deleted_at")
 
-  tenant           Tenant                @relation("TenantMembers", fields: [tenantId], references: [id], onDelete: Cascade)
-  customRole       Role?                 @relation(fields: [customRoleId], references: [id], onDelete: SetNull)
-  ownedTenant      Tenant?               @relation("TenantOwner")
-  promptConfigs    SystemPromptConfig[]  @relation("PromptAuthor")
-  uploadedSources  DataSource[]          @relation("SourceUploader")
-  requestedReports Report[]              @relation("ReportRequester")
-  raisedTickets    SupportTicket[]       @relation("TicketRaiser")
-  sessions         Session[]
-  notifications    Notification[]
+  tenant                  Tenant                   @relation("TenantMembers", fields: [tenantId], references: [id], onDelete: Cascade)
+  customRole              Role?                    @relation(fields: [customRoleId], references: [id], onDelete: SetNull)
+  ownedTenant             Tenant?                  @relation("TenantOwner")
+  promptConfigs           SystemPromptConfig[]     @relation("PromptAuthor")
+  uploadedSources         DataSource[]             @relation("SourceUploader")
+  requestedReports        Report[]                 @relation("ReportRequester")
+  raisedTickets           SupportTicket[]          @relation("TicketRaiser")
+  sessions                Session[]
+  notifications           Notification[]
+  notificationPreferences NotificationPreference[]
 
   @@unique([tenantId, email])
   @@index([tenantId])
@@ -461,28 +463,28 @@ model PasswordResetToken {
 // =============================================================================
 
 model Lead {
-  id               String    @id @default(uuid()) @db.Uuid
-  companyName      String    @map("company_name")
-  contactName      String    @map("contact_name")
-  email            String    @db.Citext
-  phone            String?
-  website          String?
-  companySize      String?   @map("company_size")
-  message          String?
-  stage            LeadStage @default(NEW)
-  source           String?
-  utmSource        String?   @map("utm_source")
-  utmMedium        String?   @map("utm_medium")
-  utmCampaign      String?   @map("utm_campaign")
-  referrer         String?
-  interestedPlanId String?   @map("interested_plan_id") @db.Uuid
-  ownerId          String?   @map("owner_id") @db.Uuid
-  nextFollowUpAt   DateTime? @map("next_follow_up_at")
-  convertedTenantId String?  @unique @map("converted_tenant_id") @db.Uuid
-  lostReason       String?   @map("lost_reason")
-  createdAt        DateTime  @default(now()) @map("created_at")
-  updatedAt        DateTime  @updatedAt @map("updated_at")
-  deletedAt        DateTime? @map("deleted_at")
+  id                String    @id @default(uuid()) @db.Uuid
+  companyName       String    @map("company_name")
+  contactName       String    @map("contact_name")
+  email             String    @db.Citext
+  phone             String?
+  website           String?
+  companySize       String?   @map("company_size")
+  message           String?
+  stage             LeadStage @default(NEW)
+  source            String?
+  utmSource         String?   @map("utm_source")
+  utmMedium         String?   @map("utm_medium")
+  utmCampaign       String?   @map("utm_campaign")
+  referrer          String?
+  interestedPlanId  String?   @map("interested_plan_id") @db.Uuid
+  ownerId           String?   @map("owner_id") @db.Uuid
+  nextFollowUpAt    DateTime? @map("next_follow_up_at")
+  convertedTenantId String?   @unique @map("converted_tenant_id") @db.Uuid
+  lostReason        String?   @map("lost_reason")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+  deletedAt         DateTime? @map("deleted_at")
 
   owner           AdminStaff?    @relation("LeadOwner", fields: [ownerId], references: [id], onDelete: SetNull)
   interestedPlan  Plan?          @relation(fields: [interestedPlanId], references: [id], onDelete: SetNull)
@@ -513,8 +515,8 @@ model LeadNote {
 
 /// Append-only timeline of everything that happened to a lead.
 model LeadActivity {
-  id        String    @id @default(uuid()) @db.Uuid
-  leadId    String    @map("lead_id") @db.Uuid
+  id        String     @id @default(uuid()) @db.Uuid
+  leadId    String     @map("lead_id") @db.Uuid
   type      String
   fromStage LeadStage? @map("from_stage")
   toStage   LeadStage? @map("to_stage")
@@ -530,16 +532,16 @@ model LeadActivity {
 }
 
 model ContractTemplate {
-  id            String   @id @default(uuid()) @db.Uuid
-  key           String
-  version       Int      @default(1)
-  name          String
-  bodyMarkdown  String   @map("body_markdown")
-  variables     Json?
-  isActive      Boolean  @default(true) @map("is_active")
-  createdById   String?  @map("created_by_id") @db.Uuid
-  createdAt     DateTime @default(now()) @map("created_at")
-  updatedAt     DateTime @updatedAt @map("updated_at")
+  id           String   @id @default(uuid()) @db.Uuid
+  key          String
+  version      Int      @default(1)
+  name         String
+  bodyMarkdown String   @map("body_markdown")
+  variables    Json?
+  isActive     Boolean  @default(true) @map("is_active")
+  createdById  String?  @map("created_by_id") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
 
   contracts Contract[]
 
@@ -548,47 +550,47 @@ model ContractTemplate {
 }
 
 model Contract {
-  id                 String         @id @default(uuid()) @db.Uuid
-  number             String         @unique
-  leadId             String?        @map("lead_id") @db.Uuid
-  tenantId           String?        @map("tenant_id") @db.Uuid
-  planId             String?        @map("plan_id") @db.Uuid
-  templateId         String?        @map("template_id") @db.Uuid
-  status             ContractStatus @default(DRAFT)
-  currency           String         @default("INR") @db.Char(3)
-  setupFeeMinor      Int            @default(0) @map("setup_fee_minor")
-  recurringAmountMinor Int          @default(0) @map("recurring_amount_minor")
-  billingCycle       BillingCycle   @default(MONTHLY) @map("billing_cycle")
-  termMonths         Int            @default(12) @map("term_months")
-  isCustomPricing    Boolean        @default(false) @map("is_custom_pricing")
-  customTerms        Json?          @map("custom_terms")
-  bodySnapshot       String?        @map("body_snapshot")
-  signerName         String?        @map("signer_name")
-  signerEmail        String?        @map("signer_email") @db.Citext
-  signatureType      SignatureType? @map("signature_type")
+  id                    String         @id @default(uuid()) @db.Uuid
+  number                String         @unique
+  leadId                String?        @map("lead_id") @db.Uuid
+  tenantId              String?        @map("tenant_id") @db.Uuid
+  planId                String?        @map("plan_id") @db.Uuid
+  templateId            String?        @map("template_id") @db.Uuid
+  status                ContractStatus @default(DRAFT)
+  currency              String         @default("INR") @db.Char(3)
+  setupFeeMinor         Int            @default(0) @map("setup_fee_minor")
+  recurringAmountMinor  Int            @default(0) @map("recurring_amount_minor")
+  billingCycle          BillingCycle   @default(MONTHLY) @map("billing_cycle")
+  termMonths            Int            @default(12) @map("term_months")
+  isCustomPricing       Boolean        @default(false) @map("is_custom_pricing")
+  customTerms           Json?          @map("custom_terms")
+  bodySnapshot          String?        @map("body_snapshot")
+  signerName            String?        @map("signer_name")
+  signerEmail           String?        @map("signer_email") @db.Citext
+  signatureType         SignatureType? @map("signature_type")
   /// SHA-256 of the signing-link secret. The link is emailed to the customer
   /// and is the only credential they need, so the token itself is never stored.
-  signingTokenHash      String?   @unique @map("signing_token_hash")
-  signingTokenExpiresAt DateTime? @map("signing_token_expires_at")
+  signingTokenHash      String?        @unique @map("signing_token_hash")
+  signingTokenExpiresAt DateTime?      @map("signing_token_expires_at")
   /// Captured at the moment of signature. Alongside `bodySnapshot` this is what
   /// makes an e-signature evidence rather than a checkbox.
-  signedIpAddress   String? @map("signed_ip_address")
-  signedUserAgent   String? @map("signed_user_agent")
+  signedIpAddress       String?        @map("signed_ip_address")
+  signedUserAgent       String?        @map("signed_user_agent")
   /// Which renewal reminders have gone out, so the T-30/T-7 sweep is idempotent
   /// and a customer is never mailed the same warning twice.
-  reminderT30SentAt DateTime? @map("reminder_t30_sent_at")
-  reminderT7SentAt  DateTime? @map("reminder_t7_sent_at")
+  reminderT30SentAt     DateTime?      @map("reminder_t30_sent_at")
+  reminderT7SentAt      DateTime?      @map("reminder_t7_sent_at")
 
-  startsAt           DateTime?      @map("starts_at")
-  endsAt             DateTime?      @map("ends_at")
-  sentAt             DateTime?      @map("sent_at")
-  viewedAt           DateTime?      @map("viewed_at")
-  signedAt           DateTime?      @map("signed_at")
-  expiresAt          DateTime?      @map("expires_at")
-  cancelledAt        DateTime?      @map("cancelled_at")
-  createdById        String?        @map("created_by_id") @db.Uuid
-  createdAt          DateTime       @default(now()) @map("created_at")
-  updatedAt          DateTime       @updatedAt @map("updated_at")
+  startsAt    DateTime? @map("starts_at")
+  endsAt      DateTime? @map("ends_at")
+  sentAt      DateTime? @map("sent_at")
+  viewedAt    DateTime? @map("viewed_at")
+  signedAt    DateTime? @map("signed_at")
+  expiresAt   DateTime? @map("expires_at")
+  cancelledAt DateTime? @map("cancelled_at")
+  createdById String?   @map("created_by_id") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
 
   lead      Lead?              @relation(fields: [leadId], references: [id], onDelete: SetNull)
   tenant    Tenant?            @relation(fields: [tenantId], references: [id], onDelete: SetNull)
@@ -604,15 +606,15 @@ model Contract {
 }
 
 model ContractDocument {
-  id           String        @id @default(uuid()) @db.Uuid
-  contractId   String        @map("contract_id") @db.Uuid
-  version      Int
-  url          String
-  checksum     String?
-  sizeBytes    Int?          @map("size_bytes")
+  id            String         @id @default(uuid()) @db.Uuid
+  contractId    String         @map("contract_id") @db.Uuid
+  version       Int
+  url           String
+  checksum      String?
+  sizeBytes     Int?           @map("size_bytes")
   signatureType SignatureType? @map("signature_type")
-  uploadedById String?       @map("uploaded_by_id") @db.Uuid
-  createdAt    DateTime      @default(now()) @map("created_at")
+  uploadedById  String?        @map("uploaded_by_id") @db.Uuid
+  createdAt     DateTime       @default(now()) @map("created_at")
 
   contract Contract @relation(fields: [contractId], references: [id], onDelete: Cascade)
 
@@ -628,18 +630,18 @@ model ContractDocument {
 /// change over time live on PlanVersion so that editing a live plan never
 /// retroactively changes what an existing subscriber agreed to.
 model Plan {
-  id          String   @id @default(uuid()) @db.Uuid
-  key         String   @unique
-  name        String
-  description String?
-  currency    String   @default("INR") @db.Char(3)
-  isPublic    Boolean  @default(true) @map("is_public")
-  isActive    Boolean  @default(true) @map("is_active")
-  isEnterprise Boolean @default(false) @map("is_enterprise")
-  sortOrder   Int      @default(0) @map("sort_order")
-  createdAt   DateTime @default(now()) @map("created_at")
-  updatedAt   DateTime @updatedAt @map("updated_at")
-  deletedAt   DateTime? @map("deleted_at")
+  id           String    @id @default(uuid()) @db.Uuid
+  key          String    @unique
+  name         String
+  description  String?
+  currency     String    @default("INR") @db.Char(3)
+  isPublic     Boolean   @default(true) @map("is_public")
+  isActive     Boolean   @default(true) @map("is_active")
+  isEnterprise Boolean   @default(false) @map("is_enterprise")
+  sortOrder    Int       @default(0) @map("sort_order")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+  deletedAt    DateTime? @map("deleted_at")
 
   versions      PlanVersion[]
   subscriptions Subscription[]
@@ -662,13 +664,13 @@ model PlanVersion {
   trialDays         Int @default(0) @map("trial_days")
 
   // quotas
-  maxAgents            Int @default(1) @map("max_agents")
-  maxDataSources       Int @default(25) @map("max_data_sources")
-  maxTeamMembers       Int @default(3) @map("max_team_members")
-  monthlyMessageQuota  Int @default(1000) @map("monthly_message_quota")
-  monthlyCallMinutes   Int @default(0) @map("monthly_call_minutes")
-  storageMbQuota       Int @default(1024) @map("storage_mb_quota")
-  monthlyReportQuota   Int @default(10) @map("monthly_report_quota")
+  maxAgents           Int @default(1) @map("max_agents")
+  maxDataSources      Int @default(25) @map("max_data_sources")
+  maxTeamMembers      Int @default(3) @map("max_team_members")
+  monthlyMessageQuota Int @default(1000) @map("monthly_message_quota")
+  monthlyCallMinutes  Int @default(0) @map("monthly_call_minutes")
+  storageMbQuota      Int @default(1024) @map("storage_mb_quota")
+  monthlyReportQuota  Int @default(10) @map("monthly_report_quota")
 
   // overage
   overagePer1kMessagesMinor Int @default(0) @map("overage_per_1k_messages_minor")
@@ -678,10 +680,10 @@ model PlanVersion {
   /// Every key here must be documented in docs/feature-flags.md.
   features Json @default("{}")
 
-  isCurrent     Boolean   @default(true) @map("is_current")
-  effectiveFrom DateTime  @default(now()) @map("effective_from")
-  createdById   String?   @map("created_by_id") @db.Uuid
-  createdAt     DateTime  @default(now()) @map("created_at")
+  isCurrent     Boolean  @default(true) @map("is_current")
+  effectiveFrom DateTime @default(now()) @map("effective_from")
+  createdById   String?  @map("created_by_id") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at")
 
   plan          Plan           @relation(fields: [planId], references: [id], onDelete: Cascade)
   subscriptions Subscription[]
@@ -692,22 +694,22 @@ model PlanVersion {
 }
 
 model Subscription {
-  id                     String             @id @default(uuid()) @db.Uuid
-  tenantId               String             @map("tenant_id") @db.Uuid
-  planId                 String             @map("plan_id") @db.Uuid
-  planVersionId          String             @map("plan_version_id") @db.Uuid
-  status                 SubscriptionStatus @default(ACTIVE)
-  billingCycle           BillingCycle       @default(MONTHLY) @map("billing_cycle")
-  currency               String             @default("INR") @db.Char(3)
-  amountMinor            Int                @map("amount_minor")
-  currentPeriodStart     DateTime           @map("current_period_start")
-  currentPeriodEnd       DateTime           @map("current_period_end")
-  trialEndsAt            DateTime?          @map("trial_ends_at")
-  gracePeriodEndsAt      DateTime?          @map("grace_period_ends_at")
-  cancelAtPeriodEnd      Boolean            @default(false) @map("cancel_at_period_end")
-  cancelledAt            DateTime?          @map("cancelled_at")
-  cancelReason           String?            @map("cancel_reason")
-  failedPaymentCount     Int                @default(0) @map("failed_payment_count")
+  id                 String             @id @default(uuid()) @db.Uuid
+  tenantId           String             @map("tenant_id") @db.Uuid
+  planId             String             @map("plan_id") @db.Uuid
+  planVersionId      String             @map("plan_version_id") @db.Uuid
+  status             SubscriptionStatus @default(ACTIVE)
+  billingCycle       BillingCycle       @default(MONTHLY) @map("billing_cycle")
+  currency           String             @default("INR") @db.Char(3)
+  amountMinor        Int                @map("amount_minor")
+  currentPeriodStart DateTime           @map("current_period_start")
+  currentPeriodEnd   DateTime           @map("current_period_end")
+  trialEndsAt        DateTime?          @map("trial_ends_at")
+  gracePeriodEndsAt  DateTime?          @map("grace_period_ends_at")
+  cancelAtPeriodEnd  Boolean            @default(false) @map("cancel_at_period_end")
+  cancelledAt        DateTime?          @map("cancelled_at")
+  cancelReason       String?            @map("cancel_reason")
+  failedPaymentCount Int                @default(0) @map("failed_payment_count")
 
   // --- Phase 8: lifecycle ---------------------------------------------------
 
@@ -716,24 +718,24 @@ model Subscription {
   /// here and applied by the renewal job. Nothing here changes entitlement —
   /// that still comes from `planVersionId` — so a pending change cannot
   /// accidentally take features away early.
-  pendingPlanId          String?            @map("pending_plan_id") @db.Uuid
-  pendingPlanVersionId   String?            @map("pending_plan_version_id") @db.Uuid
-  pendingBillingCycle    BillingCycle?      @map("pending_billing_cycle")
-  pendingAmountMinor     Int?               @map("pending_amount_minor")
-  pendingChangeAt        DateTime?          @map("pending_change_at")
+  pendingPlanId        String?       @map("pending_plan_id") @db.Uuid
+  pendingPlanVersionId String?       @map("pending_plan_version_id") @db.Uuid
+  pendingBillingCycle  BillingCycle? @map("pending_billing_cycle")
+  pendingAmountMinor   Int?          @map("pending_amount_minor")
+  pendingChangeAt      DateTime?     @map("pending_change_at")
 
   /// When a trial became a paying subscription. Kept for conversion reporting;
   /// `status` alone cannot distinguish "converted" from "started paid".
-  trialConvertedAt       DateTime?          @map("trial_converted_at")
+  trialConvertedAt       DateTime? @map("trial_converted_at")
   /// Guards the T-7 reminder against re-sending on every run of the job.
-  renewalReminderSentAt  DateTime?          @map("renewal_reminder_sent_at")
-  trialReminderSentAt    DateTime?          @map("trial_reminder_sent_at")
+  renewalReminderSentAt  DateTime? @map("renewal_reminder_sent_at")
+  trialReminderSentAt    DateTime? @map("trial_reminder_sent_at")
   /// When the subscription actually stopped, as opposed to when cancellation
   /// was *requested* (`cancelledAt`). The two differ by the whole notice period.
-  endedAt                DateTime?          @map("ended_at")
-  cashfreeSubscriptionId String?            @unique @map("cashfree_subscription_id")
-  createdAt              DateTime           @default(now()) @map("created_at")
-  updatedAt              DateTime           @updatedAt @map("updated_at")
+  endedAt                DateTime? @map("ended_at")
+  cashfreeSubscriptionId String?   @unique @map("cashfree_subscription_id")
+  createdAt              DateTime  @default(now()) @map("created_at")
+  updatedAt              DateTime  @updatedAt @map("updated_at")
 
   tenant      Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   plan        Plan        @relation(fields: [planId], references: [id])
@@ -747,29 +749,29 @@ model Subscription {
 }
 
 model Invoice {
-  id             String        @id @default(uuid()) @db.Uuid
-  number         String        @unique
-  tenantId       String        @map("tenant_id") @db.Uuid
-  subscriptionId String?       @map("subscription_id") @db.Uuid
-  type           InvoiceType   @default(SUBSCRIPTION)
-  status         InvoiceStatus @default(DRAFT)
-  currency       String        @default("INR") @db.Char(3)
-  subtotalMinor  Int           @default(0) @map("subtotal_minor")
-  discountMinor  Int           @default(0) @map("discount_minor")
-  taxMinor       Int           @default(0) @map("tax_minor")
-  taxRateBps     Int?          @map("tax_rate_bps")
-  totalMinor     Int           @default(0) @map("total_minor")
-  amountPaidMinor Int          @default(0) @map("amount_paid_minor")
-  periodStart    DateTime?     @map("period_start")
-  periodEnd      DateTime?     @map("period_end")
-  issuedAt       DateTime?     @map("issued_at")
-  dueAt          DateTime?     @map("due_at")
-  paidAt         DateTime?     @map("paid_at")
-  voidedAt       DateTime?     @map("voided_at")
-  pdfUrl         String?       @map("pdf_url")
-  notes          String?
-  createdAt      DateTime      @default(now()) @map("created_at")
-  updatedAt      DateTime      @updatedAt @map("updated_at")
+  id              String        @id @default(uuid()) @db.Uuid
+  number          String        @unique
+  tenantId        String        @map("tenant_id") @db.Uuid
+  subscriptionId  String?       @map("subscription_id") @db.Uuid
+  type            InvoiceType   @default(SUBSCRIPTION)
+  status          InvoiceStatus @default(DRAFT)
+  currency        String        @default("INR") @db.Char(3)
+  subtotalMinor   Int           @default(0) @map("subtotal_minor")
+  discountMinor   Int           @default(0) @map("discount_minor")
+  taxMinor        Int           @default(0) @map("tax_minor")
+  taxRateBps      Int?          @map("tax_rate_bps")
+  totalMinor      Int           @default(0) @map("total_minor")
+  amountPaidMinor Int           @default(0) @map("amount_paid_minor")
+  periodStart     DateTime?     @map("period_start")
+  periodEnd       DateTime?     @map("period_end")
+  issuedAt        DateTime?     @map("issued_at")
+  dueAt           DateTime?     @map("due_at")
+  paidAt          DateTime?     @map("paid_at")
+  voidedAt        DateTime?     @map("voided_at")
+  pdfUrl          String?       @map("pdf_url")
+  notes           String?
+  createdAt       DateTime      @default(now()) @map("created_at")
+  updatedAt       DateTime      @updatedAt @map("updated_at")
 
   tenant       Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   subscription Subscription?     @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
@@ -884,67 +886,67 @@ model TenantCredit {
 
 /// A customer company. Root of all tenant-scoped data.
 model Tenant {
-  id               String       @id @default(uuid()) @db.Uuid
-  slug             String       @unique
-  name             String
-  legalName        String?      @map("legal_name")
-  status           TenantStatus @default(PENDING)
-  contactEmail     String       @map("contact_email") @db.Citext
-  contactPhone     String?      @map("contact_phone")
-  website          String?
-  industry         String?
-  addressLine1     String?      @map("address_line1")
-  addressLine2     String?      @map("address_line2")
-  city             String?
-  state            String?
-  postalCode       String?      @map("postal_code")
-  country          String       @default("IN") @db.Char(2)
+  id                 String       @id @default(uuid()) @db.Uuid
+  slug               String       @unique
+  name               String
+  legalName          String?      @map("legal_name")
+  status             TenantStatus @default(PENDING)
+  contactEmail       String       @map("contact_email") @db.Citext
+  contactPhone       String?      @map("contact_phone")
+  website            String?
+  industry           String?
+  addressLine1       String?      @map("address_line1")
+  addressLine2       String?      @map("address_line2")
+  city               String?
+  state              String?
+  postalCode         String?      @map("postal_code")
+  country            String       @default("IN") @db.Char(2)
   /// GST registration number (Phase 9). Needed on the invoice before a business
   /// customer can claim input tax credit, and it decides the tax split: a
   /// recipient in the supplier's own state is charged CGST+SGST, one in another
   /// state is charged IGST.
-  gstin            String?
-  taxId            String?      @map("tax_id")
-  timezone         String       @default("Asia/Kolkata")
-  logoUrl          String?      @map("logo_url")
-  brandColor       String?      @map("brand_color")
-  ownerUserId      String?      @unique @map("owner_user_id") @db.Uuid
-  accountManagerId String?      @map("account_manager_id") @db.Uuid
-  activatedAt      DateTime?    @map("activated_at")
-  activatedById    String?      @map("activated_by_id") @db.Uuid
-  suspendedAt      DateTime?    @map("suspended_at")
-  suspendedReason  String?      @map("suspended_reason")
-  churnedAt        DateTime?    @map("churned_at")
-  dataRetentionUntil DateTime?  @map("data_retention_until")
-  createdAt        DateTime     @default(now()) @map("created_at")
-  updatedAt        DateTime     @updatedAt @map("updated_at")
-  deletedAt        DateTime?    @map("deleted_at")
+  gstin              String?
+  taxId              String?      @map("tax_id")
+  timezone           String       @default("Asia/Kolkata")
+  logoUrl            String?      @map("logo_url")
+  brandColor         String?      @map("brand_color")
+  ownerUserId        String?      @unique @map("owner_user_id") @db.Uuid
+  accountManagerId   String?      @map("account_manager_id") @db.Uuid
+  activatedAt        DateTime?    @map("activated_at")
+  activatedById      String?      @map("activated_by_id") @db.Uuid
+  suspendedAt        DateTime?    @map("suspended_at")
+  suspendedReason    String?      @map("suspended_reason")
+  churnedAt          DateTime?    @map("churned_at")
+  dataRetentionUntil DateTime?    @map("data_retention_until")
+  createdAt          DateTime     @default(now()) @map("created_at")
+  updatedAt          DateTime     @updatedAt @map("updated_at")
+  deletedAt          DateTime?    @map("deleted_at")
 
-  ownerUser      TenantUser?  @relation("TenantOwner", fields: [ownerUserId], references: [id], onDelete: SetNull)
-  accountManager AdminStaff?  @relation("TenantAccountManager", fields: [accountManagerId], references: [id], onDelete: SetNull)
-  sourceLead     Lead?        @relation("LeadConversion")
+  ownerUser      TenantUser? @relation("TenantOwner", fields: [ownerUserId], references: [id], onDelete: SetNull)
+  accountManager AdminStaff? @relation("TenantAccountManager", fields: [accountManagerId], references: [id], onDelete: SetNull)
+  sourceLead     Lead?       @relation("LeadConversion")
 
-  users           TenantUser[]     @relation("TenantMembers")
-  agents          Agent[]
-  dataSources     DataSource[]
-  knowledgeChunks KnowledgeChunk[]
-  integrations    Integration[]
-  apiKeys         ApiKey[]
-  conversations   Conversation[]
-  messages        Message[]
-  usageRecords    UsageRecord[]
-  usageRollups    UsageRollup[]
-  reports         Report[]
-  subscriptions   Subscription[]
-  invoices        Invoice[]
-  payments        Payment[]
-  credits         TenantCredit[]
-  contracts       Contract[]
-  tickets         SupportTicket[]
-  notifications   Notification[]
+  users            TenantUser[]      @relation("TenantMembers")
+  agents           Agent[]
+  dataSources      DataSource[]
+  knowledgeChunks  KnowledgeChunk[]
+  integrations     Integration[]
+  apiKeys          ApiKey[]
+  conversations    Conversation[]
+  messages         Message[]
+  usageRecords     UsageRecord[]
+  usageRollups     UsageRollup[]
+  reports          Report[]
+  subscriptions    Subscription[]
+  invoices         Invoice[]
+  payments         Payment[]
+  credits          TenantCredit[]
+  contracts        Contract[]
+  tickets          SupportTicket[]
+  notifications    Notification[]
   webhookEndpoints WebhookEndpoint[]
-  emailLogs       EmailLog[]
-  auditLogs       AuditLog[]
+  emailLogs        EmailLog[]
+  auditLogs        AuditLog[]
 
   @@index([status])
   @@index([deletedAt])
@@ -953,20 +955,20 @@ model Tenant {
 
 /// A trained AI agent belonging to a Tenant.
 model Agent {
-  id              String      @id @default(uuid()) @db.Uuid
-  tenantId        String      @map("tenant_id") @db.Uuid
-  name            String
-  slug            String
-  description     String?
-  status          AgentStatus @default(DRAFT)
-  avatarUrl       String?     @map("avatar_url")
-  defaultLanguage String      @default("en") @map("default_language")
-  isDefault       Boolean     @default(false) @map("is_default")
-  livePromptConfigId String?  @map("live_prompt_config_id") @db.Uuid
-  lastTrainedAt   DateTime?   @map("last_trained_at")
-  createdAt       DateTime    @default(now()) @map("created_at")
-  updatedAt       DateTime    @updatedAt @map("updated_at")
-  deletedAt       DateTime?   @map("deleted_at")
+  id                 String      @id @default(uuid()) @db.Uuid
+  tenantId           String      @map("tenant_id") @db.Uuid
+  name               String
+  slug               String
+  description        String?
+  status             AgentStatus @default(DRAFT)
+  avatarUrl          String?     @map("avatar_url")
+  defaultLanguage    String      @default("en") @map("default_language")
+  isDefault          Boolean     @default(false) @map("is_default")
+  livePromptConfigId String?     @map("live_prompt_config_id") @db.Uuid
+  lastTrainedAt      DateTime?   @map("last_trained_at")
+  createdAt          DateTime    @default(now()) @map("created_at")
+  updatedAt          DateTime    @updatedAt @map("updated_at")
+  deletedAt          DateTime?   @map("deleted_at")
 
   tenant          Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   dataSources     DataSource[]
@@ -1004,8 +1006,8 @@ model SystemPromptConfig {
   createdAt        DateTime @default(now()) @map("created_at")
   updatedAt        DateTime @updatedAt @map("updated_at")
 
-  agent    Agent       @relation(fields: [agentId], references: [id], onDelete: Cascade)
-  author   TenantUser? @relation("PromptAuthor", fields: [createdById], references: [id], onDelete: SetNull)
+  agent  Agent       @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  author TenantUser? @relation("PromptAuthor", fields: [createdById], references: [id], onDelete: SetNull)
 
   @@unique([agentId, version])
   @@index([tenantId])
@@ -1046,10 +1048,10 @@ model DataSource {
   updatedAt        DateTime         @updatedAt @map("updated_at")
   deletedAt        DateTime?        @map("deleted_at")
 
-  tenant     Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  agent      Agent            @relation(fields: [agentId], references: [id], onDelete: Cascade)
-  uploader   TenantUser?      @relation("SourceUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
-  chunks     KnowledgeChunk[]
+  tenant   Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  agent    Agent            @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  uploader TenantUser?      @relation("SourceUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
+  chunks   KnowledgeChunk[]
 
   @@index([tenantId, agentId])
   @@index([status])
@@ -1060,22 +1062,22 @@ model DataSource {
 /// Metadata for a vectorised chunk. The embedding vector itself lives in the
 /// vector store (pgvector table added in Phase 17); `vectorId` is the handle.
 model KnowledgeChunk {
-  id              String   @id @default(uuid()) @db.Uuid
-  tenantId        String   @map("tenant_id") @db.Uuid
-  agentId         String   @map("agent_id") @db.Uuid
-  dataSourceId    String   @map("data_source_id") @db.Uuid
-  chunkIndex      Int      @map("chunk_index")
-  content         String
-  contentHash     String   @map("content_hash")
-  tokenCount      Int      @default(0) @map("token_count")
-  page            Int?
-  section         String?
-  namespace       String
-  vectorId        String?  @map("vector_id")
-  embeddingModel  String?  @map("embedding_model")
-  embeddingVersion Int     @default(1) @map("embedding_version")
-  metadata        Json?
-  createdAt       DateTime @default(now()) @map("created_at")
+  id               String   @id @default(uuid()) @db.Uuid
+  tenantId         String   @map("tenant_id") @db.Uuid
+  agentId          String   @map("agent_id") @db.Uuid
+  dataSourceId     String   @map("data_source_id") @db.Uuid
+  chunkIndex       Int      @map("chunk_index")
+  content          String
+  contentHash      String   @map("content_hash")
+  tokenCount       Int      @default(0) @map("token_count")
+  page             Int?
+  section          String?
+  namespace        String
+  vectorId         String?  @map("vector_id")
+  embeddingModel   String?  @map("embedding_model")
+  embeddingVersion Int      @default(1) @map("embedding_version")
+  metadata         Json?
+  createdAt        DateTime @default(now()) @map("created_at")
 
   tenant     Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   agent      Agent      @relation(fields: [agentId], references: [id], onDelete: Cascade)
@@ -1117,22 +1119,22 @@ model Integration {
 }
 
 model ApiKey {
-  id             String     @id @default(uuid()) @db.Uuid
-  tenantId       String     @map("tenant_id") @db.Uuid
-  agentId        String?    @map("agent_id") @db.Uuid
-  name           String
-  type           ApiKeyType @default(TEST)
-  keyPrefix      String     @map("key_prefix")
-  keyHash        String     @unique @map("key_hash")
-  scopes         String[]   @default([])
-  allowedDomains String[]   @default([]) @map("allowed_domains")
-  rateLimitPerMin Int       @default(60) @map("rate_limit_per_min")
-  lastUsedAt     DateTime?  @map("last_used_at")
-  expiresAt      DateTime?  @map("expires_at")
-  revokedAt      DateTime?  @map("revoked_at")
-  createdById    String?    @map("created_by_id") @db.Uuid
-  createdAt      DateTime   @default(now()) @map("created_at")
-  updatedAt      DateTime   @updatedAt @map("updated_at")
+  id              String     @id @default(uuid()) @db.Uuid
+  tenantId        String     @map("tenant_id") @db.Uuid
+  agentId         String?    @map("agent_id") @db.Uuid
+  name            String
+  type            ApiKeyType @default(TEST)
+  keyPrefix       String     @map("key_prefix")
+  keyHash         String     @unique @map("key_hash")
+  scopes          String[]   @default([])
+  allowedDomains  String[]   @default([]) @map("allowed_domains")
+  rateLimitPerMin Int        @default(60) @map("rate_limit_per_min")
+  lastUsedAt      DateTime?  @map("last_used_at")
+  expiresAt       DateTime?  @map("expires_at")
+  revokedAt       DateTime?  @map("revoked_at")
+  createdById     String?    @map("created_by_id") @db.Uuid
+  createdAt       DateTime   @default(now()) @map("created_at")
+  updatedAt       DateTime   @updatedAt @map("updated_at")
 
   tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   agent         Agent?         @relation(fields: [agentId], references: [id], onDelete: SetNull)
@@ -1244,21 +1246,21 @@ model UsageRollup {
 }
 
 model Report {
-  id             String       @id @default(uuid()) @db.Uuid
-  tenantId       String       @map("tenant_id") @db.Uuid
-  agentId        String?      @map("agent_id") @db.Uuid
-  requestedById  String?      @map("requested_by_id") @db.Uuid
-  title          String
-  query          String
-  format         ReportFormat
-  status         ReportStatus @default(QUEUED)
-  fileUrl        String?      @map("file_url")
-  rowCount       Int?         @map("row_count")
-  generationMs   Int?         @map("generation_ms")
-  errorMessage   String?      @map("error_message")
-  expiresAt      DateTime?    @map("expires_at")
-  createdAt      DateTime     @default(now()) @map("created_at")
-  updatedAt      DateTime     @updatedAt @map("updated_at")
+  id            String       @id @default(uuid()) @db.Uuid
+  tenantId      String       @map("tenant_id") @db.Uuid
+  agentId       String?      @map("agent_id") @db.Uuid
+  requestedById String?      @map("requested_by_id") @db.Uuid
+  title         String
+  query         String
+  format        ReportFormat
+  status        ReportStatus @default(QUEUED)
+  fileUrl       String?      @map("file_url")
+  rowCount      Int?         @map("row_count")
+  generationMs  Int?         @map("generation_ms")
+  errorMessage  String?      @map("error_message")
+  expiresAt     DateTime?    @map("expires_at")
+  createdAt     DateTime     @default(now()) @map("created_at")
+  updatedAt     DateTime     @updatedAt @map("updated_at")
 
   tenant    Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   agent     Agent?      @relation(fields: [agentId], references: [id], onDelete: SetNull)
@@ -1306,6 +1308,10 @@ model Notification {
   readAt       DateTime?         @map("read_at")
   createdAt    DateTime          @default(now()) @map("created_at")
 
+  /// Set once this notification has been included in a digest email, so the
+  /// next digest does not repeat it. Null on anything not digestible.
+  digestedAt DateTime? @map("digested_at")
+
   event      NotificationEvent? @relation(fields: [eventId], references: [id], onDelete: SetNull)
   tenant     Tenant?            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   tenantUser TenantUser?        @relation(fields: [tenantUserId], references: [id], onDelete: Cascade)
@@ -1313,21 +1319,55 @@ model Notification {
 
   @@index([tenantUserId, readAt])
   @@index([adminStaffId, readAt])
+  @@index([digestedAt, createdAt])
   @@map("notifications")
+}
+
+/// Which channels an event is delivered on (Phase 11, modules 11.05 / 11.06).
+///
+/// One table serves two jobs, distinguished by whether a subject is set:
+///
+/// - **subject null** — the system default an admin edits on the Notification
+///   Center. Applies to everybody who has not overridden it.
+/// - **subject set** — one person's choice, which wins over the default.
+///
+/// Two tables would mean two resolvers and a way for them to disagree. The
+/// lookup order is: personal override → system default → the code registry in
+/// `src/config/events.js`.
+model NotificationPreference {
+  id           String  @id @default(uuid()) @db.Uuid
+  /// Null for the system-wide default.
+  tenantUserId String? @map("tenant_user_id") @db.Uuid
+  adminStaffId String? @map("admin_staff_id") @db.Uuid
+  /// An event key from the registry, or `*` for every event.
+  eventType    String  @map("event_type")
+  /// `IN_APP`, `EMAIL` or `WEBHOOK`.
+  channel      String
+  enabled      Boolean @default(true)
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  tenantUser TenantUser? @relation(fields: [tenantUserId], references: [id], onDelete: Cascade)
+  adminStaff AdminStaff? @relation(fields: [adminStaffId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantUserId, adminStaffId, eventType, channel])
+  @@index([eventType, channel])
+  @@map("notification_preferences")
 }
 
 /// Admin-configurable event → channel matrix (Phase 11 Notification Center).
 model NotificationChannelConfig {
-  id          String            @id @default(uuid()) @db.Uuid
-  eventType   String            @map("event_type")
-  scope       NotificationScope
-  inAppEnabled  Boolean         @default(true) @map("in_app_enabled")
-  emailEnabled  Boolean         @default(false) @map("email_enabled")
-  webhookEnabled Boolean        @default(false) @map("webhook_enabled")
-  emailTemplateKey String?      @map("email_template_key")
-  digestable  Boolean           @default(false)
-  updatedById String?           @map("updated_by_id") @db.Uuid
-  updatedAt   DateTime          @updatedAt @map("updated_at")
+  id               String            @id @default(uuid()) @db.Uuid
+  eventType        String            @map("event_type")
+  scope            NotificationScope
+  inAppEnabled     Boolean           @default(true) @map("in_app_enabled")
+  emailEnabled     Boolean           @default(false) @map("email_enabled")
+  webhookEnabled   Boolean           @default(false) @map("webhook_enabled")
+  emailTemplateKey String?           @map("email_template_key")
+  digestable       Boolean           @default(false)
+  updatedById      String?           @map("updated_by_id") @db.Uuid
+  updatedAt        DateTime          @updatedAt @map("updated_at")
 
   @@unique([eventType, scope])
   @@map("notification_channel_configs")

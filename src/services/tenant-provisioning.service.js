@@ -7,6 +7,7 @@ import { getContext } from '../lib/request-context.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
 import { issueApiKey } from './api-key.service.js';
 import { auditSnapshot, recordAudit } from './audit.service.js';
+import { emitEvent } from './notification.service.js';
 import { createSetupFeeInvoice } from './invoice.service.js';
 import { changePlan as changeSubscriptionPlan, openingTerms } from './subscription.service.js';
 import {
@@ -258,6 +259,22 @@ export async function activateTenant(tenantId, payload) {
     }).catch((error) => log.error({ err: error, tenantId }, 'Activation email failed'));
   }
 
+  /*
+   * The event carries the fact; the emails beside it are one channel among
+   * several. Both are fire-and-forget — the workspace is already live, and a
+   * notification failure must not turn a successful activation into a 500.
+   */
+  await emitEvent(
+    'tenant.activated',
+    {
+      tenantId,
+      tenantName: provisioned.tenant.name,
+      planName: plan.name,
+      ownerEmail: provisioned.owner.email,
+    },
+    { tenantId },
+  ).catch((error) => log.error({ err: error, tenantId }, 'tenant.activated event failed'));
+
   await sendInternalActivationNotice({
     tenant: provisioned.tenant,
     plan,
@@ -386,6 +403,10 @@ export async function suspendTenant(tenantId, reason) {
     after: { status: 'SUSPENDED', sessionsRevoked: revoked },
     reason,
   });
+
+  await emitEvent('tenant.suspended', { tenantId, tenantName: updated.name, reason }, { tenantId }).catch(
+    (error) => log.error({ err: error, tenantId }, 'tenant.suspended event failed'),
+  );
 
   await sendSuspensionEmail({ tenant: updated, reason }).catch((error) =>
     log.error({ err: error, tenantId }, 'Suspension email failed'),

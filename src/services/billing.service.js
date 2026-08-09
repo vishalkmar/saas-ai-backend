@@ -4,6 +4,7 @@ import { createLogger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
 import { recordAudit } from './audit.service.js';
+import { emitEvent } from './notification.service.js';
 import { createRefund, getOrder, getOrderPayments, toMinor } from './cashfree.service.js';
 import { applyCreditToInvoice } from './credit.service.js';
 import { createInvoice, recordFailedPayment, settleInvoice } from './invoice.service.js';
@@ -81,6 +82,18 @@ async function onPaymentSuccess(data) {
     log.error({ err: error, invoiceId: result.invoice.id }, 'Receipt email failed'),
   );
 
+  await emitEvent(
+    'billing.payment_succeeded',
+    {
+      tenantId: result.invoice.tenantId,
+      tenantName: result.invoice.tenant?.name ?? null,
+      invoiceNumber: result.invoice.number,
+      amountMinor: result.invoice.amountPaidMinor,
+      currency: result.invoice.currency,
+    },
+    { tenantId: result.invoice.tenantId },
+  ).catch((error) => log.error({ err: error }, 'billing.payment_succeeded event failed'));
+
   if (result.invoice.subscriptionId && result.invoice.status === 'PAID') {
     await clearDunning(result.invoice.subscriptionId);
   }
@@ -100,6 +113,19 @@ async function onPaymentFailed(data, type) {
     failureMessage: data.error_details?.error_description ?? 'Payment did not complete',
     rawPayload: data,
   });
+
+  await emitEvent(
+    'billing.payment_failed',
+    {
+      tenantId: invoice.tenantId,
+      tenantName: invoice.tenant?.name ?? null,
+      invoiceNumber: invoice.number,
+      amountMinor: invoice.totalMinor,
+      currency: invoice.currency,
+      attempt: invoice.payments?.length ?? 1,
+    },
+    { tenantId: invoice.tenantId },
+  ).catch((error) => log.error({ err: error }, 'billing.payment_failed event failed'));
 
   if (invoice.subscriptionId) await escalateDunning(invoice.subscriptionId, invoice);
 

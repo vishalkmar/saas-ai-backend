@@ -98,11 +98,20 @@ password.
 | `usage.quota_warning`   | Phase 29 will fire it | **lifecycle** | Billing contact |
 | `support.ticket_update` | Phase 31 will fire it | transactional | Ticket reporter |
 
-Three templates above are **defined but not yet fired** —
-`account.activated`, `lead.acknowledged`, `usage.quota_warning` and
-`support.ticket_update`. They exist so the copy can be written and reviewed
-before the phase that triggers them lands, and so the template manager shows the
-full picture rather than growing entries a release at a time.
+### Notifications
+
+| Template key          | Fired by                              |   Category    | To                                           |
+| --------------------- | ------------------------------------- | :-----------: | -------------------------------------------- |
+| `notification.digest` | `notifications:digest` job (Phase 11) | **lifecycle** | Anyone with unread, undigested notifications |
+
+The digest only ever contains items the recipient has **not already read** — see
+`docs/events.md` for which events are batched rather than sent immediately.
+
+Four templates above are **defined but not yet fired** — `account.activated`,
+`lead.acknowledged`, `usage.quota_warning` and `support.ticket_update`. They
+exist so the copy can be written and reviewed before the phase that triggers
+them lands, and so the template manager shows the full picture rather than
+growing entries a release at a time.
 
 ---
 

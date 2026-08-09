@@ -6,6 +6,7 @@ import { prisma } from '../lib/prisma.js';
 import { getContext } from '../lib/request-context.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
 import { recordAudit } from './audit.service.js';
+import { emitEvent } from './notification.service.js';
 import { applyCreditToInvoice, getCreditBalance, grantCredit } from './credit.service.js';
 import { createInvoice } from './invoice.service.js';
 import {
@@ -719,6 +720,18 @@ export async function cancelSubscription(
     after: { status: 'CANCELLED', immediate, endsAt, creditNote: creditNote?.number ?? null },
     reason: feedback ? `${reason} — ${feedback}` : reason,
   });
+
+  await emitEvent(
+    'subscription.cancelled',
+    {
+      tenantId,
+      tenantName: updated.tenant?.name ?? null,
+      planName: updated.plan?.name ?? null,
+      endsAt,
+      reason,
+    },
+    { tenantId },
+  ).catch((error) => log.error({ err: error, tenantId }, 'subscription.cancelled event failed'));
 
   await sendCancellationEmail({ subscription: updated, endsAt, immediate }).catch((error) =>
     log.error({ err: error, tenantId }, 'Cancellation email failed'),

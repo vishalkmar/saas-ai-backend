@@ -379,6 +379,29 @@ export const EMAIL_TEMPLATES = {
     ].join('\n'),
   },
 
+  // ---------------------------------------------------- notifications (P11)
+  'notification.digest': {
+    name: 'Notification digest',
+    category: 'lifecycle',
+    subject: '{{count}} {{plural count "update"}} from your workspace',
+    description:
+      'Batched low-priority notifications. Only ever contains items the recipient has not already read.',
+    body: [
+      h1('{{count}} {{plural count "update"}} for you'),
+      p('Here is what happened while you were away.'),
+      `{{#each items}}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 12px;border-left:3px solid #d8dbe2">
+  <tr><td style="padding:2px 0 2px 12px">
+    <p style="margin:0;font-size:15px;font-weight:600">{{#if link}}<a href="{{safeUrl link}}" style="color:#1f2430;text-decoration:none">{{title}}</a>{{else}}{{title}}{{/if}}</p>
+    {{#if body}}<p style="margin:2px 0 0;font-size:14px;color:#6b7280">{{body}}</p>{{/if}}
+  </td></tr>
+</table>
+{{/each}}`,
+      button('{{notificationsUrl}}', 'See everything'),
+      muted('Anything urgent is emailed the moment it happens — this is the rest.'),
+    ].join('\n'),
+  },
+
   // ---------------------------------------------------------------- support
   'support.ticket_update': {
     name: 'Support ticket updated',

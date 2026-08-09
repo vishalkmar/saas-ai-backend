@@ -110,3 +110,18 @@ export function requireRealm(realm) {
 
 export const requireAdmin = requireRealm(REALM.ADMIN);
 export const requireTenantUser = requireRealm(REALM.TENANT);
+
+/**
+ * A signed-in human of **either** realm — but still a human.
+ *
+ * Used by routes that are about the caller themselves rather than about a
+ * realm's data: their own notifications, their own preferences. An API key is
+ * rejected because a key is not a person and has no inbox.
+ */
+export function requireAnyUser(req, _res, next) {
+  if (!req.auth) return next(new UnauthorizedError('Authentication is required.'));
+  if (req.auth.kind !== 'user') {
+    return next(new UnauthorizedError('Authentication is required.'));
+  }
+  return next();
+}

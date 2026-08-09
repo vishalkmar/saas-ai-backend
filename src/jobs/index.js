@@ -6,6 +6,8 @@ import {
 } from '../services/contract.service.js';
 import { markOverdueInvoices } from '../services/invoice.service.js';
 import { runEmailRetries } from '../services/email.service.js';
+import { runNotificationDigest } from '../services/notification-digest.service.js';
+import { disableFailingEndpoints, runWebhookDeliveries } from '../services/webhook.service.js';
 import { runOverageBilling } from '../services/overage.service.js';
 import {
   runCancellationSweep,
@@ -147,6 +149,41 @@ export function registerAllJobs() {
     schedule: '*/10 * * * *',
     description: 'Re-send emails that failed for a transient reason',
     handler: () => runEmailRetries({}),
+  });
+
+  // --- notifications (Phase 11) ----------------------------------------------
+
+  registerJob({
+    name: 'webhooks:deliver',
+    /*
+     * Every minute. A webhook is the mechanism a customer builds automation on
+     * — an order that arrives five minutes late is a support ticket, and the
+     * retry schedule's first step is one minute, so anything slower makes that
+     * step meaningless.
+     *
+     * The lock keeps this to one instance, so a minute-by-minute schedule does
+     * not multiply outbound requests by the instance count.
+     */
+    schedule: '* * * * *',
+    description: 'POST queued webhook deliveries to tenant endpoints',
+    lockTtlMs: 5 * 60_000,
+    handler: () => runWebhookDeliveries({}),
+  });
+
+  registerJob({
+    name: 'notifications:digest',
+    // 08:00 local. A digest is read over coffee, not at 3am — and batching
+    // exists precisely so these do not interrupt.
+    schedule: '0 8 * * *',
+    description: 'Email a batch of low-priority notifications nobody has read yet',
+    handler: () => runNotificationDigest({}),
+  });
+
+  registerJob({
+    name: 'webhooks:disable-failing',
+    schedule: '0 4 * * *',
+    description: 'Disable endpoints that have failed continuously',
+    handler: () => disableFailingEndpoints({}),
   });
 
   // --- housekeeping ----------------------------------------------------------

@@ -11,6 +11,7 @@ import { storage } from '../lib/storage.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
 import { auditSnapshot, recordAudit } from './audit.service.js';
 import { sendContractSignedEmail, sendContractSentEmail } from './contract-notification.service.js';
+import { emitEvent } from './notification.service.js';
 
 const log = createLogger('contract');
 
@@ -635,6 +636,19 @@ export async function signContract(token, { signerName, ip, userAgent }) {
   await generatePdf(signed.id);
 
   if (signed.leadId) await advanceLeadToSigned(signed.leadId);
+
+  await emitEvent(
+    'contract.signed',
+    {
+      contractId: signed.id,
+      contractNumber: signed.number,
+      companyName: signed.lead?.companyName ?? signed.tenant?.name ?? 'Unknown',
+      signerName: signed.signerName,
+      signedAt: signed.signedAt,
+      planName: signed.plan?.name ?? null,
+    },
+    { tenantId: signed.tenantId ?? null, actor: { type: 'END_USER' } },
+  ).catch((error) => log.error({ err: error, contractId: signed.id }, 'contract.signed event failed'));
 
   await sendContractSignedEmail(signed).catch((error) =>
     log.error({ err: error, contractId: signed.id }, 'Contract signed email failed'),

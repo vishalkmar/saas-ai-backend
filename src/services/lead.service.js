@@ -4,6 +4,7 @@ import { prisma } from '../lib/prisma.js';
 import { getContext } from '../lib/request-context.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
 import { auditSnapshot, recordAudit } from './audit.service.js';
+import { emitEvent } from './notification.service.js';
 import { notifySalesOfNewLead } from './lead-notification.service.js';
 
 const log = createLogger('lead');
@@ -137,6 +138,24 @@ export async function captureLead({ payload, referrer }) {
 
   // Sales is told out of band; a failure to notify must not fail the capture,
   // because the lead itself is already safely recorded.
+  /*
+   * Fire-and-forget, exactly like the email beside it. The lead is already
+   * saved; a notification failure must not turn a captured enquiry into a 500
+   * for a prospect who filled in a form.
+   */
+  emitEvent(
+    'lead.submitted',
+    {
+      leadId: lead.id,
+      companyName: lead.companyName,
+      contactName: lead.contactName,
+      email: lead.email,
+      planInterest: lead.interestedPlan?.name ?? null,
+      notes: lead.message ?? null,
+    },
+    { actor: { type: 'END_USER' } },
+  ).catch((error) => log.error({ err: error, leadId: lead.id }, 'lead.submitted event failed'));
+
   notifySalesOfNewLead(lead).catch((error) =>
     log.error({ err: error, leadId: lead.id }, 'Failed to notify sales of a new lead'),
   );
