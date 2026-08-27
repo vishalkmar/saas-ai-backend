@@ -21,6 +21,7 @@ import publicLeadRoutes from './leads.public.routes.js';
 import notificationRoutes from './notifications.routes.js';
 import webhookRoutes from './webhooks.routes.js';
 import publicPlanRoutes from './plans.public.routes.js';
+import tenantRoutes from './tenant.routes.js';
 
 /**
  * The v1 route table.
@@ -82,6 +83,10 @@ router.use('/admin/subscriptions', adminSubscriptionRoutes);
 
 // Phase 9
 router.use('/admin/revenue', adminRevenueRoutes);
+
+// Phase 12 — a customer administering their own workspace. Every route here
+// takes its tenant from the session, never from the client.
+router.use('/tenant', tenantRoutes);
 
 // Phase 11 — one router for both realms: an admin and a tenant user ask the
 // same questions about their own notifications.

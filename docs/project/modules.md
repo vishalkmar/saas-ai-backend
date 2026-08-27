@@ -189,16 +189,16 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done · `[!]` blocked (r
 
 ## Phase 12 — Customer Dashboard: Shell, Navigation & Tenant Settings
 
-- [ ] 12.01 Tenant Dashboard app shell (sidebar, header, breadcrumb)
-- [ ] 12.02 Tenant Overview screen (KPIs, charts) on real data
-- [ ] 12.03 Tenant profile/settings (company info, branding/logo for widget)
-- [ ] 12.04 Team & Roles screen (invite, assign Owner/Editor/Developer)
-- [ ] 12.05 Plan-aware UI gating matching Phase 5 flags
-- [ ] 12.06 Responsive layout down to tablet width
-- [ ] 12.07 Empty/loading/error states for every dashboard screen
-- [ ] 12.08 Global dashboard search (agents, sources, conversations)
-- [ ] 12.09 Component tests for shell + navigation
-- [ ] 12.10 E2E: tenant login → Overview → navigate every section
+- [x] 12.01 Tenant Dashboard app shell (sidebar, header, breadcrumb)
+- [x] 12.02 Tenant Overview screen (KPIs, charts) on real data
+- [x] 12.03 Tenant profile/settings (company info, branding/logo for widget)
+- [x] 12.04 Team & Roles screen (invite, assign Owner/Editor/Developer)
+- [x] 12.05 Plan-aware UI gating matching Phase 5 flags
+- [x] 12.06 Responsive layout down to tablet width
+- [x] 12.07 Empty/loading/error states for every dashboard screen
+- [x] 12.08 Global dashboard search (agents, sources, conversations)
+- [x] 12.09 Component tests for shell + navigation
+- [x] 12.10 E2E: tenant login → Overview → navigate every section
 
 ## Phase 13 — AI Training Studio: File Upload Infrastructure
 

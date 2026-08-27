@@ -232,9 +232,10 @@ Nothing above blocks Phase 3.
 - **Phase 9 — Invoicing & revenue dashboard:** ✅ complete. See `phase-09-invoicing.md`.
 - **Phase 10 — Email notification system:** ✅ complete. See `phase-10-email.md`.
 - **Phase 11 — In-app & cross-channel notifications:** ✅ complete. See `phase-11-notifications.md`.
-- **Phase 12 — Customer dashboard shell & tenant settings:** ⬜ next.
-- Test suite: **485 backend + 10 frontend**, all green. Lint clean both sides. Frontend builds.
-- Nothing deployed. Nothing committed to git yet.
+- **Phase 12 — Customer dashboard shell & tenant settings:** ✅ complete. See `phase-12-tenant-dashboard.md`.
+- **Phase 13 — AI Training Studio: file upload infrastructure:** ⬜ next.
+- Test suite: **505 backend + 29 frontend**, all green. Lint clean both sides. Frontend builds.
+- Two independent git repos: `backend/` and `frontend/`. Nothing deployed.
 
 ### Gotchas to remember
 
@@ -251,6 +252,15 @@ This produced a 401 on the impersonation endpoint that looked entirely like a to
 **Tests must never touch a live third party.** Cashfree is switched off in `tests/setup.js`. If a
 new phase adds a provider, blank its credentials there too — in-flight requests at worker teardown
 produce crashes that look like anything but a network call.
+
+**Prisma's `contains` does not escape LIKE metacharacters.** It is parameterised, so there is no
+injection — but the parameter lands inside `ILIKE '%' || $1 || '%'`, and a `%` in the search term
+therefore matches every row. Any new search must run its term through `escapeLike`
+(`src/services/tenant-overview.service.js`) or repeat the bug.
+
+**Role and plan are separate questions with separate status codes.** `403` means "not you"
+(`requireTenantRole`); `402` means "not on this plan" (`assertFeature`). Collapsing them tells an
+Owner they lack permission when what they lack is the feature.
 
 **Kill stray dev servers before starting a new one.** A stale `node src/index.js` holding port
 4000 makes a freshly started server exit while the old build keeps answering — which looks exactly
