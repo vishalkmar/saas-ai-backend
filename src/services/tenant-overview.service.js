@@ -157,7 +157,7 @@ export async function getTenantOverview(tenantId, { days = 30, now = new Date() 
      */
     dataAvailableFrom: {
       agents: 'now',
-      dataSources: 'Phase 13',
+      dataSources: 'now',
       conversations: 'Phase 20',
       messages: 'Phase 20',
       usageCost: 'Phase 29',

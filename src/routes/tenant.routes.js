@@ -1,5 +1,7 @@
-import { Router } from 'express';
+import express, { Router } from 'express';
 
+import { env } from '../config/env.js';
+import { uploadCatalog } from '../config/upload-types.js';
 import { asyncHandler } from '../lib/async-handler.js';
 import { identify, requireTenantUser } from '../middleware/authenticate.middleware.js';
 import { requireTenantRole } from '../middleware/authorize.middleware.js';
@@ -13,6 +15,18 @@ import {
   updateBrandingSchema,
   updateProfileSchema,
 } from '../schemas/tenant-workspace.schemas.js';
+import {
+  dataSourceIdParam,
+  jobIdParam,
+  listJobsQuerySchema,
+  listSourcesQuerySchema,
+  prepareUploadSchema,
+} from '../schemas/upload.schemas.js';
+import {
+  ingestionSummary,
+  listIngestionJobs,
+  retryIngestion,
+} from '../services/ingestion.service.js';
 import { getTenantOverview, searchWorkspace } from '../services/tenant-overview.service.js';
 import {
   changeRole,
@@ -24,6 +38,14 @@ import {
   updateBranding,
   updateProfile,
 } from '../services/tenant-workspace.service.js';
+import {
+  completeUpload,
+  listDataSources,
+  prepareUpload,
+  receiveDirectUpload,
+  removeDataSource,
+  storageUsage,
+} from '../services/upload.service.js';
 
 const router = Router();
 
@@ -148,6 +170,117 @@ router.delete(
   asyncHandler(async (req, res) => {
     await removeMember(req.auth.tenantId, req.params.id, req.auth.userId);
     res.status(204).end();
+  }),
+);
+
+// =============================================================================
+//  Uploads and ingestion (Phase 13)
+// =============================================================================
+
+/**
+ * Uploading is **not** Owner-only.
+ *
+ * Training the agent is the job an Editor exists to do, and a workspace where
+ * only the person who pays the bill can add a document is one where nothing
+ * gets trained. Deleting a source is left equally open for the same reason —
+ * it is recoverable work, not a business decision, and every removal is
+ * audited.
+ */
+
+/** What the file picker should accept, and how much room is left. */
+router.get(
+  '/uploads/config',
+  asyncHandler(async (req, res) => {
+    res.json({
+      data: {
+        types: uploadCatalog(),
+        maxUploadMb: env.MAX_UPLOAD_MB,
+        storage: await storageUsage(req.auth.tenantId),
+      },
+    });
+  }),
+);
+
+/** Step 1: validate, reserve a row, and hand back a signature. */
+router.post(
+  '/uploads',
+  validate({ body: prepareUploadSchema }),
+  asyncHandler(async (req, res) => {
+    const data = await prepareUpload(req.auth.tenantId, {
+      ...req.body,
+      uploadedById: req.auth.userId,
+    });
+    res.status(201).json({ data });
+  }),
+);
+
+/**
+ * Step 2, development only: the bytes themselves.
+ *
+ * `express.raw` rather than a multipart parser — there is exactly one file and
+ * no other fields, so multipart would add a dependency to parse a boundary
+ * around a body we already have. The limit is the platform ceiling; the
+ * per-type limit is enforced against the actual length inside the service.
+ *
+ * Declared before `/uploads/:id/complete` is irrelevant here (different final
+ * segment), but `/uploads/config` above must stay ahead of any `/uploads/:id`.
+ */
+router.post(
+  '/uploads/:id/content',
+  validate({ params: dataSourceIdParam }),
+  express.raw({ type: '*/*', limit: `${env.MAX_UPLOAD_MB}mb` }),
+  asyncHandler(async (req, res) => {
+    const data = await receiveDirectUpload(req.auth.tenantId, req.params.id, req.body);
+    res.status(201).json({ data });
+  }),
+);
+
+/** Step 3: confirm with the provider, record the real size, queue it. */
+router.post(
+  '/uploads/:id/complete',
+  validate({ params: dataSourceIdParam }),
+  asyncHandler(async (req, res) => {
+    const data = await completeUpload(req.auth.tenantId, req.params.id);
+    res.json({ data });
+  }),
+);
+
+router.get(
+  '/data-sources',
+  validate({ query: listSourcesQuerySchema }),
+  asyncHandler(async (req, res) => {
+    res.json({
+      data: await listDataSources(req.auth.tenantId, req.query),
+      storage: await storageUsage(req.auth.tenantId),
+    });
+  }),
+);
+
+router.delete(
+  '/data-sources/:id',
+  validate({ params: dataSourceIdParam }),
+  asyncHandler(async (req, res) => {
+    await removeDataSource(req.auth.tenantId, req.params.id);
+    res.status(204).end();
+  }),
+);
+
+router.get(
+  '/ingestion-jobs',
+  validate({ query: listJobsQuerySchema }),
+  asyncHandler(async (req, res) => {
+    res.json({
+      data: await listIngestionJobs(req.auth.tenantId, req.query),
+      summary: await ingestionSummary(req.auth.tenantId),
+    });
+  }),
+);
+
+router.post(
+  '/ingestion-jobs/:id/retry',
+  validate({ params: jobIdParam }),
+  asyncHandler(async (req, res) => {
+    res.json({ data: await retryIngestion(req.auth.tenantId, req.params.id) });
   }),
 );
 

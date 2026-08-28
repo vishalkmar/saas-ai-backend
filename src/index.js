@@ -5,7 +5,11 @@ import { logger } from './lib/logger.js';
 import { applyMigrations } from './lib/migrate.js';
 import { initObservability, installProcessHandlers } from './lib/observability.js';
 import { connectDatabase, disconnectDatabase } from './lib/prisma.js';
+import { startIngestionWorker, stopQueue } from './lib/queue.js';
 import { startScheduler, stopScheduler } from './lib/scheduler.js';
+// Registers the pipeline's stages and the queue handler as a side effect of
+// being imported, so the worker started below has something to run.
+import './services/ingestion.service.js';
 
 const SHUTDOWN_TIMEOUT_MS = 15_000;
 
@@ -34,6 +38,17 @@ async function main() {
   registerAllJobs();
   startScheduler();
 
+  /*
+   * The ingestion worker, unlike the cron timers, runs on *every* instance.
+   *
+   * Scheduled jobs must run once across the fleet — charging a card twice is
+   * unrecoverable — but ingestion is a work queue, and the whole point of a
+   * queue is that more consumers means more throughput. BullMQ hands each job
+   * to exactly one of them, and without Redis this is a no-op and the sweep
+   * does the work instead.
+   */
+  startIngestionWorker();
+
   const app = createApp();
   const server = app.listen(env.PORT, () => {
     // `env` is already on the logger's base object — repeating it here emitted
@@ -57,6 +72,9 @@ async function main() {
     // Before the server stops accepting connections, so a job cannot start
     // against a database that is about to close underneath it.
     stopScheduler();
+    // `close()` waits for jobs already running to finish, so a document being
+    // scanned during a deploy is not abandoned half-way.
+    await stopQueue();
 
     const forceExit = setTimeout(() => {
       logger.fatal('Graceful shutdown timed out — forcing exit');

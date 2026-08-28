@@ -4,6 +4,7 @@ import {
   expireStaleContracts,
   runRenewalReminders as runContractRenewalReminders,
 } from '../services/contract.service.js';
+import { runIngestionSweep } from '../services/ingestion.service.js';
 import { markOverdueInvoices } from '../services/invoice.service.js';
 import { runEmailRetries } from '../services/email.service.js';
 import { runNotificationDigest } from '../services/notification-digest.service.js';
@@ -184,6 +185,27 @@ export function registerAllJobs() {
     schedule: '0 4 * * *',
     description: 'Disable endpoints that have failed continuously',
     handler: () => disableFailingEndpoints({}),
+  });
+
+  // --- ingestion -------------------------------------------------------------
+
+  registerJob({
+    name: 'ingestion:sweep',
+    /*
+     * Every minute, and the only job here that runs that often.
+     *
+     * Without Redis this *is* the queue, and a customer watching an upload sit
+     * in "Queued" for five minutes assumes it is broken. With Redis it is the
+     * safety net that recovers jobs whose dispatch failed, whose worker died
+     * holding a lease, or whose retry backoff has expired.
+     *
+     * A short lock: the run is bounded to 20 jobs, and a stuck lock that
+     * outlives the run would stall the queue for everybody on the instance.
+     */
+    schedule: '* * * * *',
+    description: 'Run ingestion jobs that nobody picked up',
+    lockTtlMs: 2 * 60_000,
+    handler: () => runIngestionSweep({}),
   });
 
   // --- housekeeping ----------------------------------------------------------

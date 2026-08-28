@@ -202,17 +202,19 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done · `[!]` blocked (r
 
 ## Phase 13 — AI Training Studio: File Upload Infrastructure
 
-- [ ] 13.01 Cloudinary signed/resumable upload SDK on frontend
-- [ ] 13.02 Backend endpoint issuing signed Cloudinary upload params
-- [ ] 13.03 DataSource record creation on upload complete
-- [ ] 13.04 File-type/size validation against plan storage quota
-- [ ] 13.05 Virus/malware scanning before queueing
-- [ ] 13.06 Ingestion job queue (BullMQ/Redis)
-- [ ] 13.07 Ingestion status tracking (uploaded → parsing → embedding → indexed/failed)
-- [ ] 13.08 Training Studio upload-zone UI per file category
-- [ ] 13.09 Ingestion queue/status table UI with live progress
-- [ ] 13.10 Tests for upload → queued → processed pipeline
-- [ ] 13.11 Storage-quota enforcement + 'quota exceeded' UI messaging
+- [x] 13.01 Cloudinary signed/resumable upload SDK on frontend
+      _(signed direct upload; resumable/chunked is a noted follow-up)_
+- [x] 13.02 Backend endpoint issuing signed Cloudinary upload params
+- [x] 13.03 DataSource record creation on upload complete
+- [x] 13.04 File-type/size validation against plan storage quota
+- [x] 13.05 Virus/malware scanning before queueing
+      _(ClamAV when configured; structural checks otherwise — see the phase log)_
+- [x] 13.06 Ingestion job queue (BullMQ/Redis)
+- [x] 13.07 Ingestion status tracking (uploaded → parsing → embedding → indexed/failed)
+- [x] 13.08 Training Studio upload-zone UI per file category
+- [x] 13.09 Ingestion queue/status table UI with live progress
+- [x] 13.10 Tests for upload → queued → processed pipeline
+- [x] 13.11 Storage-quota enforcement + 'quota exceeded' UI messaging
 
 ## Phase 14 — AI Training Studio: Document Parsing Pipeline
 

@@ -116,9 +116,31 @@ const schema = z.object({
   EMAIL_REPLY_TO: z.string().optional(),
 
   // --- Phase 13: storage -----------------------------------------------------
+  /// `local` writes to ./storage and is refused in production; `cloudinary`
+  /// requires the three credentials below. `auto` picks cloudinary when they
+  /// are present and local otherwise — convenient in development, and still
+  /// fatal in production if it lands on local.
+  STORAGE_DRIVER: z.enum(['auto', 'local', 'cloudinary']).default('auto'),
   CLOUDINARY_CLOUD_NAME: z.string().optional(),
   CLOUDINARY_API_KEY: z.string().optional(),
   CLOUDINARY_API_SECRET: z.string().optional(),
+  /// Every tenant's files live under this prefix, so one account can host more
+  /// than one environment without staging uploads landing beside production.
+  CLOUDINARY_FOLDER: z.string().default('agent-platform'),
+
+  // --- Phase 13: uploads and ingestion ---------------------------------------
+  /// Hard ceiling per file, whatever the plan says. Cloudinary's own free-tier
+  /// limit is 10MB for images and 100MB for video; this is the platform's.
+  MAX_UPLOAD_MB: z.coerce.number().int().positive().default(50),
+  /// How many ingestion jobs one worker runs at once.
+  INGESTION_CONCURRENCY: z.coerce.number().int().positive().max(50).default(3),
+  /// A claimed job whose worker has not reported back within this window is
+  /// treated as crashed and may be taken over.
+  INGESTION_LEASE_MS: z.coerce.number().int().positive().default(5 * 60_000),
+  /// ClamAV over TCP (clamd). Unset means the built-in checks only — see
+  /// src/lib/virus-scan.js for exactly what that does and does not catch.
+  CLAMAV_HOST: z.string().optional(),
+  CLAMAV_PORT: port.default(3310),
 
   // --- Phase 13: queue -------------------------------------------------------
   REDIS_URL: z.string().optional(),

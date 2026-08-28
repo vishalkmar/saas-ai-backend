@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { env, isProduction } from '../config/env.js';
+import { destroyResource, fetchResource, isCloudinaryConfigured, signParams } from './cloudinary.js';
 import { NotFoundError } from './errors.js';
 import { createLogger } from './logger.js';
 
@@ -22,8 +23,8 @@ const log = createLogger('storage');
  *   get(key)               → Buffer
  *   remove(key)
  *
- * Phase 13 adds a `cloudinaryDriver` implementing the same three functions and
- * switches on `STORAGE_DRIVER`. No caller changes.
+ * Phase 13 added `cloudinaryDriver` behind the same three functions, selected
+ * by `STORAGE_DRIVER`. No caller changed.
  *
  * The local driver refuses to run in production on purpose: silently writing a
  * customer's signed contract to a container's ephemeral disk is worse than
@@ -82,11 +83,103 @@ const localDriver = {
   },
 };
 
+/**
+ * Cloudinary, through the same three functions.
+ *
+ * This is the server-side path — contract PDFs, generated reports, anything
+ * this process produces itself. Customer *uploads* do not come through here:
+ * the browser posts them straight to Cloudinary with a signature, because
+ * routing a 200MB video through Express costs the bandwidth twice and occupies
+ * a request worker for minutes. See `src/lib/cloudinary.js`.
+ */
+const cloudinaryDriver = {
+  name: 'cloudinary',
+
+  async put(key, buffer, { contentType } = {}) {
+    const { publicId, resourceType } = keyToPublicId(key);
+    const timestamp = Math.floor(Date.now() / 1000);
+    const params = { public_id: publicId, timestamp, overwrite: 'true' };
+
+    const form = new FormData();
+    form.append('file', new Blob([buffer], { type: contentType || 'application/octet-stream' }));
+    form.append('api_key', env.CLOUDINARY_API_KEY);
+    form.append('signature', signParams(params, env.CLOUDINARY_API_SECRET));
+    for (const [name, value] of Object.entries(params)) form.append(name, String(value));
+
+    const url = `https://api.cloudinary.com/v1_1/${env.CLOUDINARY_CLOUD_NAME}/${resourceType}/upload`;
+    const response = await fetch(url, { method: 'POST', body: form, signal: AbortSignal.timeout(60_000) });
+
+    if (!response.ok) {
+      const body = await response.text().catch(() => '');
+      log.error({ key, status: response.status, body: body.slice(0, 500) }, 'Cloudinary upload failed');
+      throw new Error(`Cloudinary rejected an upload (${response.status})`);
+    }
+
+    const body = await response.json();
+    return {
+      url: body.secure_url,
+      key,
+      // Cloudinary's etag is an MD5 of the stored bytes. The local driver
+      // returns SHA-256, and callers only ever compare a checksum with itself,
+      // so the difference is recorded rather than papered over.
+      checksum: body.etag ?? createHash('sha256').update(buffer).digest('hex'),
+      sizeBytes: body.bytes ?? buffer.length,
+    };
+  },
+
+  async get(key) {
+    const { publicId, resourceType } = keyToPublicId(key);
+    const resource = await fetchResource(publicId, resourceType);
+    if (!resource) throw new NotFoundError('File');
+
+    const response = await fetch(resource.url, { signal: AbortSignal.timeout(60_000) });
+    if (!response.ok) throw new NotFoundError('File');
+    return Buffer.from(await response.arrayBuffer());
+  },
+
+  async remove(key) {
+    const { publicId, resourceType } = keyToPublicId(key);
+    await destroyResource(publicId, resourceType);
+  },
+};
+
+/**
+ * Storage keys are paths (`contracts/abc/signed.pdf`); Cloudinary public ids
+ * are paths without an extension, and the extension decides the resource type.
+ * PDFs are `image` to Cloudinary, which is surprising enough to be worth
+ * saying out loud — filing them as `raw` loses page counts and thumbnails.
+ */
+function keyToPublicId(key) {
+  const withoutExt = key.replace(/\.[^./]+$/, '');
+  const ext = (key.match(/\.([^./]+)$/)?.[1] ?? '').toLowerCase();
+
+  const resourceType = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'pdf'].includes(ext)
+    ? 'image'
+    : ['mp4', 'mov', 'webm', 'mp3', 'wav', 'm4a', 'ogg'].includes(ext)
+      ? 'video'
+      : 'raw';
+
+  return { publicId: `${env.CLOUDINARY_FOLDER}/${withoutExt}`, resourceType };
+}
+
 function selectDriver() {
+  const wanted = env.STORAGE_DRIVER;
+
+  if (wanted === 'cloudinary' || (wanted === 'auto' && isCloudinaryConfigured())) {
+    if (!isCloudinaryConfigured()) {
+      throw new Error(
+        'STORAGE_DRIVER=cloudinary but CLOUDINARY_CLOUD_NAME / API_KEY / API_SECRET are not all set.',
+      );
+    }
+    log.info('Using Cloudinary for file storage');
+    return cloudinaryDriver;
+  }
+
   if (isProduction) {
     throw new Error(
-      'No production storage driver is configured. Set up Cloudinary (Phase 13) before deploying — ' +
-        'the local driver writes to ephemeral container disk and would lose signed contracts.',
+      'No production storage driver is configured. Set CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY and ' +
+        'CLOUDINARY_API_SECRET before deploying — the local driver writes to ephemeral container disk ' +
+        'and would lose signed contracts and customer uploads.',
     );
   }
   return localDriver;

@@ -17,18 +17,18 @@ route takes a tenant id from the client, because a route that did would be a
 route that lets one customer read or edit another. The isolation layer would
 still catch it — but a second lock on a door is cheaper than the incident.
 
-| Route                             | Who        | What                                    |
-| --------------------------------- | ---------- | --------------------------------------- |
-| `GET /me`                         | any member | identity + plan + entitlements + usage  |
-| `GET /overview`                   | any member | counts, quota bars, what needs doing    |
-| `GET /search`                     | any member | agents, data sources, conversations     |
-| `PATCH /profile`                  | Owner      | company details (these reach invoices)  |
-| `PATCH /branding`                 | Owner      | logo and colour, gated on the plan flag |
-| `GET /team`                       | any member | members + seat count                    |
-| `POST /team`                      | Owner      | invite                                  |
-| `PATCH /team/:id/role`            | Owner      | change role                             |
-| `POST /team/:id/resend-invite`    | Owner      | burn old tokens, send a fresh link      |
-| `DELETE /team/:id`                | Owner      | soft delete + revoke sessions           |
+| Route                          | Who        | What                                    |
+| ------------------------------ | ---------- | --------------------------------------- |
+| `GET /me`                      | any member | identity + plan + entitlements + usage  |
+| `GET /overview`                | any member | counts, quota bars, what needs doing    |
+| `GET /search`                  | any member | agents, data sources, conversations     |
+| `PATCH /profile`               | Owner      | company details (these reach invoices)  |
+| `PATCH /branding`              | Owner      | logo and colour, gated on the plan flag |
+| `GET /team`                    | any member | members + seat count                    |
+| `POST /team`                   | Owner      | invite                                  |
+| `PATCH /team/:id/role`         | Owner      | change role                             |
+| `POST /team/:id/resend-invite` | Owner      | burn old tokens, send a fresh link      |
+| `DELETE /team/:id`             | Owner      | soft delete + revoke sessions           |
 
 **Reading is open to every member, writing is Owner-only.** A Developer who
 cannot see the workspace name has a broken product; a Developer who can change
@@ -36,7 +36,7 @@ what prints on the company's invoices has a governance problem.
 
 ### One request for identity, plan, entitlements and usage
 
-`GET /me` returns all four together. Usage travels *with* the quotas rather than
+`GET /me` returns all four together. Usage travels _with_ the quotas rather than
 being fetched separately, so "3 of 5 agents" is one fact from one moment. Two
 requests can disagree, and a progress bar reading 6 of 5 is what that looks
 like.
@@ -140,22 +140,22 @@ the customer typed. Fixed with `escapeLike`, covered by a test that searches for
 
 ## Decisions worth remembering
 
-| Decision                                          | Why                                                                    |
-| ------------------------------------------------- | ---------------------------------------------------------------------- |
-| `req.auth.tenantId` is the only workspace source  | A route taking an id from the client is a cross-tenant read waiting     |
-| Identity, plan, usage and quotas in one response  | Two requests can disagree; "6 of 5" is what that looks like             |
-| `402` for a missing feature, `403` for a role     | "Not yet" and "not you" are different answers                          |
-| Unknown feature flag ⇒ `false`                    | A typo should hide a feature, never reveal one                          |
-| Nothing renders while the plan is loading         | Flashing a paid feature, or an upgrade nag at a payer, both read as bugs |
-| Breadcrumb derived from the nav config            | A hand-kept trail goes stale and then points somewhere the reader isn't |
-| Flat ranked search results, not grouped           | Grouping makes you pick a category before a result                      |
-| Short query ⇒ `200 tooShort`, not `400`           | The palette fires per keystroke; "keep typing" is not an error          |
-| LIKE metacharacters escaped                       | `%` otherwise matches the entire workspace                              |
-| Seat limit enforced at the write                  | Two simultaneous invites both pass a screen-side check                  |
-| Invite sends a set-password link, never a password | Nobody, including us, should ever hold it                              |
-| Removal and downgrade revoke sessions             | Otherwise access outlives the decision to remove it                     |
-| Slug and status absent from the profile allowlist | The customer does not get to rename their own tenancy or reactivate it  |
-| `brandColor` restricted to `^#[0-9a-fA-F]{6}$`    | It is interpolated into widget CSS on the customer's own site           |
+| Decision                                           | Why                                                                      |
+| -------------------------------------------------- | ------------------------------------------------------------------------ |
+| `req.auth.tenantId` is the only workspace source   | A route taking an id from the client is a cross-tenant read waiting      |
+| Identity, plan, usage and quotas in one response   | Two requests can disagree; "6 of 5" is what that looks like              |
+| `402` for a missing feature, `403` for a role      | "Not yet" and "not you" are different answers                            |
+| Unknown feature flag ⇒ `false`                     | A typo should hide a feature, never reveal one                           |
+| Nothing renders while the plan is loading          | Flashing a paid feature, or an upgrade nag at a payer, both read as bugs |
+| Breadcrumb derived from the nav config             | A hand-kept trail goes stale and then points somewhere the reader isn't  |
+| Flat ranked search results, not grouped            | Grouping makes you pick a category before a result                       |
+| Short query ⇒ `200 tooShort`, not `400`            | The palette fires per keystroke; "keep typing" is not an error           |
+| LIKE metacharacters escaped                        | `%` otherwise matches the entire workspace                               |
+| Seat limit enforced at the write                   | Two simultaneous invites both pass a screen-side check                   |
+| Invite sends a set-password link, never a password | Nobody, including us, should ever hold it                                |
+| Removal and downgrade revoke sessions              | Otherwise access outlives the decision to remove it                      |
+| Slug and status absent from the profile allowlist  | The customer does not get to rename their own tenancy or reactivate it   |
+| `brandColor` restricted to `^#[0-9a-fA-F]{6}$`     | It is interpolated into widget CSS on the customer's own site            |
 
 ---
 
@@ -188,7 +188,7 @@ Frontend: 29 tests passing, 0 lint errors, production build clean.
 - **Admin-side global search** is a separate feature with different scoping, and
   is deliberately not this. The palette renders only in the tenant realm.
 - **`COMPANY_GSTIN` / `COMPANY_STATE_CODE` are still blank**, so invoices print
-  PROFORMA. A customer can now fill in *their* GSTIN from Settings; ours is
+  PROFORMA. A customer can now fill in _their_ GSTIN from Settings; ours is
   still needed.
 - **Brevo still rejects every send** (`401 unrecognised IP address`), so team
   invitations are generated correctly and fail at the provider. Authorise the

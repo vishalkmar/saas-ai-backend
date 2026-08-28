@@ -97,6 +97,19 @@ process.env.LLM_API_KEY = '';
 process.env.EMBED_API_KEY = '';
 process.env.SENTRY_DSN = '';
 
+/*
+ * ClamAV is a TCP connection to a daemon that may or may not be on the machine
+ * running the suite. Blanked so the scanner takes its built-in path — which is
+ * deterministic, needs nothing installed, and is what the scanning tests
+ * actually assert on. A test asserting "this file is clean" must not depend on
+ * whose laptop it runs on.
+ */
+process.env.CLAMAV_HOST = '';
+
+// The storage seam falls back to the local driver with Cloudinary blanked
+// above; this makes it explicit rather than incidental.
+process.env.STORAGE_DRIVER = 'local';
+
 // No scheduler timers inside a test run. `startScheduler` also refuses when
 // NODE_ENV is test; this makes the intent explicit from both directions.
 process.env.SCHEDULER_ENABLED = 'false';

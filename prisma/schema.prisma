@@ -929,6 +929,7 @@ model Tenant {
   users            TenantUser[]      @relation("TenantMembers")
   agents           Agent[]
   dataSources      DataSource[]
+  ingestionJobs    IngestionJob[]
   knowledgeChunks  KnowledgeChunk[]
   integrations     Integration[]
   apiKeys          ApiKey[]
@@ -972,6 +973,7 @@ model Agent {
 
   tenant          Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   dataSources     DataSource[]
+  ingestionJobs   IngestionJob[]
   knowledgeChunks KnowledgeChunk[]
   promptConfigs   SystemPromptConfig[]
   integrations    Integration[]
@@ -1052,11 +1054,75 @@ model DataSource {
   agent    Agent            @relation(fields: [agentId], references: [id], onDelete: Cascade)
   uploader TenantUser?      @relation("SourceUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
   chunks   KnowledgeChunk[]
+  jobs     IngestionJob[]
 
   @@index([tenantId, agentId])
   @@index([status])
   @@index([tenantId, deletedAt])
   @@map("data_sources")
+}
+
+/// One unit of work for the ingestion pipeline (Phase 13, module 13.06).
+///
+/// ## Why a table and not only BullMQ
+///
+/// Redis is optional in this deployment, and a queue that only exists in Redis
+/// loses every in-flight job when Redis is flushed or replaced. A customer's
+/// upload disappearing with no trace of why is the worst possible failure here:
+/// they paid, the file went somewhere, and nothing says what happened.
+///
+/// So the row is the source of truth and BullMQ — when `REDIS_URL` is set — is
+/// only the *dispatcher* that wakes a worker promptly. Without Redis the
+/// scheduler sweeps this table on a timer instead. Same rows, same handler,
+/// same result; one is just faster off the mark.
+///
+/// This mirrors `WebhookDelivery` deliberately: same attempt counter, same
+/// `nextRunAt` backoff, same DEAD-is-not-FAILED distinction. Two queues in one
+/// codebase that behave differently is two sets of operational habits.
+model IngestionJob {
+  id           String             @id @default(uuid()) @db.Uuid
+  tenantId     String             @map("tenant_id") @db.Uuid
+  agentId      String             @map("agent_id") @db.Uuid
+  dataSourceId String             @map("data_source_id") @db.Uuid
+  status       IngestionJobStatus @default(QUEUED)
+  /// The pipeline stage this job last completed, mirrored onto the DataSource
+  /// so the customer's screen and the operator's queue never disagree.
+  stage        DataSourceStatus   @default(UPLOADED)
+  attempt      Int                @default(0)
+  maxAttempts  Int                @default(3) @map("max_attempts")
+  /// Backoff. A job is invisible to the sweep until this passes.
+  nextRunAt    DateTime?          @map("next_run_at")
+  /// Claim marker. A worker sets both atomically; a claim older than the lease
+  /// is treated as a crashed worker and may be taken over.
+  claimedAt    DateTime?          @map("claimed_at")
+  claimedBy    String?            @map("claimed_by")
+  startedAt    DateTime?          @map("started_at")
+  finishedAt   DateTime?          @map("finished_at")
+  durationMs   Int?               @map("duration_ms")
+  error        String?
+  metadata     Json?
+  createdAt    DateTime           @default(now()) @map("created_at")
+  updatedAt    DateTime           @updatedAt @map("updated_at")
+
+  tenant     Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  agent      Agent      @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  dataSource DataSource @relation(fields: [dataSourceId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, status])
+  @@index([status, nextRunAt])
+  @@index([dataSourceId])
+  @@map("ingestion_jobs")
+}
+
+enum IngestionJobStatus {
+  QUEUED
+  RUNNING
+  SUCCEEDED
+  /// Failed, and will be tried again.
+  FAILED
+  /// Out of attempts. Nobody will retry this without a human asking.
+  DEAD
+  CANCELLED
 }
 
 /// Metadata for a vectorised chunk. The embedding vector itself lives in the

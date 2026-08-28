@@ -233,8 +233,10 @@ Nothing above blocks Phase 3.
 - **Phase 10 — Email notification system:** ✅ complete. See `phase-10-email.md`.
 - **Phase 11 — In-app & cross-channel notifications:** ✅ complete. See `phase-11-notifications.md`.
 - **Phase 12 — Customer dashboard shell & tenant settings:** ✅ complete. See `phase-12-tenant-dashboard.md`.
-- **Phase 13 — AI Training Studio: file upload infrastructure:** ⬜ next.
-- Test suite: **505 backend + 29 frontend**, all green. Lint clean both sides. Frontend builds.
+- **Phase 13 — AI Training Studio: file upload infrastructure:** ✅ complete. See `phase-13-file-uploads.md`.
+- **Phase 14 — AI Training Studio: document parsing pipeline:** ⬜ next. It registers the
+  `PARSING` stage via `registerStage` in `ingestion.service.js`; the runner already walks to it.
+- Test suite: **535 backend + 36 frontend**, all green. Lint clean both sides. Frontend builds.
 - Two independent git repos: `backend/` and `frontend/`. Nothing deployed.
 
 ### Gotchas to remember
@@ -261,6 +263,22 @@ therefore matches every row. Any new search must run its term through `escapeLik
 **Role and plan are separate questions with separate status codes.** `403` means "not you"
 (`requireTenantRole`); `402` means "not on this plan" (`assertFeature`). Collapsing them tells an
 Owner they lack permission when what they lack is the feature.
+
+**`emitEvent(type, payload, { tenantId })`** — three arguments, with the tenant id in the _options_.
+Calling it as `emitEvent(type, { tenantId, payload })` does not throw: the event is logged as
+"emitted without a tenantId" and silently dropped. This cost a whole notification path in Phase 13.
+
+**Never enforce a quota on a number the client sent.** The upload flow checks the claimed size to
+decide whether to sign, then checks again against the size the storage provider reports. The first
+check is a courtesy; only the second is enforcement.
+
+**`Number(null)` is `0` and passes `Number.isFinite`.** Any formatter guarding "missing" must test
+for `null`/`undefined` explicitly, or a missing file size renders as "0 B" and an unstarted job as
+"0ms".
+
+**The test database is managed by `prisma db push`, not `migrate deploy`.** Its migration history
+drifted long ago. After a schema change: `DATABASE_URL=$TEST_DATABASE_URL npx prisma db push`.
+Neon takes `migrate deploy` normally.
 
 **Kill stray dev servers before starting a new one.** A stale `node src/index.js` holding port
 4000 makes a freshly started server exit while the old build keeps answering — which looks exactly
