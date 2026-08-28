@@ -43,12 +43,7 @@ export const prepareUploadSchema = z
      * storage key is a generated UUID), but it is displayed, so it is bounded
      * and stripped of the characters that break a rendered list.
      */
-    filename: z
-      .string()
-      .trim()
-      .min(1)
-      .max(255)
-      .transform(sanitiseFilename),
+    filename: z.string().trim().min(1).max(255).transform(sanitiseFilename),
     sizeBytes: z.coerce.number().int().positive(),
     mimeType: z.string().trim().max(255).optional(),
   })

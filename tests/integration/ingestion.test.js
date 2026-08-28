@@ -10,6 +10,11 @@ import { runAsSystem } from '../../src/lib/tenant-scope.js';
 import { EICAR_TEST_STRING, scanBuffer } from '../../src/lib/virus-scan.js';
 import { runIngestionJob, runIngestionSweep } from '../../src/services/ingestion.service.js';
 import { storageUsage } from '../../src/services/upload.service.js';
+// Registers PARSING and CHUNKING. Imported explicitly so this file tests the
+// pipeline the application actually runs, rather than whichever stages another
+// test file happened to load into the worker first.
+import '../../src/services/parsing.service.js';
+import { makePdf } from '../helpers/fixtures.js';
 
 /**
  * Phase 13, module 13.10 — upload → queued → processed.
@@ -72,10 +77,23 @@ async function upload(token, { agentId, filename, content, mimeType = 'applicati
   return { prepared, completed };
 }
 
-/** A minimal but genuine PDF — the scanner checks the magic bytes. */
-const pdfBytes = (extra = '') => Buffer.from(`%PDF-1.4\n${extra}\n%%EOF\n`);
+/**
+ * A real PDF, not a few bytes that begin `%PDF`.
+ *
+ * These fixtures used to be `%PDF-1.4\n…\n%%EOF`, which was enough while the
+ * pipeline stopped after scanning. Phase 14 registered a parser, so the same
+ * files now reach something that genuinely reads them — and a hand-written
+ * approximation fails there, correctly. Built once and reused; generating a
+ * PDF per test is slower than the assertions it supports.
+ */
+let cachedPdf = null;
+const pdfBytes = () => cachedPdf;
 
 beforeAll(async () => {
+  cachedPdf = await makePdf([
+    { heading: 'Refund Policy', lines: ['Customers may return items within 30 days of delivery.'] },
+  ]);
+
   const passwordHash = await hashPassword(PASSWORD);
 
   await runAsSystem('ingestion fixtures', async () => {
@@ -199,15 +217,13 @@ describe('the happy path: upload, queue, process', () => {
     const token = await login(owner.email);
 
     // --- step 1: ask for somewhere to put it --------------------------------
-    const content = pdfBytes('Refund window is 30 days.');
-    const prepared = await as(token)
-      .post('/v1/tenant/uploads')
-      .send({
-        agentId: agent.id,
-        filename: 'refund-policy.pdf',
-        sizeBytes: content.length,
-        mimeType: 'application/pdf',
-      });
+    const content = pdfBytes();
+    const prepared = await as(token).post('/v1/tenant/uploads').send({
+      agentId: agent.id,
+      filename: 'refund-policy.pdf',
+      sizeBytes: content.length,
+      mimeType: 'application/pdf',
+    });
 
     expect(prepared.status).toBe(201);
     expect(prepared.body.data.dataSourceId).toBeDefined();
@@ -242,11 +258,20 @@ describe('the happy path: upload, queue, process', () => {
       prisma.dataSource.findUnique({ where: { id: pending.id } }),
     );
 
-    // Phase 13 owns scanning and stops where Phase 14 begins. The row says so
-    // rather than sitting in a status nothing will ever move.
-    expect(source.status).toBe('PARSING');
+    /*
+     * The pipeline walks as far as there are registered stages and then says
+     * where it stopped. Phase 13 registered SCANNING, Phase 14 added PARSING
+     * and CHUNKING, so a document now waits at EMBEDDING — which Phase 17 owns.
+     *
+     * Asserting the boundary rather than a fixed status is the point: what
+     * matters is that a row never sits in a stage nothing will ever move, and
+     * that the message names what is missing.
+     */
+    expect(source.status).toBe('EMBEDDING');
     expect(source.statusMessage).toMatch(/not enabled on this deployment yet/i);
     expect(source.metadata.scan).toMatchObject({ engine: 'builtin' });
+    // And it really was read, not merely moved along.
+    expect(source.chunkCount).toBeGreaterThan(0);
 
     const job = await runAsSystem('read job', () =>
       prisma.ingestionJob.findUnique({ where: { id: sent.body.data.jobId } }),
@@ -261,7 +286,7 @@ describe('the happy path: upload, queue, process', () => {
     const { completed } = await upload(token, {
       agentId: agent.id,
       filename: 'handbook.pdf',
-      content: pdfBytes('Handbook'),
+      content: pdfBytes(),
     });
 
     const res = await as(token).get('/v1/tenant/ingestion-jobs');
@@ -282,12 +307,10 @@ describe('the happy path: upload, queue, process', () => {
     const { completed } = await upload(token, {
       agentId: agent.id,
       filename: 'twice.pdf',
-      content: pdfBytes('Twice'),
+      content: pdfBytes(),
     });
 
-    const again = await as(token).post(
-      `/v1/tenant/uploads/${completed.body.data.dataSource.id}/complete`,
-    );
+    const again = await as(token).post(`/v1/tenant/uploads/${completed.body.data.dataSource.id}/complete`);
 
     expect(again.status).toBe(200);
     expect(again.body.data.alreadyComplete).toBe(true);
@@ -410,7 +433,7 @@ describe('storage quota', () => {
 
   it('frees the allowance when a document is removed', async () => {
     const token = await login(owner.email);
-    const content = pdfBytes('Some content to occupy space');
+    const content = pdfBytes();
     const { completed } = await upload(token, {
       agentId: agent.id,
       filename: 'temporary.pdf',
@@ -420,9 +443,7 @@ describe('storage quota', () => {
     const before = await storageUsage(tenant.id);
     expect(before.usedBytes).toBe(content.length);
 
-    const removed = await as(token).delete(
-      `/v1/tenant/data-sources/${completed.body.data.dataSource.id}`,
-    );
+    const removed = await as(token).delete(`/v1/tenant/data-sources/${completed.body.data.dataSource.id}`);
     expect(removed.status).toBe(204);
 
     const after = await storageUsage(tenant.id);
@@ -434,7 +455,7 @@ describe('storage quota', () => {
     const { completed } = await upload(token, {
       agentId: agent.id,
       filename: 'cancelled.pdf',
-      content: pdfBytes('Cancelled'),
+      content: pdfBytes(),
     });
 
     await as(token).delete(`/v1/tenant/data-sources/${completed.body.data.dataSource.id}`);
@@ -460,7 +481,7 @@ describe('storage quota', () => {
 
 describe('malware scanning', () => {
   it('passes a genuine document', async () => {
-    const verdict = await scanBuffer(pdfBytes('Ordinary'), {
+    const verdict = await scanBuffer(pdfBytes(), {
       filename: 'ok.pdf',
       mimeType: 'application/pdf',
     });
@@ -563,7 +584,7 @@ describe('the queue itself', () => {
     const { completed } = await upload(token, {
       agentId: agent.id,
       filename: 'contended.pdf',
-      content: pdfBytes('Contended'),
+      content: pdfBytes(),
     });
 
     const jobId = completed.body.data.jobId;
@@ -583,7 +604,7 @@ describe('the queue itself', () => {
     await upload(token, {
       agentId: agent.id,
       filename: 'swept.pdf',
-      content: pdfBytes('Swept'),
+      content: pdfBytes(),
     });
 
     // This is the whole queue when there is no Redis, and the safety net when
@@ -602,7 +623,7 @@ describe('the queue itself', () => {
     const { completed } = await upload(token, {
       agentId: agent.id,
       filename: 'once.pdf',
-      content: pdfBytes('Once'),
+      content: pdfBytes(),
     });
 
     await runIngestionJob(completed.body.data.jobId);
@@ -654,12 +675,10 @@ describe('one workspace cannot reach another’s files', () => {
     const { completed } = await upload(mine, {
       agentId: agent.id,
       filename: 'mine.pdf',
-      content: pdfBytes('Mine'),
+      content: pdfBytes(),
     });
 
-    const res = await as(theirs).delete(
-      `/v1/tenant/data-sources/${completed.body.data.dataSource.id}`,
-    );
+    const res = await as(theirs).delete(`/v1/tenant/data-sources/${completed.body.data.dataSource.id}`);
     expect(res.status).toBe(404);
 
     const still = await runAsSystem('verify', () =>
@@ -675,7 +694,7 @@ describe('one workspace cannot reach another’s files', () => {
     const { completed } = await upload(mine, {
       agentId: agent.id,
       filename: 'job.pdf',
-      content: pdfBytes('Job'),
+      content: pdfBytes(),
     });
 
     const res = await as(theirs).post(`/v1/tenant/ingestion-jobs/${completed.body.data.jobId}/retry`);
@@ -686,8 +705,8 @@ describe('one workspace cannot reach another’s files', () => {
     const mine = await login(owner.email);
     const theirs = await login(otherOwner.email);
 
-    await upload(mine, { agentId: agent.id, filename: 'ours.pdf', content: pdfBytes('Ours') });
-    await upload(theirs, { agentId: otherAgent.id, filename: 'theirs.pdf', content: pdfBytes('Theirs') });
+    await upload(mine, { agentId: agent.id, filename: 'ours.pdf', content: pdfBytes() });
+    await upload(theirs, { agentId: otherAgent.id, filename: 'theirs.pdf', content: pdfBytes() });
 
     const sources = await as(mine).get('/v1/tenant/data-sources');
     const jobs = await as(mine).get('/v1/tenant/ingestion-jobs');

@@ -234,9 +234,11 @@ Nothing above blocks Phase 3.
 - **Phase 11 — In-app & cross-channel notifications:** ✅ complete. See `phase-11-notifications.md`.
 - **Phase 12 — Customer dashboard shell & tenant settings:** ✅ complete. See `phase-12-tenant-dashboard.md`.
 - **Phase 13 — AI Training Studio: file upload infrastructure:** ✅ complete. See `phase-13-file-uploads.md`.
-- **Phase 14 — AI Training Studio: document parsing pipeline:** ⬜ next. It registers the
-  `PARSING` stage via `registerStage` in `ingestion.service.js`; the runner already walks to it.
-- Test suite: **535 backend + 36 frontend**, all green. Lint clean both sides. Frontend builds.
+- **Phase 14 — AI Training Studio: document parsing pipeline:** ✅ complete. See
+  `phase-14-document-parsing.md` and `docs/training-formats.md`.
+- **Phase 15 — AI Training Studio: media pipeline (image, audio, video):** ⬜ next. Images, audio
+  and video already upload and store; they fail at `PARSING` with a message naming the capability.
+- Test suite: **597 backend + 36 frontend**, all green. Lint clean both sides. Frontend builds.
 - Two independent git repos: `backend/` and `frontend/`. Nothing deployed.
 
 ### Gotchas to remember
@@ -275,6 +277,22 @@ check is a courtesy; only the second is enforcement.
 **`Number(null)` is `0` and passes `Number.isFinite`.** Any formatter guarding "missing" must test
 for `null`/`undefined` explicitly, or a missing file size renders as "0 B" and an unstarted job as
 "0ms".
+
+**The ingestion pipeline's stages are registered by import side effect.** `ingestion.service.js`
+registers `SCANNING`; `parsing.service.js` registers `PARSING` and `CHUNKING`. Anything that runs
+jobs must import both — `src/index.js` and `src/jobs/index.js` do, and so must any test that
+exercises the pipeline, or it silently runs a shorter one depending on which file the worker loaded
+first. `registeredStages()` says what is installed.
+
+**In OOXML, `id` and `r:id` are different attributes on the same element.** A regex that treats the
+namespace prefix as optional returns the wrong one, and nothing fails — in Phase 14 it numbered
+every slide in a rearranged deck by creation order instead of presentation order. `attr()` matches a
+name containing a colon exactly.
+
+**Never write literal invisible characters into source.** Non-breaking space, zero-width joiners and
+the soft hyphen are indistinguishable from a space in every editor and diff, so a re-format or a
+copy-paste turns the guard into a no-op and only the hashes notice. Use `\uXXXX` escapes — see
+`normaliseWhitespace` in `src/parsers/parsed-document.js`.
 
 **The test database is managed by `prisma db push`, not `migrate deploy`.** Its migration history
 drifted long ago. After a schema change: `DATABASE_URL=$TEST_DATABASE_URL npx prisma db push`.

@@ -136,7 +136,11 @@ const schema = z.object({
   INGESTION_CONCURRENCY: z.coerce.number().int().positive().max(50).default(3),
   /// A claimed job whose worker has not reported back within this window is
   /// treated as crashed and may be taken over.
-  INGESTION_LEASE_MS: z.coerce.number().int().positive().default(5 * 60_000),
+  INGESTION_LEASE_MS: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(5 * 60_000),
   /// ClamAV over TCP (clamd). Unset means the built-in checks only — see
   /// src/lib/virus-scan.js for exactly what that does and does not catch.
   CLAMAV_HOST: z.string().optional(),

@@ -124,9 +124,7 @@ export async function updateProfile(tenantId, patch) {
   const before = await requireWorkspace(tenantId);
 
   const data = Object.fromEntries(
-    Object.entries(patch).filter(
-      ([key, value]) => PROFILE_FIELDS.includes(key) && value !== undefined,
-    ),
+    Object.entries(patch).filter(([key, value]) => PROFILE_FIELDS.includes(key) && value !== undefined),
   );
 
   if (Object.keys(data).length === 0) {

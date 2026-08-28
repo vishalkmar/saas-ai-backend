@@ -5,6 +5,10 @@ import {
   runRenewalReminders as runContractRenewalReminders,
 } from '../services/contract.service.js';
 import { runIngestionSweep } from '../services/ingestion.service.js';
+// Registers the PARSING and CHUNKING stages as an import side effect, so a
+// sweep on an instance that never started a worker still has the whole
+// pipeline rather than quietly stopping every document at SCANNING.
+import '../services/parsing.service.js';
 import { markOverdueInvoices } from '../services/invoice.service.js';
 import { runEmailRetries } from '../services/email.service.js';
 import { runNotificationDigest } from '../services/notification-digest.service.js';

@@ -10,6 +10,7 @@ import { startScheduler, stopScheduler } from './lib/scheduler.js';
 // Registers the pipeline's stages and the queue handler as a side effect of
 // being imported, so the worker started below has something to run.
 import './services/ingestion.service.js';
+import './services/parsing.service.js';
 
 const SHUTDOWN_TIMEOUT_MS = 15_000;
 

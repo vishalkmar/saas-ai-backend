@@ -56,10 +56,9 @@ export function registerStage(stage, { next, run }) {
   stages.set(stage, { next, run });
 }
 
-/** Test seam — drops registrations so a test can install its own pipeline. */
-export function resetStages() {
-  stages.clear();
-  registerBuiltInStages();
+/** Which stages are installed, for diagnostics and for tests. */
+export function registeredStages() {
+  return [...stages.keys()];
 }
 
 /** What each terminal status means to the customer, in their words. */

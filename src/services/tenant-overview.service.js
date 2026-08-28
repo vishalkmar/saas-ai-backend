@@ -59,9 +59,7 @@ export async function getTenantOverview(tenantId, { days = 30, now = new Date() 
         _count: { _all: true },
       }),
     ),
-    runAsSystem('count the team', () =>
-      prisma.tenantUser.count({ where: { tenantId, deletedAt: null } }),
-    ),
+    runAsSystem('count the team', () => prisma.tenantUser.count({ where: { tenantId, deletedAt: null } })),
     runAsSystem('count conversations', () =>
       prisma.conversation.groupBy({
         by: ['channel'],

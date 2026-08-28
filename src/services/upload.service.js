@@ -484,6 +484,17 @@ export async function removeDataSource(tenantId, dataSourceId) {
       data: { status: 'CANCELLED', finishedAt: new Date(), nextRunAt: null },
     });
 
+    /*
+     * The passages go for real, not soft.
+     *
+     * The row is soft-deleted so the customer keeps a record that the document
+     * existed. The chunks are what retrieval searches, and a soft-deleted
+     * document whose passages still come back is a document that was not
+     * deleted — the agent carries on answering from a file the customer
+     * believes they removed. Phase 17 deletes the vectors alongside these.
+     */
+    await prisma.knowledgeChunk.deleteMany({ where: { dataSourceId } });
+
     await prisma.dataSource.update({
       where: { id: dataSourceId },
       data: { deletedAt: new Date(), status: 'ARCHIVED' },

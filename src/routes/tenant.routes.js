@@ -22,11 +22,8 @@ import {
   listSourcesQuerySchema,
   prepareUploadSchema,
 } from '../schemas/upload.schemas.js';
-import {
-  ingestionSummary,
-  listIngestionJobs,
-  retryIngestion,
-} from '../services/ingestion.service.js';
+import { ingestionSummary, listIngestionJobs, retryIngestion } from '../services/ingestion.service.js';
+import { getParsedDocument, listChunks } from '../services/parsing.service.js';
 import { getTenantOverview, searchWorkspace } from '../services/tenant-overview.service.js';
 import {
   changeRole,
@@ -252,6 +249,34 @@ router.get(
     res.json({
       data: await listDataSources(req.auth.tenantId, req.query),
       storage: await storageUsage(req.auth.tenantId),
+    });
+  }),
+);
+
+/**
+ * What the agent actually learned from one document.
+ *
+ * The only honest answer to "why did it not know that?" is to show the customer
+ * the passages their file became. A document that parsed to three lines because
+ * it was a scan, or whose table lost its header, is obvious here and invisible
+ * everywhere else.
+ */
+router.get(
+  '/data-sources/:id/content',
+  validate({ params: dataSourceIdParam }),
+  asyncHandler(async (req, res) => {
+    const [parsed, chunks] = await Promise.all([
+      getParsedDocument(req.auth.tenantId, req.params.id),
+      listChunks(req.auth.tenantId, req.params.id),
+    ]);
+
+    res.json({
+      data: {
+        // The blocks are not returned — a large document is megabytes of them,
+        // and the chunks below are what retrieval will actually use.
+        parsed: parsed ? { title: parsed.title, meta: parsed.meta, warnings: parsed.warnings } : null,
+        chunks,
+      },
     });
   }),
 );

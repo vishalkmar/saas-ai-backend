@@ -271,7 +271,9 @@ describe('reading is for everyone, writing is for Owners', () => {
   });
 
   it('refuses an Editor the company details that appear on invoices', async () => {
-    const res = await as(await login(editor.email)).patch('/v1/tenant/profile').send({ city: 'Nagpur' });
+    const res = await as(await login(editor.email))
+      .patch('/v1/tenant/profile')
+      .send({ city: 'Nagpur' });
     expect(res.status).toBe(403);
   });
 

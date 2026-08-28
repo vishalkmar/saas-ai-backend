@@ -218,16 +218,16 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done · `[!]` blocked (r
 
 ## Phase 14 — AI Training Studio: Document Parsing Pipeline
 
-- [ ] 14.01 PDF text extraction
-- [ ] 14.02 DOCX extraction preserving heading structure
-- [ ] 14.03 XLSX/CSV tabular extraction (row/column-aware chunking)
-- [ ] 14.04 PPTX slide + speaker-notes extraction
-- [ ] 14.05 Shared `ParsedDocument` intermediate format
-- [ ] 14.06 Content cleaning (boilerplate, headers/footers, page numbers)
-- [ ] 14.07 Per-type chunking strategy configuration
-- [ ] 14.08 Error handling for corrupt/unsupported files
-- [ ] 14.09 Tests against sample files for every format
-- [ ] 14.10 `docs/training-formats.md`
+- [x] 14.01 PDF text extraction
+- [x] 14.02 DOCX extraction preserving heading structure
+- [x] 14.03 XLSX/CSV tabular extraction (row/column-aware chunking)
+- [x] 14.04 PPTX slide + speaker-notes extraction
+- [x] 14.05 Shared `ParsedDocument` intermediate format
+- [x] 14.06 Content cleaning (boilerplate, headers/footers, page numbers)
+- [x] 14.07 Per-type chunking strategy configuration
+- [x] 14.08 Error handling for corrupt/unsupported files
+- [x] 14.09 Tests against sample files for every format
+- [x] 14.10 `docs/training-formats.md`
 
 ## Phase 15 — AI Training Studio: Media Pipeline (Image, Audio, Video)
 
