@@ -5,6 +5,7 @@ import { logger } from './lib/logger.js';
 import { applyMigrations } from './lib/migrate.js';
 import { initObservability, installProcessHandlers } from './lib/observability.js';
 import { connectDatabase, disconnectDatabase } from './lib/prisma.js';
+import { stopOcr } from './lib/media/ocr.js';
 import { startIngestionWorker, stopQueue } from './lib/queue.js';
 import { startScheduler, stopScheduler } from './lib/scheduler.js';
 // Registers the pipeline's stages and the queue handler as a side effect of
@@ -76,6 +77,9 @@ async function main() {
     // `close()` waits for jobs already running to finish, so a document being
     // scanned during a deploy is not abandoned half-way.
     await stopQueue();
+    // A live WASM instance. Left running, it holds the process open and looks
+    // exactly like a hung job to whoever is watching the deploy.
+    await stopOcr();
 
     const forceExit = setTimeout(() => {
       logger.fatal('Graceful shutdown timed out — forcing exit');

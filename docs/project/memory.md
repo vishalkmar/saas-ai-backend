@@ -236,9 +236,12 @@ Nothing above blocks Phase 3.
 - **Phase 13 — AI Training Studio: file upload infrastructure:** ✅ complete. See `phase-13-file-uploads.md`.
 - **Phase 14 — AI Training Studio: document parsing pipeline:** ✅ complete. See
   `phase-14-document-parsing.md` and `docs/training-formats.md`.
-- **Phase 15 — AI Training Studio: media pipeline (image, audio, video):** ⬜ next. Images, audio
-  and video already upload and store; they fail at `PARSING` with a message naming the capability.
-- Test suite: **597 backend + 36 frontend**, all green. Lint clean both sides. Frontend builds.
+- **Phase 15 — AI Training Studio: media pipeline (image, audio, video):** ✅ complete. See
+  `phase-15-media-pipeline.md`. Images work with no configuration (Tesseract); audio and video
+  need `STT_*` set, and video also needs ffmpeg.
+- **Phase 16 — AI Training Studio: webpage & HTML ingestion:** ⬜ next. `WEBPAGE` and
+  `HTML_SNIPPET` are the only types left without a parser.
+- Test suite: **633 backend + 36 frontend**, all green. Lint clean both sides. Frontend builds.
 - Two independent git repos: `backend/` and `frontend/`. Nothing deployed.
 
 ### Gotchas to remember
@@ -288,6 +291,16 @@ first. `registeredStages()` says what is installed.
 namespace prefix as optional returns the wrong one, and nothing fails — in Phase 14 it numbered
 every slide in a rearranged deck by creation order instead of presentation order. `attr()` matches a
 name containing a colon exactly.
+
+**A new quota column does nothing until it is in `PLAN_QUOTAS`.** `getQuota` builds its answer from
+that list in `src/config/feature-flags.js`, and a key that is missing resolves to `0` — which every
+caller reads as _unlimited_. The limit then silently passes everything. Cost Phase 15 a working
+duration cap that looked fine in the schema.
+
+**`parseDocument` replaces the message of any error that is not marked `expose`.** The messages most
+worth showing come from below the parsers — "install ffmpeg", "set STT_BASE_URL" — so those layers
+wrap theirs in `exposeMessage()` (`src/parsers/parse-error.js`). Without it an operator is sent to
+inspect a file when the problem is in the deployment's configuration.
 
 **Never write literal invisible characters into source.** Non-breaking space, zero-width joiners and
 the soft hyphen are indistinguishable from a space in every editor and diff, so a re-format or a

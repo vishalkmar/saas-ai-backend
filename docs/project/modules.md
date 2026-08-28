@@ -231,15 +231,15 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done · `[!]` blocked (r
 
 ## Phase 15 — AI Training Studio: Media Pipeline (Image, Audio, Video)
 
-- [ ] 15.01 OCR for images
-- [ ] 15.02 Vision captioning for images without text
-- [ ] 15.03 Speech-to-text transcription for audio
-- [ ] 15.04 Video pipeline: audio-track transcription + keyframe captioning
-- [ ] 15.05 Duration/size limits per plan
-- [ ] 15.06 Transcript review/edit UI before commit
-- [ ] 15.07 Async job handling with progress %
-- [ ] 15.08 Tests for media → transcript → chunk pipeline
-- [ ] 15.09 Cost/latency notes in `docs/training-formats.md`
+- [x] 15.01 OCR for images — _Tesseract locally, vision model when configured_
+- [x] 15.02 Vision captioning for images without text
+- [x] 15.03 Speech-to-text transcription for audio — _needs STT_* set; no local fallback_
+- [x] 15.04 Video pipeline: audio-track transcription + keyframe captioning — _needs ffmpeg_
+- [x] 15.05 Duration/size limits per plan
+- [x] 15.06 Transcript review/edit UI before commit
+- [x] 15.07 Async job handling with progress %
+- [x] 15.08 Tests for media → transcript → chunk pipeline
+- [x] 15.09 Cost/latency notes in `docs/training-formats.md`
 
 ## Phase 16 — AI Training Studio: Webpage & HTML Ingestion
 

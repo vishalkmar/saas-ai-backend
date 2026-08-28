@@ -149,6 +149,16 @@ export const PLAN_QUOTAS = [
   { key: 'monthlyCallMinutes', label: 'Call minutes / month', unit: 'minutes', enforcedIn: 21 },
   { key: 'storageMbQuota', label: 'Storage', unit: 'MB', enforcedIn: 13 },
   { key: 'monthlyReportQuota', label: 'Reports / month', unit: 'count', enforcedIn: 28 },
+  /*
+   * A per-file ceiling, not a monthly budget. Transcription is billed by the
+   * minute and the damage is done by one person uploading a three-hour
+   * recording, not by steady use.
+   *
+   * A column on `PlanVersion` is not enough on its own: a quota that is not in
+   * this list resolves to `0` through `getQuota`, which every caller reads as
+   * "unlimited". The limit then silently does nothing.
+   */
+  { key: 'maxMediaMinutes', label: 'Audio / video length', unit: 'minutes', enforcedIn: 15 },
 ];
 
 export const QUOTA_KEYS = PLAN_QUOTAS.map((q) => q.key);

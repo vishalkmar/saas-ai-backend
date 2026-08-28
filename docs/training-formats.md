@@ -4,8 +4,7 @@ What the platform accepts, what it does with each format, and where it stops.
 Written for whoever has to answer "why didn't the agent know that?" — the
 answer is nearly always in here.
 
-Phase 14 covers documents. Media (image, audio, video) arrives in Phase 15 and
-web pages in Phase 16; both are listed below with what they do today.
+Documents, images, audio and video all read today. Web pages arrive in Phase 16.
 
 ---
 
@@ -14,6 +13,7 @@ web pages in Phase 16; both are listed below with what they do today.
 ```
 UPLOADED → SCANNING → PARSING → CHUNKING → EMBEDDING → INDEXED
            Phase 13   Phase 14   Phase 14   Phase 17    Phase 17
+                      + Phase 15 media
 ```
 
 Each stage is registered by the phase that implements it. **A stage nobody has
@@ -45,9 +45,9 @@ wins**.
 | `CSV`      | `.csv`, `.tsv`          | 25MB  | `tabular.parser.js`        |
 | `PPTX`     | `.pptx`, `.ppt`         | 50MB  | `pptx.parser.js`           |
 | `RAW_TEXT` | `.txt`, `.md`           | 10MB  | `text.parser.js`           |
-| `IMAGE`    | `.png`, `.jpg`, `.webp` | 15MB  | Phase 15                   |
-| `AUDIO`    | `.mp3`, `.wav`, `.m4a`  | 50MB  | Phase 15                   |
-| `VIDEO`    | `.mp4`, `.mov`, `.webm` | 50MB  | Phase 15                   |
+| `IMAGE`    | `.png`, `.jpg`, `.webp` | 15MB  | `image.parser.js`          |
+| `AUDIO`    | `.mp3`, `.wav`, `.m4a`  | 50MB  | `media.parser.js`          |
+| `VIDEO`    | `.mp4`, `.mov`, `.webm` | 50MB  | `media.parser.js` + ffmpeg |
 
 **The extension decides the type, not the MIME type.** `file.type` in a browser
 is a guess from the OS registry: empty for `.md` on most machines, wrong for
@@ -109,7 +109,8 @@ nothing costs every passage its section.
 
 **A PDF with no text is refused**, with a message saying it is probably a scan.
 Accepting it would tell the customer their file is ready when the agent learned
-nothing from it. OCR is Phase 15.
+nothing from it. A scan needs OCR, which reads images — so re-save it as a
+PNG, or use a PDF that has a text layer.
 
 ### DOCX
 
@@ -186,6 +187,120 @@ refused, rather than filling the index with rubbish.
 
 ---
 
+### Images
+
+An image in a knowledge base is one of two things, wanting opposite treatment:
+
+- **A screenshot of a document** — its value is the text, and the text is
+  _quoted_, not summarised.
+- **A photograph** — its value is a _description_.
+
+The text is read first. If there is less than `OCR_MIN_CHARS` of it, the image
+is described instead. Both are kept when both exist, because a photo of a
+shopfront with a sign on it is legitimately both. A description is prefixed
+`Image description:` so a retrieved passage cannot be mistaken for something the
+customer wrote.
+
+Two engines, chosen by `OCR_DRIVER`:
+
+| Driver   | Engine     | Needs      | Good at                                     |
+| -------- | ---------- | ---------- | ------------------------------------------- |
+| `local`  | Tesseract  | nothing    | screenshots, printed scans, invoices        |
+| `vision` | your model | `VISION_*` | handwriting, photographs, awkward layouts   |
+| `auto`   | either     | —          | vision when configured, Tesseract otherwise |
+| `off`    | none       | —          | disabling image reading entirely            |
+
+Tesseract runs in-process with its language data vendored in `node_modules`, so
+images with text work on a deployment that has configured nothing. Only English
+is vendored; another language in `OCR_LANGUAGES` is fetched from Tesseract's CDN
+and therefore needs egress from the server.
+
+An image with no readable text **and** no vision model fails, rather than being
+stored as an empty document that would tell the customer their file is ready.
+
+### Audio
+
+Transcribed through any OpenAI-compatible `/audio/transcriptions` endpoint
+(`STT_*`) — Whisper's shape, which every hosted provider copied.
+
+**There is no local fallback, deliberately.** Running Whisper in-process means a
+multi-gigabyte model or a native binary, and a CPU transcription of a 40-minute
+recording takes longer than the recording. With nothing configured, audio fails
+with a message naming the three variables to set.
+
+Transcripts are stored as **timestamped paragraphs**, grouped from the
+provider's segments at roughly 45 seconds or 600 characters:
+
+```
+[14:32] The returns window is thirty days from delivery, not from order.
+```
+
+The timestamp is in the passage text, not only in metadata — it is what the
+model reads when it composes a citation, and metadata never reaches it. A
+customer can then scrub to 14:32 and check.
+
+### Video
+
+`ffmpeg` extracts the audio track as mono 16kHz MP3 — what every speech model
+resamples to anyway, so sending stereo 48kHz would be four times the bytes for
+identical output. The transcript is then produced exactly as for audio.
+
+`VIDEO_KEYFRAMES` stills (default 4) are taken at evenly spread timestamps and
+described by the vision model, appearing inline as
+`On screen at 3:20: …`. Frames are a supplement: a video is overwhelmingly its
+audio, so a missing vision model produces a warning, not a failure.
+
+ffmpeg is **detected, not bundled**. `ffmpeg-static` is an 80MB platform binary
+in `node_modules` for a capability most deployments will not use, and every
+distribution already packages ffmpeg. Without it, video uploads fail with a
+message saying exactly that.
+
+### Cost and latency (module 15.09)
+
+The document formats are free and fast — parsing is local and a large PDF is
+seconds. Media is neither, and the difference is worth understanding before
+turning it on.
+
+| Path                | Cost driver                | Rough latency                       |
+| ------------------- | -------------------------- | ----------------------------------- |
+| OCR (Tesseract)     | CPU only, no per-image fee | 1–5s per image, first call ~2s more |
+| OCR / caption (VLM) | per image, per token       | 2–10s per image                     |
+| Transcription       | **per minute of audio**    | roughly 5–20% of the duration       |
+| Video               | transcription + N images   | audio extraction adds 5–30s         |
+
+**Transcription is billed by the minute, so the upload size limit is not a cost
+control.** A 50MB file is about six hours of speech at a modest bitrate; one
+person uploading a day-long conference recording can cost more than that
+customer's monthly subscription. Hence `maxMediaMinutes` on the plan and
+`MAX_MEDIA_MINUTES` as a platform ceiling, both applied at the start of parsing
+— the first moment the duration is knowable, and still before a provider is
+paid.
+
+Two consequences worth planning for:
+
+- **A media job occupies a worker for minutes.** With `INGESTION_CONCURRENCY=3`,
+  three long recordings block every other document behind them. Raise
+  concurrency, or run a separate worker for media, before offering it widely.
+- **The first Tesseract call in a process is slower**, because it instantiates
+  WASM and loads the language data. The worker is then reused for the process'
+  lifetime.
+
+### Correcting a transcript
+
+A document's text is what the document says. A transcript is a guess: speech
+models mishear product names, spell people's names phonetically, and turn jargon
+into the nearest common word — and those errors become the passages the agent
+answers from, so it repeats them confidently.
+
+`PATCH /v1/tenant/data-sources/:id/transcript` replaces the extracted text and
+rebuilds the passages from it. The **original file is untouched** — it is the
+evidence, and an edit is a correction to our reading of it. Available for
+`AUDIO`, `VIDEO` and `IMAGE` only; a document is refused, because "fixing" a PDF
+into disagreeing with itself is not a correction.
+
+Edited transcripts are marked `generated: 'transcript-edited'`, so the review
+screen stops telling the customer to check what they have already checked.
+
 ## Cleaning
 
 `src/parsers/clean.js` removes what appears on every page and says nothing:
@@ -228,6 +343,9 @@ block**.
 | `XLSX`     | row   | 1,500  | 2,400 | 0       | 20 rows, or a sheet change   |
 | `CSV`      | row   | 1,500  | 2,400 | 0       | 20 rows                      |
 | `PPTX`     | slide | 1,600  | 2,800 | 0       | one slide, notes included    |
+| `IMAGE`    | prose | 2,000  | 3,000 | 0       | one image is one passage     |
+| `AUDIO`    | prose | 1,800  | 2,600 | 200     | timestamped paragraphs       |
+| `VIDEO`    | prose | 1,800  | 2,600 | 200     | as audio, frames inline      |
 
 Sizes are characters. Roughly four characters to a token, so 1,200 characters is
 about 300 tokens — inside every embedding window, and small enough that ten
@@ -291,9 +409,9 @@ scan is obvious there and invisible everywhere else.
 
 ## Not yet
 
-- **Images, audio and video** are accepted and stored but not read. Phase 15
-  adds OCR, captioning and transcription. Attempting to parse one today fails
-  with a message naming the capability rather than a generic error.
+- **Audio and video need configured**, and video additionally needs
+  ffmpeg. Neither has a local fallback worth having. Images work with no
+  configuration at all, through Tesseract.
 - **Web pages** are Phase 16.
 - **Embeddings and retrieval** are Phase 17. Chunks are written with their
   namespace (`t_<tenantId>:a_<agentId>`) and no vector.

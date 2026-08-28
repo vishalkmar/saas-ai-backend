@@ -1,9 +1,17 @@
+import path from 'node:path';
+
+import { env } from '../config/env.js';
+import { InvalidStateError, NotFoundError } from '../lib/errors.js';
 import { createLogger } from '../lib/logger.js';
+import { ffmpegCapability, probeDuration } from '../lib/media/ffmpeg.js';
 import { prisma } from '../lib/prisma.js';
 import { storage } from '../lib/storage.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
 import { chunkDocument, cleanDocument, parseDocument } from '../parsers/index.js';
+import { exposeMessage } from '../parsers/parse-error.js';
+import { recordAudit } from './audit.service.js';
 import { registerStage } from './ingestion.service.js';
+import { getQuota } from './plan.service.js';
 
 const log = createLogger('parsing');
 
@@ -44,11 +52,18 @@ function parsedKey(tenantId, dataSourceId) {
 
 registerStage('PARSING', {
   next: 'CHUNKING',
-  async run({ dataSource }) {
+  async run({ dataSource, reportProgress }) {
+    reportProgress?.(5, 'Fetching the file');
     const buffer = await readSource(dataSource);
+
+    // Media only: refuse an over-long recording before a provider is paid to
+    // transcribe it. See `assertWithinDurationLimit`.
+    await assertWithinDurationLimit(dataSource, buffer);
 
     const parsed = await parseDocument(dataSource.type, buffer, {
       filename: dataSource.originalFilename ?? dataSource.name,
+      mimeType: dataSource.mimeType ?? undefined,
+      onProgress: reportProgress,
     });
 
     const cleaned = cleanDocument(parsed);
@@ -80,13 +95,12 @@ registerStage('PARSING', {
      * removed as running headers.
      */
     if (cleaned.meta.wordCount === 0) {
-      const error = new Error('No readable text was found in this file once headers were removed.');
-      error.permanent = true;
-      throw error;
+      throw exposeMessage(new Error('No readable text was found in this file once headers were removed.'));
     }
 
     return {
       pageCount: cleaned.meta.pageCount ?? dataSource.pageCount ?? null,
+      durationSeconds: cleaned.meta.durationSeconds ?? dataSource.durationSeconds ?? null,
       metadata: {
         ...(dataSource.metadata ?? {}),
         parsed: {
@@ -128,9 +142,7 @@ registerStage('CHUNKING', {
     const chunks = chunkDocument(parsed);
 
     if (chunks.length === 0) {
-      const error = new Error('This file produced no passages to learn from.');
-      error.permanent = true;
-      throw error;
+      throw exposeMessage(new Error('This file produced no passages to learn from.'));
     }
 
     const written = await writeChunks(dataSource, chunks);
@@ -204,6 +216,54 @@ async function writeChunks(dataSource, chunks) {
   });
 }
 
+/**
+ * Refuse a recording longer than the plan allows (module 15.05).
+ *
+ * ## Why a duration limit exists on top of a size limit
+ *
+ * A 50MB file limit lets through about six hours of speech at a modest
+ * bitrate. Transcription is billed by the minute, so the size limit is not a
+ * cost control at all — one person uploading a day-long conference recording
+ * costs more than that customer's monthly subscription.
+ *
+ * ## Why here and not at upload
+ *
+ * The duration is not in the bytes the browser reports; it has to be read out
+ * of the container, which needs the whole file. Checking it at the start of
+ * parsing is the first moment the answer exists, and crucially it is still
+ * *before* anything is sent to a provider that charges.
+ *
+ * A duration we cannot read is not treated as a violation. The file-size limit
+ * has already applied, and refusing a file because ffprobe was unhappy would
+ * reject working audio for a reason the customer cannot act on.
+ */
+async function assertWithinDurationLimit(dataSource, buffer) {
+  if (dataSource.type !== 'AUDIO' && dataSource.type !== 'VIDEO') return;
+
+  const capability = await ffmpegCapability();
+  if (!capability.available) return;
+
+  const extension = path.extname(dataSource.originalFilename ?? dataSource.name ?? '') || '.bin';
+  const seconds = await probeDuration(buffer, extension);
+  if (!seconds) return;
+
+  const planMinutes = await getQuota(dataSource.tenantId, 'maxMediaMinutes');
+  // `0` is unlimited on a plan, as everywhere else; the platform ceiling still
+  // applies, because "unlimited" was never meant to include a nine-hour file.
+  const limitMinutes = planMinutes > 0 ? Math.min(planMinutes, env.MAX_MEDIA_MINUTES) : env.MAX_MEDIA_MINUTES;
+
+  if (seconds > limitMinutes * 60) {
+    // A long file is still long on the next attempt, and the message names
+    // both numbers so the customer knows what to do about it.
+    throw exposeMessage(
+      new Error(
+        `This recording is ${Math.round(seconds / 60)} minutes long. Your plan covers files up to ` +
+          `${limitMinutes} minutes. Split it, or upgrade.`,
+      ),
+    );
+  }
+}
+
 /** Fetch the stored bytes, whichever driver holds them. */
 async function readSource(dataSource) {
   if (dataSource.storageProvider === 'cloudinary' && dataSource.storageUrl) {
@@ -237,6 +297,130 @@ export async function getParsedDocument(tenantId, dataSourceId) {
   } catch {
     return null;
   }
+}
+
+/**
+ * Replace a machine-generated transcript with a corrected one (module 15.06).
+ *
+ * ## Why editing exists for media and not for documents
+ *
+ * A PDF's text is what the PDF says. A transcript is a *guess*: a speech model
+ * mishears product names, spells people's names phonetically, and turns
+ * industry jargon into the nearest common word. Those errors then become the
+ * passages the agent answers from, so the agent confidently repeats them — and
+ * "our BLOOM filter" becoming "our bloom filter" is the kind of mistake nobody
+ * traces back to an upload three weeks earlier.
+ *
+ * The customer is the only person who knows what was actually said.
+ *
+ * ## What editing does, and does not, touch
+ *
+ * The stored parsed document is rewritten and the passages are rebuilt from
+ * it. The original file is untouched — it is the evidence, and an edit is a
+ * correction to our reading of it, not to what they uploaded. Re-running the
+ * pipeline would discard the correction, so the edit is recorded on the row
+ * and the parse stage is not re-entered.
+ *
+ * @param {string} tenantId
+ * @param {string} dataSourceId
+ * @param {string} text        the corrected transcript, as plain paragraphs
+ * @param {string} [editedById]
+ */
+export async function reviseTranscript(tenantId, dataSourceId, text, editedById) {
+  const dataSource = await prisma.dataSource.findFirst({
+    where: { id: dataSourceId, tenantId, deletedAt: null },
+  });
+  if (!dataSource) throw new NotFoundError('Data source');
+
+  if (!['AUDIO', 'VIDEO', 'IMAGE'].includes(dataSource.type)) {
+    throw new InvalidStateError(
+      'Only transcripts and image readings can be edited. A document says what it says.',
+    );
+  }
+
+  const key = dataSource.metadata?.parsed?.storageKey ?? parsedKey(tenantId, dataSourceId);
+
+  let parsed;
+  try {
+    parsed = JSON.parse((await storage().get(key)).toString('utf8'));
+  } catch {
+    throw new NotFoundError('Transcript');
+  }
+
+  /*
+   * The heading is kept and the body replaced.
+   *
+   * The title block carries the file's name and is not part of what was
+   * transcribed, so an edit that dropped it would quietly lose the one piece
+   * of context every passage inherits.
+   */
+  const heading = parsed.blocks.find((block) => block.kind === 'heading');
+  const blocks = [
+    ...(heading ? [heading] : []),
+    ...String(text)
+      .split(/\n{2,}/)
+      .map((paragraph) => paragraph.replace(/\s+/g, ' ').trim())
+      .filter(Boolean)
+      .map((paragraph) => ({ kind: 'paragraph', text: paragraph })),
+  ];
+
+  if (blocks.filter((block) => block.kind === 'paragraph').length === 0) {
+    throw new InvalidStateError('A transcript cannot be emptied. Delete the file instead.');
+  }
+
+  const revised = {
+    ...parsed,
+    blocks,
+    meta: {
+      ...parsed.meta,
+      blockCount: blocks.length,
+      wordCount: blocks.reduce((sum, block) => sum + block.text.trim().split(/\s+/).length, 0),
+      // The provenance changes: this is no longer purely machine output, and
+      // the review screen should stop telling the customer to check it.
+      generated: 'transcript-edited',
+      editedAt: new Date().toISOString(),
+    },
+  };
+
+  await storage().put(key, Buffer.from(JSON.stringify(revised), 'utf8'), {
+    contentType: 'application/json',
+  });
+
+  const chunks = chunkDocument(revised);
+  await writeChunks(dataSource, chunks);
+
+  const updated = await runAsSystem('record a revised transcript', () =>
+    prisma.dataSource.update({
+      where: { id: dataSourceId },
+      data: {
+        chunkCount: chunks.length,
+        tokenCount: chunks.reduce((sum, chunk) => sum + chunk.tokenCount, 0),
+        lastIngestedAt: new Date(),
+        statusMessage: 'Transcript edited. The agent will answer from the corrected text.',
+        metadata: {
+          ...(dataSource.metadata ?? {}),
+          parsed: {
+            ...(dataSource.metadata?.parsed ?? {}),
+            wordCount: revised.meta.wordCount,
+            blockCount: revised.meta.blockCount,
+            editedAt: revised.meta.editedAt,
+            editedById: editedById ?? null,
+          },
+        },
+      },
+    }),
+  );
+
+  await recordAudit({
+    action: 'data_source.transcript_edited',
+    entityType: 'DataSource',
+    entityId: dataSourceId,
+    tenantId,
+    before: { wordCount: parsed.meta.wordCount, chunkCount: dataSource.chunkCount },
+    after: { wordCount: revised.meta.wordCount, chunkCount: chunks.length },
+  });
+
+  return { chunkCount: chunks.length, wordCount: revised.meta.wordCount, updatedAt: updated.updatedAt };
 }
 
 /**

@@ -1,4 +1,6 @@
 import { parseDocx } from './docx.parser.js';
+import { parseImage } from './image.parser.js';
+import { parseAudio, parseVideo } from './media.parser.js';
 import { ParseError } from './parse-error.js';
 import { parsePdf } from './pdf.parser.js';
 import { parsePptx } from './pptx.parser.js';
@@ -30,13 +32,13 @@ const PARSERS = {
   CSV: parseCsv,
   PPTX: parsePptx,
   RAW_TEXT: parseText,
+  IMAGE: parseImage,
+  AUDIO: parseAudio,
+  VIDEO: parseVideo,
 };
 
 /** Which phase will handle the formats this one does not. */
 const COMING_LATER = {
-  IMAGE: 'Reading text out of images is not enabled on this deployment yet.',
-  AUDIO: 'Transcribing audio is not enabled on this deployment yet.',
-  VIDEO: 'Transcribing video is not enabled on this deployment yet.',
   WEBPAGE: 'Reading web pages is not enabled on this deployment yet.',
   HTML_SNIPPET: 'Reading pasted HTML is not enabled on this deployment yet.',
 };
@@ -68,9 +70,16 @@ export async function parseDocument(type, buffer, context = {}) {
   try {
     return await parser(buffer, context);
   } catch (error) {
-    // A parser's own ParseError already carries a message written for the
-    // customer, and re-wrapping it would replace that with something worse.
-    if (error instanceof ParseError) throw error;
+    /*
+     * A message already written for the customer is kept.
+     *
+     * That covers a parser's own `ParseError` and anything a lower layer
+     * marked with `exposeMessage` — "install ffmpeg", "set STT_BASE_URL",
+     * "this video has no audio track". Replacing those with a sentence about
+     * the file being corrupt sends whoever reads it to the wrong place
+     * entirely.
+     */
+    if (error instanceof ParseError || error?.expose) throw error;
 
     /*
      * Anything else is a library throwing from inside a malformed file. The

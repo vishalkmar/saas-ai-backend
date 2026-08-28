@@ -282,16 +282,60 @@ async function runOneStage(job, { stage, dataSource }) {
 
   await setDataSourceStatus(dataSource.id, stage, null);
   await runAsSystem('mark job stage', () =>
-    prisma.ingestionJob.update({ where: { id: job.id }, data: { stage } }),
+    prisma.ingestionJob.update({
+      where: { id: job.id },
+      data: { stage, progress: 0, progressNote: null },
+    }),
   );
 
-  const patch = (await definition.run({ job, dataSource })) ?? {};
+  const patch = (await definition.run({ job, dataSource, reportProgress: progressReporter(job.id) })) ?? {};
 
   const updated = await runAsSystem('apply stage result', () =>
     prisma.dataSource.update({ where: { id: dataSource.id }, data: patch }),
   );
 
   return { stage: definition.next, dataSource: updated };
+}
+
+/**
+ * A `(percent, note)` callback a long stage can call freely (module 15.07).
+ *
+ * ## Why a stage needs this at all
+ *
+ * Transcribing a forty-minute recording is one stage that takes twenty
+ * minutes. Without a number, the customer's screen cannot tell "working" from
+ * "stuck", and neither can whoever they ask about it.
+ *
+ * ## Why it throttles, and why fire-and-forget
+ *
+ * A parser reporting every frame of a video would otherwise be a database
+ * write per frame. Writes are skipped unless the percentage actually moved and
+ * a second has passed.
+ *
+ * The write is not awaited and its failure is swallowed. Progress is a
+ * courtesy; a database hiccup while reporting it must never fail the
+ * transcription that was going fine.
+ */
+function progressReporter(jobId) {
+  let lastPercent = -1;
+  let lastAt = 0;
+
+  return (percent, note) => {
+    const value = Math.min(100, Math.max(0, Math.round(Number(percent) || 0)));
+    const now = Date.now();
+
+    if (value === lastPercent || (now - lastAt < 1_000 && value < 100)) return;
+
+    lastPercent = value;
+    lastAt = now;
+
+    void runAsSystem('report job progress', () =>
+      prisma.ingestionJob.update({
+        where: { id: jobId },
+        data: { progress: value, progressNote: note ?? null },
+      }),
+    ).catch(() => {});
+  };
 }
 
 /** The first stage at or after `from` that somebody has registered. */
@@ -375,7 +419,22 @@ async function finish(jobId, data) {
   await runAsSystem('finish an ingestion job', () =>
     prisma.ingestionJob.update({
       where: { id: jobId },
-      data: { ...data, finishedAt: new Date(), claimedAt: null, claimedBy: null, nextRunAt: null },
+      data: {
+        ...data,
+        finishedAt: new Date(),
+        claimedAt: null,
+        claimedBy: null,
+        nextRunAt: null,
+        /*
+         * Progress is reported per stage and reset when the next one starts,
+         * so a job that has finished its last stage would otherwise read `0`
+         * — which on a customer's screen is indistinguishable from a job that
+         * has not started. Written here, where it is awaited, rather than left
+         * to the best-effort reporter.
+         */
+        progress: 100,
+        progressNote: null,
+      },
     }),
   );
 }
@@ -503,6 +562,8 @@ function shapeJob(job) {
     stage: job.stage,
     attempt: job.attempt,
     maxAttempts: job.maxAttempts,
+    progress: job.progress,
+    progressNote: job.progressNote,
     /** So the UI can say "trying again in a moment" without doing the sums. */
     willRetry: job.status === 'FAILED' && job.attempt < job.maxAttempts,
     nextRunAt: job.nextRunAt,

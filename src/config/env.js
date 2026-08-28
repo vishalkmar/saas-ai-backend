@@ -176,12 +176,53 @@ const schema = z.object({
   VECTOR_DB_API_KEY: z.string().optional(),
 
   // --- Phase 15: vision + speech ---------------------------------------------
+  /**
+   * OCR engine.
+   *
+   * `local` is Tesseract, running in-process with the language data vendored —
+   * no account, no network, and it is genuinely good at screenshots and scans
+   * of printed text. `vision` sends the image to the model configured below,
+   * which reads handwriting and messy layouts far better but costs money per
+   * image. `auto` uses the vision model when it is configured and falls back
+   * to Tesseract when it is not.
+   */
+  OCR_DRIVER: z.enum(['auto', 'local', 'vision', 'off']).default('auto'),
+  OCR_LANGUAGES: z.string().default('eng'),
+  /// Below this many characters, an image is treated as having no readable
+  /// text and is described instead of quoted.
+  OCR_MIN_CHARS: z.coerce.number().int().nonnegative().default(24),
+
+  /// Any OpenAI-compatible chat endpoint that accepts image content parts.
   VISION_MODEL: z.string().optional(),
   VISION_BASE_URL: z.string().url().optional(),
   VISION_API_KEY: z.string().optional(),
+
+  /// Any OpenAI-compatible `/audio/transcriptions` endpoint (Whisper and its
+  /// many hosted equivalents).
   STT_MODEL: z.string().optional(),
   STT_BASE_URL: z.string().url().optional(),
   STT_API_KEY: z.string().optional(),
+  STT_TIMEOUT_MS: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(10 * 60_000),
+
+  /**
+   * ffmpeg, for video: the audio track has to come out before it can be
+   * transcribed, and keyframes before they can be described.
+   *
+   * Detected on PATH when unset. Deliberately not bundled — `ffmpeg-static` is
+   * an 80MB binary per platform, and a deployment that wants video can install
+   * the package its distribution already ships. Without it, video uploads fail
+   * with a message saying exactly that.
+   */
+  FFMPEG_PATH: z.string().optional(),
+  FFPROBE_PATH: z.string().optional(),
+  /// How many stills to describe from a video, spread across its duration.
+  VIDEO_KEYFRAMES: z.coerce.number().int().min(0).max(20).default(4),
+  /// Hard ceiling on media length whatever the plan says, in minutes.
+  MAX_MEDIA_MINUTES: z.coerce.number().int().positive().default(180),
 
   // --- Phase 30: encryption --------------------------------------------------
   /// 32-byte key, base64-encoded, used for AES-256-GCM field encryption.

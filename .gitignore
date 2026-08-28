@@ -37,3 +37,6 @@ Thumbs.db
 
 # scratch
 tmp/
+# Tesseract caches its language data into the working directory when it has to
+# fall back to the CDN. It is 15MB of generated data, not source.
+*.traineddata

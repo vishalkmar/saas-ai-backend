@@ -32,6 +32,9 @@ export class OoxmlError extends Error {
   constructor(message) {
     super(message);
     this.name = 'OoxmlError';
+    // The message describes the customer's file, so it is kept rather than
+    // replaced with a generic one by the parser wrapper.
+    this.expose = true;
     // Corrupt is corrupt. Retrying a file that is not a zip produces the same
     // answer three times and burns the attempts a transient failure needs.
     this.permanent = true;

@@ -423,6 +423,10 @@ function shapeSource(source) {
     mimeType: source.mimeType,
     pageCount: source.pageCount,
     durationSeconds: source.durationSeconds,
+    // How many passages the file became. The list uses it to decide whether
+    // there is anything to show, and it is the honest answer to "did this
+    // actually get read?" — a 90-page PDF that produced two passages did not.
+    chunkCount: source.chunkCount,
     createdAt: source.createdAt,
     updatedAt: source.updatedAt,
   };

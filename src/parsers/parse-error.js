@@ -35,6 +35,30 @@ export class ParseError extends Error {
     super(message, { cause });
     this.name = 'ParseError';
     this.permanent = permanent;
+    this.expose = true;
     this.details = details;
   }
+}
+
+/**
+ * Mark an ordinary `Error` as carrying a message written for the customer.
+ *
+ * Lower layers — the speech client, the ffmpeg wrapper, the zip reader — sit
+ * *below* the parsers and cannot import `ParseError` without inverting the
+ * dependency. They still produce the messages most worth showing: "set
+ * STT_BASE_URL", "this video has no audio track", "install ffmpeg".
+ *
+ * Without a marker, `parseDocument` wraps them and replaces every one of those
+ * with "This file could not be read", which sends an operator looking at the
+ * customer's file for a problem that is in the deployment's configuration.
+ *
+ * @template {Error} E
+ * @param {E} error
+ * @param {{ permanent?: boolean }} [options]
+ * @returns {E}
+ */
+export function exposeMessage(error, { permanent = true } = {}) {
+  error.expose = true;
+  error.permanent = permanent;
+  return error;
 }

@@ -106,6 +106,46 @@ export const CHUNK_STRATEGIES = {
     rationale: 'As XLSX, without sheets.',
   },
 
+  IMAGE: {
+    mode: 'prose',
+    // An image produces one screenshot's worth of text or one description.
+    // Splitting it is almost always splitting a single coherent thing.
+    targetChars: 2_000,
+    maxChars: 3_000,
+    overlapChars: 0,
+    splitOnHeadings: false,
+    repeatHeading: true,
+    rationale: 'One image is one passage unless its text is unusually long.',
+  },
+
+  AUDIO: {
+    mode: 'prose',
+    /*
+     * Larger than prose, because speech is less dense than writing: a minute of
+     * talking is far fewer useful words than a minute of reading. Chunks sized
+     * for a document would cover twenty seconds of audio each and retrieve
+     * fragments of sentences.
+     */
+    targetChars: 1_800,
+    maxChars: 2_600,
+    overlapChars: 200,
+    splitOnHeadings: false,
+    repeatHeading: true,
+    rationale:
+      'Transcript paragraphs already carry their timestamp. Grouped generously because speech is ' +
+      'less information-dense than writing.',
+  },
+
+  VIDEO: {
+    mode: 'prose',
+    targetChars: 1_800,
+    maxChars: 2_600,
+    overlapChars: 200,
+    splitOnHeadings: false,
+    repeatHeading: true,
+    rationale: 'As audio; on-screen descriptions sit inline with the transcript at their timestamp.',
+  },
+
   PPTX: {
     mode: 'slide',
     targetChars: 1_600,

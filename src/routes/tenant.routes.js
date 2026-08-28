@@ -21,9 +21,10 @@ import {
   listJobsQuerySchema,
   listSourcesQuerySchema,
   prepareUploadSchema,
+  reviseTranscriptSchema,
 } from '../schemas/upload.schemas.js';
 import { ingestionSummary, listIngestionJobs, retryIngestion } from '../services/ingestion.service.js';
-import { getParsedDocument, listChunks } from '../services/parsing.service.js';
+import { getParsedDocument, listChunks, reviseTranscript } from '../services/parsing.service.js';
 import { getTenantOverview, searchWorkspace } from '../services/tenant-overview.service.js';
 import {
   changeRole,
@@ -278,6 +279,25 @@ router.get(
         chunks,
       },
     });
+  }),
+);
+
+/**
+ * Correct a machine-generated transcript (module 15.06).
+ *
+ * A speech model mishears product names and turns jargon into the nearest
+ * common word, and those errors become the passages the agent answers from.
+ * The customer is the only person who knows what was actually said.
+ *
+ * Open to every member for the same reason uploading is: correcting a
+ * transcript is the work, not a business decision. Every edit is audited.
+ */
+router.patch(
+  '/data-sources/:id/transcript',
+  validate({ params: dataSourceIdParam, body: reviseTranscriptSchema }),
+  asyncHandler(async (req, res) => {
+    const data = await reviseTranscript(req.auth.tenantId, req.params.id, req.body.text, req.auth.userId);
+    res.json({ data });
   }),
 );
 

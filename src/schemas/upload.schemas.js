@@ -73,5 +73,19 @@ export const listJobsQuerySchema = z
 
 export const jobIdParam = z.object({ id: uuid }).strict();
 
+/**
+ * A corrected transcript (module 15.06).
+ *
+ * Generous but bounded: an hour of speech is roughly 60,000 characters, and the
+ * duration limits above already cap how much audio can be here. The floor stops
+ * an accidental empty submit from silently wiping a document's passages —
+ * emptying is a delete, and there is a button for that.
+ */
+export const reviseTranscriptSchema = z
+  .object({
+    text: z.string().trim().min(10).max(500_000),
+  })
+  .strict();
+
 /** Exposed so the dashboard's file picker and this validator cannot disagree. */
 export const uploadTypeEnum = z.enum(UPLOAD_TYPES.map((entry) => entry.type));

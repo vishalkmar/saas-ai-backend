@@ -606,11 +606,21 @@ describe('ooxml', () => {
 
 describe('formats this phase does not read', () => {
   it('names the capability rather than failing generically', async () => {
-    // "Could not process file" sends somebody looking for a bug in their PDF.
-    await expect(parseDocument('IMAGE', Buffer.from('x'), {})).rejects.toThrow(
-      /Reading text out of images is not enabled/i,
+    /*
+     * The boundary moves as phases land. Phase 14 stopped at documents, so
+     * images and audio answered this way; Phase 15 gave them parsers, and the
+     * frontier is now the web.
+     *
+     * What is being asserted is not which formats are missing but that a
+     * missing one says so — "could not process file" sends somebody looking
+     * for a bug in a file that is fine.
+     */
+    await expect(parseDocument('WEBPAGE', Buffer.from('x'), {})).rejects.toThrow(
+      /Reading web pages is not enabled/i,
     );
-    await expect(parseDocument('AUDIO', Buffer.from('x'), {})).rejects.toThrow(/Transcribing audio/i);
+    await expect(parseDocument('HTML_SNIPPET', Buffer.from('x'), {})).rejects.toThrow(
+      /pasted HTML is not enabled/i,
+    );
   });
 
   it('treats a parse failure as permanent, so it is not retried three times', async () => {

@@ -672,6 +672,14 @@ model PlanVersion {
   storageMbQuota      Int @default(1024) @map("storage_mb_quota")
   monthlyReportQuota  Int @default(10) @map("monthly_report_quota")
 
+  /// Longest single audio or video file this plan may ingest, in minutes.
+  ///
+  /// A per-file ceiling rather than a monthly budget, because transcription
+  /// cost is dominated by one person uploading a three-hour recording by
+  /// accident. Monthly usage is metered separately in Phase 29.
+  /// `0` means unlimited, as with every other quota here.
+  maxMediaMinutes     Int @default(30) @map("max_media_minutes")
+
   // overage
   overagePer1kMessagesMinor Int @default(0) @map("overage_per_1k_messages_minor")
   overagePerCallMinuteMinor Int @default(0) @map("overage_per_call_minute_minor")
@@ -1090,6 +1098,15 @@ model IngestionJob {
   stage        DataSourceStatus   @default(UPLOADED)
   attempt      Int                @default(0)
   maxAttempts  Int                @default(3) @map("max_attempts")
+  /// 0–100, for the stages long enough that a spinner is not an answer.
+  ///
+  /// A 40-minute recording spends twenty minutes in one stage. Without a
+  /// number the customer cannot tell "working" from "stuck", and the support
+  /// question that follows is unanswerable from the outside too.
+  progress     Int                @default(0)
+  /// What is happening right now, in the customer's words — "Transcribing
+  /// audio (12 of 34 minutes)". The stage name alone does not say enough.
+  progressNote String?            @map("progress_note")
   /// Backoff. A job is invisible to the sweep until this passes.
   nextRunAt    DateTime?          @map("next_run_at")
   /// Claim marker. A worker sets both atomically; a claim older than the lease
