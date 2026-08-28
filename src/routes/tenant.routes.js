@@ -20,10 +20,19 @@ import {
   jobIdParam,
   listJobsQuerySchema,
   listSourcesQuerySchema,
+  crawlSiteSchema,
+  htmlSnippetSchema,
   prepareUploadSchema,
+  refreshScheduleSchema,
   reviseTranscriptSchema,
 } from '../schemas/upload.schemas.js';
-import { ingestionSummary, listIngestionJobs, retryIngestion } from '../services/ingestion.service.js';
+import { addHtmlSnippet, addWebsite, recrawlNow, setRefreshInterval } from '../services/crawl.service.js';
+import {
+  ingestionSummary,
+  listIngestionJobs,
+  queueIngestion,
+  retryIngestion,
+} from '../services/ingestion.service.js';
 import { getParsedDocument, listChunks, reviseTranscript } from '../services/parsing.service.js';
 import { getTenantOverview, searchWorkspace } from '../services/tenant-overview.service.js';
 import {
@@ -240,6 +249,73 @@ router.post(
   asyncHandler(async (req, res) => {
     const data = await completeUpload(req.auth.tenantId, req.params.id);
     res.json({ data });
+  }),
+);
+
+// --- websites and pasted HTML (Phase 16) --------------------------------------
+
+/**
+ * Add a website as a source.
+ *
+ * Returns as soon as the row exists. A forty-page crawl takes minutes, and a
+ * request that waits for it is a request that times out — so it goes through
+ * the same queue as an upload, and the customer watches it on the same screen.
+ */
+router.post(
+  '/websites',
+  validate({ body: crawlSiteSchema }),
+  asyncHandler(async (req, res) => {
+    const dataSource = await addWebsite(req.auth.tenantId, {
+      ...req.body,
+      uploadedById: req.auth.userId,
+    });
+
+    const job = await queueIngestion({
+      tenantId: req.auth.tenantId,
+      agentId: dataSource.agentId,
+      dataSourceId: dataSource.id,
+    });
+
+    res.status(201).json({ data: { dataSource, jobId: job.id } });
+  }),
+);
+
+/** Paste the markup of a page the crawler cannot reach. */
+router.post(
+  '/html',
+  validate({ body: htmlSnippetSchema }),
+  asyncHandler(async (req, res) => {
+    const dataSource = await addHtmlSnippet(req.auth.tenantId, {
+      ...req.body,
+      uploadedById: req.auth.userId,
+    });
+
+    const job = await queueIngestion({
+      tenantId: req.auth.tenantId,
+      agentId: dataSource.agentId,
+      dataSourceId: dataSource.id,
+    });
+
+    res.status(201).json({ data: { dataSource, jobId: job.id } });
+  }),
+);
+
+/** Re-crawl now, or change how often it happens on its own. */
+router.post(
+  '/data-sources/:id/recrawl',
+  validate({ params: dataSourceIdParam }),
+  asyncHandler(async (req, res) => {
+    res.json({ data: await recrawlNow(req.auth.tenantId, req.params.id) });
+  }),
+);
+
+router.patch(
+  '/data-sources/:id/refresh',
+  validate({ params: dataSourceIdParam, body: refreshScheduleSchema }),
+  asyncHandler(async (req, res) => {
+    res.json({
+      data: await setRefreshInterval(req.auth.tenantId, req.params.id, req.body.refreshInterval),
+    });
   }),
 );
 

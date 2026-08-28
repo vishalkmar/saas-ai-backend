@@ -243,14 +243,14 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done · `[!]` blocked (r
 
 ## Phase 16 — AI Training Studio: Webpage & HTML Ingestion
 
-- [ ] 16.01 Single-URL crawler (fetch + HTML-to-clean-text)
-- [ ] 16.02 Multi-page crawl with depth/page limit
-- [ ] 16.03 robots.txt respect + same-domain-only by default
-- [ ] 16.04 Re-crawl/refresh scheduling (daily/weekly)
-- [ ] 16.05 Raw HTML paste option
-- [ ] 16.06 Crawl status + page list UI
-- [ ] 16.07 Crawler edge-case tests (redirects, non-HTML, broken links)
-- [ ] 16.08 Crawler limits/etiquette in `docs/training-formats.md`
+- [x] 16.01 Single-URL crawler (fetch + HTML-to-clean-text)
+- [x] 16.02 Multi-page crawl with depth/page limit
+- [x] 16.03 robots.txt respect + same-domain-only by default
+- [x] 16.04 Re-crawl/refresh scheduling (daily/weekly)
+- [x] 16.05 Raw HTML paste option
+- [x] 16.06 Crawl status + page list UI
+- [x] 16.07 Crawler edge-case tests (redirects, non-HTML, broken links)
+- [x] 16.08 Crawler limits/etiquette in `docs/training-formats.md`
 
 ## Phase 17 — RAG Core: Chunking, Embeddings & Vector Database
 

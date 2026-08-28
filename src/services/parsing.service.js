@@ -7,9 +7,10 @@ import { ffmpegCapability, probeDuration } from '../lib/media/ffmpeg.js';
 import { prisma } from '../lib/prisma.js';
 import { storage } from '../lib/storage.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
-import { chunkDocument, cleanDocument, parseDocument } from '../parsers/index.js';
+import { chunkDocument, cleanDocument, parseDocument, parseHtml } from '../parsers/index.js';
 import { exposeMessage } from '../parsers/parse-error.js';
 import { recordAudit } from './audit.service.js';
+import { crawlSite } from './crawl.service.js';
 import { registerStage } from './ingestion.service.js';
 import { getQuota } from './plan.service.js';
 
@@ -53,18 +54,7 @@ function parsedKey(tenantId, dataSourceId) {
 registerStage('PARSING', {
   next: 'CHUNKING',
   async run({ dataSource, reportProgress }) {
-    reportProgress?.(5, 'Fetching the file');
-    const buffer = await readSource(dataSource);
-
-    // Media only: refuse an over-long recording before a provider is paid to
-    // transcribe it. See `assertWithinDurationLimit`.
-    await assertWithinDurationLimit(dataSource, buffer);
-
-    const parsed = await parseDocument(dataSource.type, buffer, {
-      filename: dataSource.originalFilename ?? dataSource.name,
-      mimeType: dataSource.mimeType ?? undefined,
-      onProgress: reportProgress,
-    });
+    const parsed = await readAndParse(dataSource, reportProgress);
 
     const cleaned = cleanDocument(parsed);
 
@@ -112,6 +102,20 @@ registerStage('PARSING', {
           warnings: cleaned.warnings,
           storageKey: parsedKey(dataSource.tenantId, dataSource.id),
           parsedAt: new Date().toISOString(),
+          /*
+           * The page list from a crawl, on the row.
+           *
+           * The crawl status screen needs to show which pages were read, and
+           * fetching the whole extracted document — every word of forty pages —
+           * to render a list of forty URLs would be absurd.
+           */
+          ...(cleaned.meta.pages
+            ? {
+                pageCount: cleaned.meta.pageCount,
+                pages: cleaned.meta.pages,
+                skippedCount: cleaned.meta.skippedCount,
+              }
+            : {}),
         },
       },
     };
@@ -213,6 +217,58 @@ async function writeChunks(dataSource, chunks) {
     ]);
 
     return changed;
+  });
+}
+
+/**
+ * Get a `ParsedDocument`, whichever way this source's content arrives.
+ *
+ * Three shapes, and they are genuinely different rather than variations on
+ * reading a file:
+ *
+ * - **A website** has no stored bytes at all. The content is fetched, over
+ *   minutes, from someone else's server — so the crawler *is* the parser.
+ * - **Pasted HTML** is text on the row itself, small enough to have no other
+ *   home.
+ * - **Everything else** is a file in storage.
+ *
+ * Branching here rather than inside the parser registry keeps that registry
+ * honest: it maps a type to a function that reads a buffer, and a crawl is not
+ * that.
+ */
+async function readAndParse(dataSource, reportProgress) {
+  if (dataSource.type === 'WEBPAGE') {
+    const settings = dataSource.metadata?.crawl ?? {};
+
+    reportProgress?.(5, 'Starting the crawl');
+    return crawlSite({
+      url: dataSource.sourceUrl,
+      depth: Math.min(dataSource.crawlDepth ?? 1, env.CRAWL_MAX_DEPTH),
+      maxPages: settings.maxPages,
+      sameHostOnly: settings.sameHostOnly !== false,
+      onProgress: reportProgress,
+    });
+  }
+
+  if (dataSource.type === 'HTML_SNIPPET') {
+    reportProgress?.(20, 'Reading the markup');
+    return parseHtml(dataSource.metadata?.html ?? '', {
+      filename: dataSource.name,
+      type: 'HTML_SNIPPET',
+    });
+  }
+
+  reportProgress?.(5, 'Fetching the file');
+  const buffer = await readSource(dataSource);
+
+  // Media only: refuse an over-long recording before a provider is paid to
+  // transcribe it. See `assertWithinDurationLimit`.
+  await assertWithinDurationLimit(dataSource, buffer);
+
+  return parseDocument(dataSource.type, buffer, {
+    filename: dataSource.originalFilename ?? dataSource.name,
+    mimeType: dataSource.mimeType ?? undefined,
+    onProgress: reportProgress,
   });
 }
 

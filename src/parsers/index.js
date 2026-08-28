@@ -1,4 +1,5 @@
 import { parseDocx } from './docx.parser.js';
+import { parseHtml } from './html.parser.js';
 import { parseImage } from './image.parser.js';
 import { parseAudio, parseVideo } from './media.parser.js';
 import { ParseError } from './parse-error.js';
@@ -10,6 +11,7 @@ import { parseText } from './text.parser.js';
 export { ParseError } from './parse-error.js';
 export { cleanDocument } from './clean.js';
 export { chunkDocument } from './chunk.js';
+export { extractLinks, htmlToBlocks, parseHtml } from './html.parser.js';
 export { DocumentBuilder, toPlainText } from './parsed-document.js';
 
 /**
@@ -35,13 +37,17 @@ const PARSERS = {
   IMAGE: parseImage,
   AUDIO: parseAudio,
   VIDEO: parseVideo,
+  HTML_SNIPPET: parseHtml,
+  /*
+   * `WEBPAGE` is absent on purpose. A crawl fetches many pages over minutes;
+   * it is not a buffer to parse, so `parsing.service.js` handles that type
+   * before it reaches this registry. Listing it here with a parser that
+   * ignored its buffer would be a lie about what the registry means.
+   */
 };
 
 /** Which phase will handle the formats this one does not. */
-const COMING_LATER = {
-  WEBPAGE: 'Reading web pages is not enabled on this deployment yet.',
-  HTML_SNIPPET: 'Reading pasted HTML is not enabled on this deployment yet.',
-};
+const COMING_LATER = {};
 
 /** @param {string} type */
 export function hasParser(type) {

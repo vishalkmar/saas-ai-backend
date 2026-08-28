@@ -427,6 +427,28 @@ function shapeSource(source) {
     // there is anything to show, and it is the honest answer to "did this
     // actually get read?" — a 90-page PDF that produced two passages did not.
     chunkCount: source.chunkCount,
+
+    /*
+     * Crawl details, and only for a crawl.
+     *
+     * `metadata` is deliberately not returned whole: a pasted HTML source
+     * keeps its entire markup there, so a list of twenty of them would be
+     * megabytes of duplicated page source in a response nobody wanted.
+     */
+    ...(source.type === 'WEBPAGE'
+      ? {
+          sourceUrl: source.sourceUrl,
+          crawlDepth: source.crawlDepth,
+          refreshInterval: source.refreshInterval,
+          nextRefreshAt: source.nextRefreshAt,
+          crawl: {
+            pageCount: source.metadata?.parsed?.pageCount ?? null,
+            pages: source.metadata?.parsed?.pages ?? [],
+            warnings: source.metadata?.parsed?.warnings ?? [],
+            skippedCount: source.metadata?.parsed?.skippedCount ?? 0,
+          },
+        }
+      : {}),
     createdAt: source.createdAt,
     updatedAt: source.updatedAt,
   };

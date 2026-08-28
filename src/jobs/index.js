@@ -4,6 +4,7 @@ import {
   expireStaleContracts,
   runRenewalReminders as runContractRenewalReminders,
 } from '../services/contract.service.js';
+import { runCrawlRefresh } from '../services/crawl.service.js';
 import { runIngestionSweep } from '../services/ingestion.service.js';
 // Registers the PARSING and CHUNKING stages as an import side effect, so a
 // sweep on an instance that never started a worker still has the whole
@@ -210,6 +211,21 @@ export function registerAllJobs() {
     description: 'Run ingestion jobs that nobody picked up',
     lockTtlMs: 2 * 60_000,
     handler: () => runIngestionSweep({}),
+  });
+
+  registerJob({
+    name: 'crawl:refresh',
+    /*
+     * Hourly, not daily. The cadence a customer picks is daily or weekly, and
+     * checking once a day means a "daily" refresh drifts by up to 24 hours
+     * depending on when they set it up. Hourly makes "daily" mean daily.
+     *
+     * Nothing is fetched here — due sources are queued, and the ingestion
+     * worker does the crawling with its own concurrency and politeness limits.
+     */
+    schedule: '20 * * * *',
+    description: 'Queue websites whose scheduled re-crawl is due',
+    handler: () => runCrawlRefresh({}),
   });
 
   // --- housekeeping ----------------------------------------------------------

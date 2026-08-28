@@ -74,6 +74,51 @@ export const listJobsQuerySchema = z
 export const jobIdParam = z.object({ id: uuid }).strict();
 
 /**
+ * Adding a website as a source (module 16.01).
+ *
+ * `depth` and `maxPages` are capped again in the service against the platform
+ * ceilings, because a schema limit is about what a client may ask for and the
+ * ceiling is about what this server will do to somebody else's site.
+ */
+export const crawlSiteSchema = z
+  .object({
+    agentId: uuid,
+    url: z.string().trim().url().max(2048),
+    /** 0 = the one page. */
+    depth: z.coerce.number().int().min(0).max(5).default(1),
+    maxPages: z.coerce.number().int().min(1).max(500).optional(),
+    /*
+     * Off by default. Following links to other domains means crawling someone
+     * the customer has no relationship with, from our IP address — which is a
+     * decision they should have to make deliberately.
+     */
+    sameHostOnly: z.boolean().default(true),
+    refreshInterval: z.enum(['daily', 'weekly']).nullable().default(null),
+  })
+  .strict();
+
+/**
+ * Pasted markup (module 16.05).
+ *
+ * The escape hatch for a page behind a login, or one that renders its content
+ * with JavaScript this crawler does not run.
+ */
+export const htmlSnippetSchema = z
+  .object({
+    agentId: uuid,
+    title: z.string().trim().min(1).max(200),
+    html: z.string().min(1).max(2_000_000),
+  })
+  .strict();
+
+/** Changing how often a crawled source is re-read (module 16.04). */
+export const refreshScheduleSchema = z
+  .object({
+    refreshInterval: z.enum(['daily', 'weekly']).nullable(),
+  })
+  .strict();
+
+/**
  * A corrected transcript (module 15.06).
  *
  * Generous but bounded: an hour of speech is roughly 60,000 characters, and the

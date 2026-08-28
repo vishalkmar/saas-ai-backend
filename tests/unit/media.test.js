@@ -346,8 +346,7 @@ describe('Tesseract, for real', () => {
     // "30" is two digits Tesseract gets right in this font even where it
     // confuses letters, and it is the one substantive fact in the image.
     expect(body).toMatch(/\d/);
-  }, // Generous: a cold worker instantiates WASM and loads the language data.
-  60_000);
+  }, 60_000); // Generous: a cold worker instantiates WASM and loads the language data.
 });
 
 // =============================================================================

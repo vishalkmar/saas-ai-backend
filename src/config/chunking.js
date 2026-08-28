@@ -146,6 +146,28 @@ export const CHUNK_STRATEGIES = {
     rationale: 'As audio; on-screen descriptions sit inline with the transcript at their timestamp.',
   },
 
+  WEBPAGE: {
+    mode: 'prose',
+    targetChars: 1_200,
+    maxChars: 2_000,
+    overlapChars: 150,
+    splitOnHeadings: true,
+    repeatHeading: true,
+    rationale:
+      'Each page in a crawl is a level-1 heading, so splitting on headings keeps one page out of ' +
+      "another's passages — and the section path names the page a citation came from.",
+  },
+
+  HTML_SNIPPET: {
+    mode: 'prose',
+    targetChars: 1_200,
+    maxChars: 2_000,
+    overlapChars: 150,
+    splitOnHeadings: true,
+    repeatHeading: true,
+    rationale: 'As a web page, without the per-page boundaries.',
+  },
+
   PPTX: {
     mode: 'slide',
     targetChars: 1_600,

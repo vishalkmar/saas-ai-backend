@@ -584,6 +584,19 @@ function registerBuiltInStages() {
   registerStage('SCANNING', {
     next: 'PARSING',
     async run({ dataSource }) {
+      /*
+       * A website and a pasted snippet have no stored file to scan.
+       *
+       * The scanner exists because a customer uploads a file, we keep it, and
+       * their colleagues download it again later — so an infected upload is one
+       * we handed back. Crawled markup is never stored as a file and never
+       * handed back; it is read for its text and discarded. Running the scanner
+       * over it would mean inventing bytes to scan.
+       */
+      if (!dataSource.storagePublicId && !dataSource.storageUrl) {
+        return { statusMessage: null };
+      }
+
       const buffer = await readSource(dataSource);
       const verdict = await scanBuffer(buffer, {
         filename: dataSource.originalFilename ?? dataSource.name,

@@ -2,7 +2,13 @@ import { describe, expect, it } from 'vitest';
 
 import { estimateTokens, strategyFor } from '../../src/config/chunking.js';
 import { attr, cellReference, decodeEntities, elements, unzip } from '../../src/lib/ooxml.js';
-import { chunkDocument, cleanDocument, parseDocument, ParseError } from '../../src/parsers/index.js';
+import {
+  chunkDocument,
+  cleanDocument,
+  hasParser,
+  parseDocument,
+  ParseError,
+} from '../../src/parsers/index.js';
 import { parseDelimited } from '../../src/parsers/tabular.parser.js';
 import {
   makeCsv,
@@ -605,22 +611,33 @@ describe('ooxml', () => {
 // =============================================================================
 
 describe('formats this phase does not read', () => {
-  it('names the capability rather than failing generically', async () => {
+  it('has a parser for every type a customer can upload', async () => {
     /*
-     * The boundary moves as phases land. Phase 14 stopped at documents, so
-     * images and audio answered this way; Phase 15 gave them parsers, and the
-     * frontier is now the web.
+     * The boundary moved with each phase — documents in 14, media in 15, the
+     * web in 16 — and it has now reached the end of the list. Rather than
+     * delete this test, it asserts the invariant that replaced it: anything
+     * `upload-types.js` will accept, `parseDocument` can read.
      *
-     * What is being asserted is not which formats are missing but that a
-     * missing one says so — "could not process file" sends somebody looking
-     * for a bug in a file that is fine.
+     * Without it, adding an extension to the catalog and forgetting the parser
+     * produces an upload that succeeds and then dies in the pipeline.
      */
-    await expect(parseDocument('WEBPAGE', Buffer.from('x'), {})).rejects.toThrow(
-      /Reading web pages is not enabled/i,
-    );
-    await expect(parseDocument('HTML_SNIPPET', Buffer.from('x'), {})).rejects.toThrow(
-      /pasted HTML is not enabled/i,
-    );
+    const { uploadCatalog } = await import('../../src/config/upload-types.js');
+
+    for (const { type } of uploadCatalog()) {
+      expect(hasParser(type), `${type} has no parser`).toBe(true);
+    }
+  });
+
+  it('keeps a crawl out of the registry, because a crawl is not a buffer', () => {
+    // `WEBPAGE` is handled by the crawler before it reaches here. Listing it
+    // with a parser that ignored its buffer would be a lie about what the
+    // registry means.
+    expect(hasParser('WEBPAGE')).toBe(false);
+    expect(hasParser('HTML_SNIPPET')).toBe(true);
+  });
+
+  it('still names an unknown type rather than failing generically', async () => {
+    await expect(parseDocument('SOMETHING_NEW', Buffer.from('x'), {})).rejects.toThrow(/cannot be read yet/i);
   });
 
   it('treats a parse failure as permanent, so it is not retried three times', async () => {

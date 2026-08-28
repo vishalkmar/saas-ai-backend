@@ -146,6 +146,21 @@ const schema = z.object({
   CLAMAV_HOST: z.string().optional(),
   CLAMAV_PORT: port.default(3310),
 
+  // --- Phase 16: web crawler -------------------------------------------------
+  /**
+   * Ceilings the crawler will not exceed whatever a customer asks for.
+   *
+   * A crawler makes requests to somebody else's server from our IP address. If
+   * one customer points it at a large site and it walks the whole thing, the
+   * complaint — and the block — lands on us, not on them.
+   */
+  CRAWL_MAX_PAGES: z.coerce.number().int().positive().max(500).default(50),
+  CRAWL_MAX_DEPTH: z.coerce.number().int().min(0).max(5).default(3),
+  /// Minimum gap between requests, raised when a site's `Crawl-delay` asks for
+  /// more. One request per second is the widely accepted floor for politeness.
+  CRAWL_DELAY_MS: z.coerce.number().int().min(0).default(1_000),
+  CRAWL_TIMEOUT_MS: z.coerce.number().int().positive().default(20_000),
+
   // --- Phase 13: queue -------------------------------------------------------
   REDIS_URL: z.string().optional(),
 

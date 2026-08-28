@@ -239,9 +239,12 @@ Nothing above blocks Phase 3.
 - **Phase 15 — AI Training Studio: media pipeline (image, audio, video):** ✅ complete. See
   `phase-15-media-pipeline.md`. Images work with no configuration (Tesseract); audio and video
   need `STT_*` set, and video also needs ffmpeg.
-- **Phase 16 — AI Training Studio: webpage & HTML ingestion:** ⬜ next. `WEBPAGE` and
-  `HTML_SNIPPET` are the only types left without a parser.
-- Test suite: **633 backend + 36 frontend**, all green. Lint clean both sides. Frontend builds.
+- **Phase 16 — AI Training Studio: webpage & HTML ingestion:** ✅ complete. See
+  `phase-16-web-ingestion.md`. Every `DataSourceType` now has a way in.
+- **Phase 17 — RAG Core: chunking, embeddings & vector database:** ⬜ next. Chunks are already
+  written with their namespace (`t_<tenantId>:a_<agentId>`) and no vector; the pipeline rests at
+  `EMBEDDING`, which is the stage Phase 17 registers.
+- Test suite: **697 backend + 36 frontend**, all green. Lint clean both sides. Frontend builds.
 - Two independent git repos: `backend/` and `frontend/`. Nothing deployed.
 
 ### Gotchas to remember
@@ -301,6 +304,14 @@ duration cap that looked fine in the schema.
 worth showing come from below the parsers — "install ffmpeg", "set STT_BASE_URL" — so those layers
 wrap theirs in `exposeMessage()` (`src/parsers/parse-error.js`). Without it an operator is sent to
 inspect a file when the problem is in the deployment's configuration.
+
+**A URL a customer supplied must never be fetched without `src/lib/url-guard.js`.** Hostname
+strings prove nothing — DNS is resolved, every answer is checked, every redirect hop is
+re-validated, and IPv6 is expanded to groups because the URL parser rewrites `::ffff:127.0.0.1`
+as `::ffff:7f00:1` and a regex sees nothing. The target is `169.254.169.254`.
+
+**A stage that reads the stored file must check there is one.** Websites and pasted HTML have no
+stored bytes; `SCANNING` died on every crawl until it skipped them.
 
 **Never write literal invisible characters into source.** Non-breaking space, zero-width joiners and
 the soft hyphen are indistinguishable from a space in every editor and diff, so a re-format or a
