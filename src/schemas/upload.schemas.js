@@ -155,3 +155,27 @@ export const retrieveSchema = z
   .strict();
 
 export const agentIdParam = z.object({ id: uuid }).strict();
+
+/**
+ * Asking an agent a question (Phase 18).
+ *
+ * `persist: false` is the playground's dry run — try a prompt without leaving a
+ * conversation in the customer's own transcript list.
+ */
+export const askSchema = z
+  .object({
+    agentId: uuid,
+    question: z.string().trim().min(1).max(4000),
+    conversationId: uuid.optional(),
+    persist: z.boolean().default(true),
+  })
+  .strict();
+
+export const conversationIdParam = z.object({ id: uuid }).strict();
+
+export const listConversationsQuerySchema = z
+  .object({
+    agentId: uuid.optional(),
+    limit: z.coerce.number().int().min(1).max(200).default(50),
+  })
+  .strict();

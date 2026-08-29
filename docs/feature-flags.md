@@ -88,9 +88,14 @@ Groups match the Admin toggle grid.
 
 ### AI
 
-| Key             | Gates                                              | Enforced in |
-| --------------- | -------------------------------------------------- | ----------- |
-| `hybrid_search` | Keyword + vector retrieval instead of vector alone | Phase 17    |
+| Key              | Gates                                                       | Enforced in |
+| ---------------- | ----------------------------------------------------------- | ----------- |
+| `hybrid_search`  | Keyword + vector retrieval instead of vector alone          | Phase 17    |
+| `priority_model` | Answers start on the strongest model in the failover chain  | Phase 18    |
+
+`priority_model` is a *starting point*, not an on/off switch. A plan without it starts one link
+down the chain — still a real model, not a degraded answer — and both tiers fail over through the
+rest of the chain identically. Neither tier can be left unable to answer.
 
 ### Reporting
 

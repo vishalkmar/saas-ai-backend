@@ -116,6 +116,15 @@ export const FEATURE_FLAGS = [
     phase: 25,
   },
   {
+    key: 'priority_model',
+    label: 'Priority model',
+    description:
+      'Answers come from the strongest model in the failover chain rather than the next one down. ' +
+      'Measurably better at grounding an answer in the passages it was given, and at citing them.',
+    group: 'AI',
+    phase: 18,
+  },
+  {
     key: 'priority_support',
     label: 'Priority support',
     description: 'Tighter SLA tier on support tickets.',

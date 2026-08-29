@@ -24,6 +24,9 @@ import {
   htmlSnippetSchema,
   prepareUploadSchema,
   agentIdParam,
+  askSchema,
+  conversationIdParam,
+  listConversationsQuerySchema,
   refreshScheduleSchema,
   retrieveSchema,
   reviseTranscriptSchema,
@@ -35,6 +38,8 @@ import {
   queueIngestion,
   retryIngestion,
 } from '../services/ingestion.service.js';
+import { agentCapability } from '../services/agent-graph.service.js';
+import { ask, getConversation, listConversations } from '../services/conversation.service.js';
 import { indexStatus, reembedAgent } from '../services/embedding.service.js';
 import { getParsedDocument, listChunks, reviseTranscript } from '../services/parsing.service.js';
 import { retrieve } from '../services/retrieval.service.js';
@@ -253,6 +258,65 @@ router.post(
   asyncHandler(async (req, res) => {
     const data = await completeUpload(req.auth.tenantId, req.params.id);
     res.json({ data });
+  }),
+);
+
+// --- asking the agent (Phase 18) ----------------------------------------------
+
+/**
+ * Ask an agent a question.
+ *
+ * The playground calls this, and every channel from Phase 20 onwards funnels
+ * into the same service — so what a customer tries here is what their end users
+ * will get, rather than a demo that behaves differently from the product.
+ */
+router.post(
+  '/ask',
+  validate({ body: askSchema }),
+  asyncHandler(async (req, res) => {
+    const { agentId, question, conversationId, persist } = req.body;
+
+    res.json({
+      data: await ask({
+        tenantId: req.auth.tenantId,
+        agentId,
+        question,
+        conversationId,
+        persist,
+        channel: 'PLAYGROUND',
+        /*
+         * No cancellation signal is passed: Express 4 does not expose one
+         * (`req.signal` is Express 5). The service applies its own
+         * `LLM_REQUEST_BUDGET_MS` deadline, so a closed tab costs at most that
+         * — passing an always-undefined signal would only make the wiring look
+         * present when it is not.
+         */
+      }),
+    });
+  }),
+);
+
+/** Whether this deployment can answer at all, and with which models. */
+router.get(
+  '/ask/status',
+  asyncHandler(async (req, res) => {
+    res.json({ data: agentCapability() });
+  }),
+);
+
+router.get(
+  '/conversations',
+  validate({ query: listConversationsQuerySchema }),
+  asyncHandler(async (req, res) => {
+    res.json({ data: await listConversations(req.auth.tenantId, req.query) });
+  }),
+);
+
+router.get(
+  '/conversations/:id',
+  validate({ params: conversationIdParam }),
+  asyncHandler(async (req, res) => {
+    res.json({ data: await getConversation(req.auth.tenantId, req.params.id) });
   }),
 );
 

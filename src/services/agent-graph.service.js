@@ -1,0 +1,468 @@
+import { env } from '../config/env.js';
+import {
+  buildRewritePrompt,
+  buildSystemPrompt,
+  buildUserPrompt,
+  REWRITE_SYSTEM,
+} from '../config/prompts.js';
+import { NotFoundError } from '../lib/errors.js';
+import { chainStartForPlan, complete, llmCapability } from '../lib/llm.js';
+import { createLogger } from '../lib/logger.js';
+import { prisma } from '../lib/prisma.js';
+import { runAsSystem } from '../lib/tenant-scope.js';
+import { applyGuardrails, checkRestrictedTopics, fallbackFor } from './guardrails.service.js';
+import { resolvePlanForTenant } from './plan.service.js';
+import { citationFor, retrieve } from './retrieval.service.js';
+
+const log = createLogger('agent');
+
+/**
+ * Answering one question (modules 18.01–18.06).
+ *
+ * ## The graph
+ *
+ * ```
+ *   rewrite ──▶ retrieve ──▶ decide ──┬─▶ generate ──▶ guardrail ──▶ answer
+ *  (follow-up)              (enough?) │
+ *                                     └─▶ fallback ─────────────────▶ answer
+ * ```
+ *
+ * Written as explicit steps rather than as a graph library. The flow has one
+ * branch and five nodes; a framework would add an abstraction over something a
+ * reader can follow top to bottom, and every one of these steps needs to be
+ * inspectable when somebody asks "why did the agent say that?" — which is the
+ * question this whole phase exists to answer.
+ *
+ * Each step records what it decided in `trace`, and the trace is returned. That
+ * is not debugging scaffolding: it is what the playground shows, and what makes
+ * a bad answer diagnosable instead of mysterious.
+ *
+ * ## The decision that matters is "do we have enough to answer"
+ *
+ * Everything else is plumbing. An agent that answers when it should not is
+ * worse than one that says it does not know, because a wrong answer with a
+ * citation is one somebody acts on. So the model is *given the chance* to
+ * refuse (it returns `NO_ANSWER`), and retrieval returning nothing skips
+ * generation entirely rather than asking a model to improvise from an empty
+ * context.
+ */
+
+/** How many past turns are fed back in. See `loadHistory`. */
+const HISTORY_TURNS = 6;
+
+/**
+ * @typedef {object} AgentAnswer
+ * @property {string} answer
+ * @property {Array<object>} citations
+ * @property {boolean} answered        false when the fallback was used
+ * @property {string} reason           why, when it was not answered
+ * @property {object} usage
+ * @property {Array<object>} trace
+ */
+
+/**
+ * @param {object} params
+ * @param {string} params.tenantId
+ * @param {string} params.agentId
+ * @param {string} params.question
+ * @param {Array<{ role: string, content: string }>} [params.history]
+ * @param {AbortSignal} [params.signal]
+ * @returns {Promise<AgentAnswer>}
+ */
+export async function answerQuestion({ tenantId, agentId, question, history = [], signal }) {
+  const startedAt = Date.now();
+  const trace = [];
+  const step = (name, detail) => {
+    trace.push({ step: name, at: Date.now() - startedAt, ...detail });
+  };
+
+  const agent = await prisma.agent.findFirst({
+    where: { id: agentId, tenantId, deletedAt: null },
+    select: { id: true, name: true },
+  });
+  if (!agent) throw new NotFoundError('Agent');
+
+  const config = await loadPromptConfig(tenantId, agentId);
+  const plan = await resolvePlanForTenant(tenantId);
+  const features = plan?.features ?? {};
+
+  /*
+   * One deadline for the whole answer, shared by every model call.
+   *
+   * Without it the failover chain multiplies: four models at a 60s timeout each
+   * is four minutes of a customer's user watching a spinner. The budget is what
+   * they are actually willing to wait.
+   */
+  const budget = AbortSignal.timeout(env.LLM_REQUEST_BUDGET_MS);
+  const deadline = signal ? AbortSignal.any([signal, budget]) : budget;
+  const startAt = chainStartForPlan(features);
+
+  // --- 0. the question itself ------------------------------------------------
+
+  /*
+   * A restricted topic in the *question* is caught before anything is spent on
+   * it.
+   *
+   * The same check runs again on the answer (step 6) — that is the one that
+   * catches a model wandering into a topic on its own. This one exists because
+   * a question that is going to be blocked whatever comes back should not cost
+   * a retrieval and a generation first, and because the block is then certain
+   * rather than dependent on how the model happened to phrase its refusal.
+   */
+  const onQuestion = checkRestrictedTopics(question, config.restrictedTopics ?? []);
+  if (!onQuestion.allowed) {
+    step('guardrail', { blocked: true, on: 'question', topic: onQuestion.topic });
+
+    return finish({
+      answer: fallbackFor(config),
+      citations: [],
+      answered: false,
+      reason: 'restricted_topic',
+      usage: { model: null, tokensIn: 0, tokensOut: 0 },
+      trace,
+      startedAt,
+    });
+  }
+
+  // --- 1. rewrite ------------------------------------------------------------
+
+  const searchQuery = await rewriteForSearch({ question, history, deadline, startAt, step });
+
+  // --- 2. retrieve -----------------------------------------------------------
+
+  const { passages, took } = await retrieve({
+    tenantId,
+    agentId,
+    query: searchQuery,
+    topK: config.topK,
+    minScore: config.scoreThreshold,
+    /*
+     * Hybrid is a plan feature. A plan without it still searches — by vector
+     * alone — rather than not searching, because degrading a paid capability to
+     * nothing is not a tier, it is an outage.
+     */
+    mode: features.hybrid_search ? 'hybrid' : 'vector',
+  });
+
+  step('retrieve', {
+    query: searchQuery,
+    mode: features.hybrid_search ? 'hybrid' : 'vector',
+    found: passages.length,
+    bestScore: passages[0]?.similarity ?? null,
+    tookMs: took,
+  });
+
+  // --- 3. decide -------------------------------------------------------------
+
+  if (passages.length === 0) {
+    /*
+     * Nothing above the threshold. Generation is skipped entirely rather than
+     * asking a model to answer from an empty context — which costs a call and
+     * invites exactly the invention the threshold exists to prevent.
+     */
+    step('decide', { branch: 'fallback', why: 'no passages above the score threshold' });
+
+    return finish({
+      answer: fallbackFor(config),
+      citations: [],
+      answered: false,
+      reason: 'no_context',
+      usage: { model: null, tokensIn: 0, tokensOut: 0 },
+      trace,
+      startedAt,
+    });
+  }
+
+  step('decide', { branch: 'generate', passages: passages.length });
+
+  // --- 4. generate -----------------------------------------------------------
+
+  const messages = [
+    { role: 'system', content: buildSystemPrompt({ config, restrictedTopics: config.restrictedTopics }) },
+    // Prior turns go in as themselves so the model can resolve "it" and "that",
+    // and so its own tone stays consistent across a conversation.
+    ...history.slice(-HISTORY_TURNS).map((turn) => ({
+      role: turn.role === 'ASSISTANT' ? 'assistant' : 'user',
+      content: turn.content,
+    })),
+    { role: 'user', content: buildUserPrompt({ question, passages }) },
+  ];
+
+  let completion;
+  try {
+    completion = await complete({
+      messages,
+      temperature: config.temperature,
+      maxTokens: config.maxTokens,
+      startAt,
+      signal: deadline,
+    });
+  } catch (error) {
+    /*
+     * Every model failed, or the deadline passed. The customer's own fallback
+     * is shown rather than an error: their end user asked a question and
+     * deserves a sentence, and "our AI provider is down" is our problem to see
+     * in the logs, not theirs to read.
+     */
+    log.error({ err: error, agentId }, 'Generation failed; using the fallback');
+    step('generate', { failed: true, error: error.message });
+
+    return finish({
+      answer: fallbackFor(config),
+      citations: [],
+      answered: false,
+      reason: 'generation_failed',
+      usage: { model: null, tokensIn: 0, tokensOut: 0 },
+      trace,
+      startedAt,
+    });
+  }
+
+  step('generate', {
+    model: completion.model,
+    tried: completion.tried,
+    tokensOut: completion.tokensOut,
+    tookMs: completion.latencyMs,
+  });
+
+  // --- 5. the model's own refusal --------------------------------------------
+
+  if (isRefusal(completion.text)) {
+    /*
+     * The passages retrieved, but the model judged they do not answer the
+     * question — which is a *better* judgement than a similarity score, because
+     * it read them. Honouring it is what stops "we found something vaguely
+     * related" becoming "here is an answer".
+     */
+    step('refusal', { by: 'model' });
+
+    return finish({
+      answer: fallbackFor(config),
+      citations: [],
+      answered: false,
+      reason: 'model_declined',
+      usage: usageOf(completion),
+      trace,
+      startedAt,
+    });
+  }
+
+  // --- 6. guardrails ---------------------------------------------------------
+
+  const guarded = applyGuardrails({ answer: completion.text, question, config });
+  if (guarded.blocked) {
+    step('guardrail', { blocked: true, topic: guarded.verdict.topic });
+
+    return finish({
+      answer: guarded.answer,
+      citations: [],
+      answered: false,
+      reason: 'restricted_topic',
+      usage: usageOf(completion),
+      trace,
+      startedAt,
+    });
+  }
+
+  step('guardrail', { blocked: false });
+
+  // --- 7. attribution --------------------------------------------------------
+
+  const citations = citationsFrom(guarded.answer, passages);
+  step('cite', { cited: citations.length, of: passages.length });
+
+  return finish({
+    answer: guarded.answer,
+    citations,
+    answered: true,
+    reason: 'answered',
+    usage: usageOf(completion),
+    trace,
+    startedAt,
+  });
+}
+
+// =============================================================================
+//  Steps
+// =============================================================================
+
+/**
+ * Turn a follow-up into something searchable (module 18.06).
+ *
+ * "How long does that take?" retrieves nothing: the passages that answer it do
+ * not contain the word "that". The rewrite resolves the reference from the
+ * conversation, and **only retrieval uses it** — the model still answers the
+ * question the person actually asked.
+ *
+ * A failure here is not a failure of the answer. The original question is used
+ * instead, which is what a first turn does anyway.
+ */
+async function rewriteForSearch({ question, history, deadline, startAt, step }) {
+  if (history.length === 0) return question;
+
+  // Only worth a round trip when the question looks like it depends on context.
+  if (!looksLikeFollowUp(question)) {
+    step('rewrite', { skipped: 'question is self-contained' });
+    return question;
+  }
+
+  try {
+    const { text, model } = await complete({
+      messages: [
+        { role: 'system', content: REWRITE_SYSTEM },
+        { role: 'user', content: buildRewritePrompt(history, question) },
+      ],
+      temperature: 0,
+      maxTokens: 60,
+      startAt,
+      signal: deadline,
+    });
+
+    const rewritten = text.replace(/^["']|["']$/g, '').trim();
+
+    /*
+     * A rewrite that is empty or absurdly long is a model that misunderstood
+     * the instruction. The original question is safer than a bad query.
+     */
+    if (!rewritten || rewritten.length > 300) {
+      step('rewrite', { skipped: 'model returned an unusable query' });
+      return question;
+    }
+
+    step('rewrite', { from: question, to: rewritten, model });
+    return rewritten;
+  } catch (error) {
+    step('rewrite', { skipped: 'rewrite failed', error: error.message });
+    return question;
+  }
+}
+
+/**
+ * Does this question depend on what came before?
+ *
+ * Cheap and deliberately loose: a false positive costs one short model call, a
+ * false negative costs a retrieval that finds nothing. The asymmetry says be
+ * generous.
+ */
+function looksLikeFollowUp(question) {
+  const text = String(question ?? '').trim().toLowerCase();
+
+  // Short questions are nearly always follow-ups: "how much?", "and then?"
+  if (text.split(/\s+/).length <= 4) return true;
+
+  return /\b(it|that|this|those|these|they|them|he|she|his|her|there|instead|also|too|same)\b/.test(text);
+}
+
+/** Did the model use its refusal token? */
+export function isRefusal(text) {
+  const trimmed = String(text ?? '').trim();
+
+  /*
+   * Matched at the start rather than anywhere, and case-insensitively.
+   *
+   * A model sometimes writes `NO_ANSWER` followed by an explanation, and
+   * sometimes wraps it in punctuation or bold. What it must not do is match an
+   * answer that happens to *discuss* the token — which is why this is anchored.
+   */
+  return /^[*_`\s]*no[_\s]?answer\b/i.test(trimmed);
+}
+
+/**
+ * Which passages the answer actually used (module 18.04).
+ *
+ * ## The model's brackets are a claim, not the record
+ *
+ * Models cite inconsistently — the measured chain produced `[1]`, prose, and
+ * nothing, for the same prompt. So the brackets are *parsed* rather than
+ * trusted: a `[3]` pointing past the end of the passage list is dropped rather
+ * than becoming a citation to a document that was never retrieved.
+ *
+ * When a model cites nothing at all, every retrieved passage is attributed
+ * instead. That is honest — those are the passages the answer was produced
+ * from — and it is far better than an answer with no sources at all, which is
+ * indistinguishable from one the model invented.
+ */
+export function citationsFrom(answer, passages) {
+  const marks = new Set();
+
+  for (const match of String(answer ?? '').matchAll(/\[(\d{1,2})\]/g)) {
+    const index = Number(match[1]) - 1;
+    if (index >= 0 && index < passages.length) marks.add(index);
+  }
+
+  const used = marks.size > 0 ? [...marks].sort((a, b) => a - b) : passages.map((_, index) => index);
+
+  return used.map((index) => {
+    const passage = passages[index];
+    return {
+      marker: index + 1,
+      chunkId: passage.id,
+      dataSourceId: passage.source.id,
+      sourceName: passage.source.name,
+      page: passage.source.page ?? null,
+      section: passage.source.section ?? null,
+      url: passage.source.url ?? null,
+      score: passage.similarity,
+      // The same string the model was told to produce and the screen will show,
+      // so a citation reads identically wherever it appears.
+      label: citationFor(passage),
+      // Kept so a customer can see the text an answer came from without a
+      // second request — "why did it say that" is one click, not a query.
+      excerpt: passage.content.slice(0, 400),
+      inferred: marks.size === 0,
+    };
+  });
+}
+
+// =============================================================================
+
+function usageOf(completion) {
+  return {
+    model: completion.model,
+    tokensIn: completion.tokensIn,
+    tokensOut: completion.tokensOut,
+  };
+}
+
+function finish({ answer, citations, answered, reason, usage, trace, startedAt }) {
+  return { answer, citations, answered, reason, usage, trace, latencyMs: Date.now() - startedAt };
+}
+
+/**
+ * The agent's published prompt configuration, or a usable default.
+ *
+ * Phase 19 builds the editor for this. Until then — and for any agent whose
+ * owner has not configured one — a default keeps the agent answering rather
+ * than failing, because an agent that cannot answer until somebody writes a
+ * persona is an agent that looks broken on day one.
+ */
+export async function loadPromptConfig(tenantId, agentId) {
+  const config = await runAsSystem('load a prompt config', () =>
+    prisma.systemPromptConfig.findFirst({
+      where: { tenantId, agentId, isPublished: true },
+      orderBy: { version: 'desc' },
+    }),
+  );
+
+  if (config) return config;
+
+  return {
+    personaName: null,
+    tone: null,
+    systemPrompt:
+      'You are a support assistant for this company. Answer questions from the company’s own ' +
+      'documentation, accurately and briefly.',
+    fallbackMessage: "I'm not sure about that yet — let me connect you with the team.",
+    restrictedTopics: [],
+    temperature: 0.2,
+    maxTokens: 1024,
+    topK: env.RAG_TOP_K,
+    scoreThreshold: env.RAG_MIN_SCORE,
+    isDefault: true,
+  };
+}
+
+/** Whether this deployment can answer at all. */
+export function agentCapability() {
+  return llmCapability();
+}

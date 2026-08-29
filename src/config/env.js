@@ -171,6 +171,13 @@ const schema = z.object({
   LLM_TEMPERATURE: z.coerce.number().min(0).max(2).default(0.4),
   LLM_MAX_TOKENS: z.coerce.number().int().positive().default(2048),
   LLM_FIRST_TOKEN_TIMEOUT_MS: z.coerce.number().int().positive().default(15_000),
+  /// Per model in the failover chain, not for the request as a whole. The
+  /// chain deliberately ends in a slow last resort — measured at 42s — so one
+  /// shared timeout would be either too tight for it or far too loose for the
+  /// fast models ahead of it.
+  LLM_TIMEOUT_MS: z.coerce.number().int().positive().default(60_000),
+  /// What a customer's end user is willing to wait, across the whole chain.
+  LLM_REQUEST_BUDGET_MS: z.coerce.number().int().positive().default(45_000),
   LLM_DISABLE_THINKING: bool('true'),
   /// Failover chain, highest priority first. Collected into `env.llmModels`.
   LLM_1_MODEL: z.string().optional(),

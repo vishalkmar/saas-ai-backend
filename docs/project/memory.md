@@ -350,3 +350,36 @@ sending IP is authorised at app.brevo.com/security/authorised_ips.
 **Refresh must be single-flight on the client.** Refresh tokens rotate, so two concurrent refreshes
 mean the second presents an already-exchanged token — which the backend correctly treats as theft
 and punishes by killing the session. The api-client serialises them.
+
+**A model provider retires models constantly.** Four of five configured chat models were `410 Gone`
+by Phase 18, and the embedding model died the phase before. Probe every model before building on it,
+treat `410` as permanent (retire it for the process — retrying adds a full timeout to every answer),
+and record the date and verdict in `.env` next to the chain.
+
+**Never trust a model's citation markers.** Parse `[n]`, validate against the passage list, drop
+anything out of range. A citation to a document that was never retrieved is what makes a wrong
+answer believable — worse than no citation at all.
+
+**Grounding rules go after the customer's persona in the system prompt**, never before. The last
+instruction wins, and the persona is text a customer can write anything into.
+
+**Check a restricted topic on the question, not only on the answer.** A model that correctly refuses
+still says "I can't discuss competitor pricing", which confirms the topic — and checking up front
+saves a retrieval and a generation on a question that was always going to be blocked.
+
+**Retrieval finding nothing must skip the model entirely.** Asking a model to answer from an empty
+context costs money and produces exactly the invention the score threshold exists to prevent.
+
+**Conversation memory is a replay window, never a summary.** A summary is the model's own paraphrase
+in the context, and the agent will quote it as if it were sourced.
+
+**The bag-of-words embedding fake has no semantics.** Tests using it must word questions from the
+passages' own vocabulary; a correct paraphrase scores zero and looks like a retrieval bug. Retrieval
+*quality* is measured against the live model and recorded in `docs/rag-architecture.md`.
+
+**Express 4 has no `req.signal`** — that is Express 5. Passing it reads as wired-up cancellation
+while always being `undefined`.
+
+**`tests/setup.js` blanks credentials but not model names.** The developer's own `.env` chain leaks
+into the suite, so a test asserting on the chain must set `LLM_*_MODEL` itself or it passes or fails
+depending on whose machine ran it.
