@@ -1,5 +1,5 @@
 import request from 'supertest';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createApp } from '../../src/app.js';
 import { classifyUpload } from '../../src/config/upload-types.js';
@@ -14,7 +14,18 @@ import { storageUsage } from '../../src/services/upload.service.js';
 // pipeline the application actually runs, rather than whichever stages another
 // test file happened to load into the worker first.
 import '../../src/services/parsing.service.js';
+import '../../src/services/embedding.service.js';
 import { makePdf } from '../helpers/fixtures.js';
+
+/*
+ * The pipeline's last stage is EMBEDDING, so a document is not finished until
+ * it has vectors. Provider credentials are blanked for the whole suite, so the
+ * provider is replaced rather than removed — see tests/helpers/fake-embeddings.js.
+ */
+vi.mock('../../src/lib/embeddings.js', async () => {
+  const { fakeEmbeddingModule } = await import('../helpers/fake-embeddings.js');
+  return fakeEmbeddingModule();
+});
 
 /**
  * Phase 13, module 13.10 — upload → queued → processed.
@@ -260,15 +271,15 @@ describe('the happy path: upload, queue, process', () => {
 
     /*
      * The pipeline walks as far as there are registered stages and then says
-     * where it stopped. Phase 13 registered SCANNING, Phase 14 added PARSING
-     * and CHUNKING, so a document now waits at EMBEDDING — which Phase 17 owns.
+     * where it stopped. That boundary moved with every phase — SCANNING in 13,
+     * PARSING and CHUNKING in 14, EMBEDDING in 17 — and has now reached the
+     * end, so a finished document rests at INDEXED with nothing pending.
      *
-     * Asserting the boundary rather than a fixed status is the point: what
-     * matters is that a row never sits in a stage nothing will ever move, and
-     * that the message names what is missing.
+     * A resting status with a message about something not being enabled is the
+     * shape of an unfinished pipeline; here there is nothing left to name.
      */
-    expect(source.status).toBe('EMBEDDING');
-    expect(source.statusMessage).toMatch(/not enabled on this deployment yet/i);
+    expect(source.status).toBe('INDEXED');
+    expect(source.statusMessage).toBeNull();
     expect(source.metadata.scan).toMatchObject({ engine: 'builtin' });
     // And it really was read, not merely moved along.
     expect(source.chunkCount).toBeGreaterThan(0);

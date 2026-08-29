@@ -163,8 +163,9 @@ export async function assertPublicUrl(value) {
     throw new ValidationError({ url: String(value) }, 'That address could not be found.');
   }
 
-  if (addresses.length === 0)
+  if (addresses.length === 0) {
     throw new ValidationError({ url: String(value) }, 'That address could not be found.');
+  }
 
   /*
    * *Every* answer must be public, not merely the first.

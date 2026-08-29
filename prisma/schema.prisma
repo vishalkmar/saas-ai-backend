@@ -990,6 +990,14 @@ model Agent {
   usageRecords    UsageRecord[]
   reports         Report[]
 
+  /// Which embedding version this agent's retrieval reads (Phase 17).
+  ///
+  /// The pointer that makes re-embedding safe: a new version is written while
+  /// this still names the old one, and flipping it is a single atomic update.
+  /// Per agent rather than global so a model migration can proceed one agent at
+  /// a time — a fleet-wide flip would need every vector rewritten first.
+  embeddingVersion Int @default(1) @map("embedding_version")
+
   @@unique([tenantId, slug])
   @@index([tenantId, deletedAt])
   @@map("agents")
@@ -1166,10 +1174,56 @@ model KnowledgeChunk {
   agent      Agent      @relation(fields: [agentId], references: [id], onDelete: Cascade)
   dataSource DataSource @relation(fields: [dataSourceId], references: [id], onDelete: Cascade)
 
+  embeddings ChunkEmbedding[]
+
   @@unique([dataSourceId, chunkIndex, embeddingVersion])
   @@index([tenantId, agentId])
   @@index([namespace])
   @@map("knowledge_chunks")
+}
+
+/// One chunk's vector, under one embedding version (Phase 17).
+///
+/// ## Why the vector is not a column on KnowledgeChunk
+///
+/// **Re-embedding must not disturb what is being searched.** Switching models —
+/// or recovering from a model reaching end of life, which is exactly how this
+/// phase began — means producing a second vector for every chunk. With the
+/// vector on the chunk row that is either an in-place overwrite (the index is
+/// wrong for as long as the run takes, which is hours) or a duplicate of every
+/// chunk row including its text.
+///
+/// Here the new version is written alongside the old, nothing reads it, and one
+/// `UPDATE agents SET embedding_version = n + 1` makes it live. The old version
+/// is deleted afterwards, at leisure.
+///
+/// It also keeps 8KB per row out of the table every listing screen reads.
+///
+/// ## The vector column is `Unsupported`
+///
+/// Prisma has no `vector` type. The column is declared here so migrations and
+/// cascades are managed normally, and every read or write of it goes through
+/// raw SQL in `src/lib/vector-store.js` — which is the only place that knows
+/// the type exists.
+model ChunkEmbedding {
+  chunkId String @map("chunk_id") @db.Uuid
+  version Int
+
+  /// Recorded per row, not assumed from configuration. A vector is only
+  /// comparable with others from the same model, and "which model produced
+  /// this" is unanswerable later if it is not written down here.
+  model      String
+  dimensions Int
+
+  embedding Unsupported("vector(2048)")
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  chunk KnowledgeChunk @relation(fields: [chunkId], references: [id], onDelete: Cascade)
+
+  @@id([chunkId, version])
+  @@index([version])
+  @@map("chunk_embeddings")
 }
 
 // =============================================================================

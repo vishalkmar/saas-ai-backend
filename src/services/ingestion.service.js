@@ -66,6 +66,7 @@ const STAGE_WAITING_MESSAGE = {
   PARSING: 'Scanned and safe. Text extraction is not enabled on this deployment yet.',
   CHUNKING: 'Parsed. Splitting into passages is not enabled on this deployment yet.',
   EMBEDDING: 'Split into passages. Indexing is not enabled on this deployment yet.',
+  INDEXED: null,
 };
 
 // =============================================================================
@@ -265,11 +266,17 @@ async function walkStages(job) {
   /*
    * Out of handlers. Say so on the row rather than leaving the customer
    * watching a status that will never change on its own.
+   *
+   * `hasOwn`, not `??`: `INDEXED` maps to `null` on purpose — it is the end of
+   * the pipeline, not a stage waiting for somebody to build it — and `null ??
+   * fallback` would put "Waiting for the next stage" on every finished
+   * document. The distinction is between "no message needed" and "a stage
+   * nobody has registered".
    */
   const finalStage = position.stage ?? 'INDEXED';
-  const message = position.stage
-    ? (STAGE_WAITING_MESSAGE[position.stage] ?? 'Waiting for the next stage.')
-    : null;
+  const message = Object.hasOwn(STAGE_WAITING_MESSAGE, finalStage)
+    ? STAGE_WAITING_MESSAGE[finalStage]
+    : 'Waiting for the next stage.';
 
   await setDataSourceStatus(position.dataSource.id, finalStage, message);
 

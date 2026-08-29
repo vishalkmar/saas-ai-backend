@@ -241,10 +241,13 @@ Nothing above blocks Phase 3.
   need `STT_*` set, and video also needs ffmpeg.
 - **Phase 16 — AI Training Studio: webpage & HTML ingestion:** ✅ complete. See
   `phase-16-web-ingestion.md`. Every `DataSourceType` now has a way in.
-- **Phase 17 — RAG Core: chunking, embeddings & vector database:** ⬜ next. Chunks are already
-  written with their namespace (`t_<tenantId>:a_<agentId>`) and no vector; the pipeline rests at
-  `EMBEDDING`, which is the stage Phase 17 registers.
-- Test suite: **697 backend + 36 frontend**, all green. Lint clean both sides. Frontend builds.
+- **Phase 17 — RAG Core: chunking, embeddings & vector database:** ✅ complete. See
+  `phase-17-rag-core.md` and `docs/rag-architecture.md`. The ingestion pipeline now runs to
+  `INDEXED`; there are no unregistered stages left.
+- **Phase 18 — RAG Core: LangChain / LangGraph orchestration:** ⬜ next. `retrieve()` in
+  `src/services/retrieval.service.js` is what it builds a prompt from, and `citationFor()` is the
+  string the model's citation and the screen's citation must both use.
+- Test suite: **721 backend + 36 frontend**, all green. Lint clean both sides. Frontend builds.
 - Two independent git repos: `backend/` and `frontend/`. Nothing deployed.
 
 ### Gotchas to remember
@@ -304,6 +307,21 @@ duration cap that looked fine in the schema.
 worth showing come from below the parsers — "install ffmpeg", "set STT_BASE_URL" — so those layers
 wrap theirs in `exposeMessage()` (`src/parsers/parse-error.js`). Without it an operator is sent to
 inspect a file when the problem is in the deployment's configuration.
+
+**Passages and queries are embedded differently — cosine 0.84 for the same text.** `embedMany`
+and `embedOne` require `inputType` and refuse to default, because getting it wrong throws nothing
+and only shows up as answers that are quietly worse.
+
+**An embedding model is not permanent.** Phase 17 opened by finding the configured one had reached
+end of life three days earlier (`410 Gone`). Vectors from two models are not comparable, so
+`Agent.embeddingVersion` exists: a new version is written alongside the old and made live by one
+`UPDATE`. `EMBED_DIM` must match both the model and the `vector(2048)` column; it is asserted at
+boot.
+
+**pgvector cannot index a `vector` column above 2000 dimensions.** This model is 2048, so the
+index is on a `halfvec` cast — and the query's `ORDER BY` must match that expression _exactly_ or
+Postgres silently sequential-scans instead. Filtered searches also need
+`hnsw.iterative_scan`, or a small namespace can have every candidate discarded.
 
 **A URL a customer supplied must never be fetched without `src/lib/url-guard.js`.** Hostname
 strings prove nothing — DNS is resolved, every answer is checked, every redirect hop is

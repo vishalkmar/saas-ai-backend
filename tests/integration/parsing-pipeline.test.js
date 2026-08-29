@@ -1,5 +1,5 @@
 import request from 'supertest';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createApp } from '../../src/app.js';
 import { hashPassword } from '../../src/lib/crypto.js';
@@ -7,7 +7,18 @@ import { prisma } from '../../src/lib/prisma.js';
 import { runAsSystem } from '../../src/lib/tenant-scope.js';
 import { runIngestionJob } from '../../src/services/ingestion.service.js';
 import '../../src/services/parsing.service.js';
+import '../../src/services/embedding.service.js';
 import { makeDocx, makePdf, makeXlsx } from '../helpers/fixtures.js';
+
+/*
+ * The pipeline's last stage is EMBEDDING, so a document is not finished until
+ * it has vectors. Provider credentials are blanked for the whole suite, so the
+ * provider is replaced rather than removed — see tests/helpers/fake-embeddings.js.
+ */
+vi.mock('../../src/lib/embeddings.js', async () => {
+  const { fakeEmbeddingModule } = await import('../helpers/fake-embeddings.js');
+  return fakeEmbeddingModule();
+});
 
 /**
  * Phase 14 — a real file, uploaded, becoming passages in the database.
@@ -199,8 +210,8 @@ describe('a document becomes passages', () => {
       prisma.dataSource.findUnique({ where: { id: dataSourceId } }),
     );
 
-    // Stops at the boundary of what is built, and says so on the row.
-    expect(source.status).toBe('EMBEDDING');
+    // The pipeline runs to the end now that Phase 17 registered EMBEDDING.
+    expect(source.status).toBe('INDEXED');
     expect(source.chunkCount).toBeGreaterThan(0);
     expect(source.tokenCount).toBeGreaterThan(0);
     expect(source.metadata.parsed.title).toBe('Refund Policy');

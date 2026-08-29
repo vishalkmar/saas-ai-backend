@@ -254,16 +254,16 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done · `[!]` blocked (r
 
 ## Phase 17 — RAG Core: Chunking, Embeddings & Vector Database
 
-- [ ] 17.01 Provision vector DB with per-tenant namespace strategy
-- [ ] 17.02 Embedding generation service (batched, retry-safe)
-- [ ] 17.03 Chunk metadata schema (source, tags, page/section, tenant_id, agent_id)
-- [ ] 17.04 Re-embedding/versioning without corrupting the live index
-- [ ] 17.05 Similarity search with configurable top-k + score threshold
-- [ ] 17.06 Hybrid search (keyword + vector)
-- [ ] 17.07 Vector deletion when a DataSource is removed
-- [ ] 17.08 Tests verifying strict tenant/agent isolation in retrieval
-- [ ] 17.09 Load-test vector search latency
-- [ ] 17.10 `docs/rag-architecture.md`
+- [x] 17.01 Provision vector DB with per-tenant namespace strategy — _pgvector in the app database_
+- [x] 17.02 Embedding generation service (batched, retry-safe)
+- [x] 17.03 Chunk metadata schema (source, tags, page/section, tenant_id, agent_id)
+- [x] 17.04 Re-embedding/versioning without corrupting the live index
+- [x] 17.05 Similarity search with configurable top-k + score threshold
+- [x] 17.06 Hybrid search (keyword + vector)
+- [x] 17.07 Vector deletion when a DataSource is removed
+- [x] 17.08 Tests verifying strict tenant/agent isolation in retrieval
+- [x] 17.09 Load-test vector search latency — _measured; figures in `docs/rag-architecture.md`_
+- [x] 17.10 `docs/rag-architecture.md`
 
 ## Phase 18 — RAG Core: LangChain / LangGraph Orchestration
 

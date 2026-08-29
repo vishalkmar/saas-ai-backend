@@ -23,7 +23,9 @@ import {
   crawlSiteSchema,
   htmlSnippetSchema,
   prepareUploadSchema,
+  agentIdParam,
   refreshScheduleSchema,
+  retrieveSchema,
   reviseTranscriptSchema,
 } from '../schemas/upload.schemas.js';
 import { addHtmlSnippet, addWebsite, recrawlNow, setRefreshInterval } from '../services/crawl.service.js';
@@ -33,7 +35,9 @@ import {
   queueIngestion,
   retryIngestion,
 } from '../services/ingestion.service.js';
+import { indexStatus, reembedAgent } from '../services/embedding.service.js';
 import { getParsedDocument, listChunks, reviseTranscript } from '../services/parsing.service.js';
+import { retrieve } from '../services/retrieval.service.js';
 import { getTenantOverview, searchWorkspace } from '../services/tenant-overview.service.js';
 import {
   changeRole,
@@ -249,6 +253,48 @@ router.post(
   asyncHandler(async (req, res) => {
     const data = await completeUpload(req.auth.tenantId, req.params.id);
     res.json({ data });
+  }),
+);
+
+// --- retrieval (Phase 17) -----------------------------------------------------
+
+/**
+ * Ask the knowledge base a question.
+ *
+ * This is what Phase 18 will call to build a prompt, and what the playground
+ * calls to show a customer what their agent can actually find. Exposing it
+ * directly matters: "the agent gave a bad answer" is unanswerable without
+ * seeing which passages it was given, and this is that view.
+ */
+router.post(
+  '/retrieve',
+  validate({ body: retrieveSchema }),
+  asyncHandler(async (req, res) => {
+    res.json({ data: await retrieve({ tenantId: req.auth.tenantId, ...req.body }) });
+  }),
+);
+
+/** Which version is live, how much is searchable, and what is still waiting. */
+router.get(
+  '/agents/:id/index',
+  validate({ params: agentIdParam }),
+  asyncHandler(async (req, res) => {
+    res.json({ data: await indexStatus(req.auth.tenantId, req.params.id) });
+  }),
+);
+
+/**
+ * Re-embed everything and make the new version live (module 17.04).
+ *
+ * Owner-only, and rightly so: it costs money per passage, takes as long as the
+ * agent is large, and changes what every future answer is grounded in.
+ */
+router.post(
+  '/agents/:id/reindex',
+  ownerOnly,
+  validate({ params: agentIdParam }),
+  asyncHandler(async (req, res) => {
+    res.json({ data: await reembedAgent(req.auth.tenantId, req.params.id) });
   }),
 );
 

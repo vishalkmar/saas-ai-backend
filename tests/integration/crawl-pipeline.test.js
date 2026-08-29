@@ -12,6 +12,17 @@ import { runAsSystem } from '../../src/lib/tenant-scope.js';
 import { runCrawlRefresh, nextRefreshFrom } from '../../src/services/crawl.service.js';
 import { runIngestionJob } from '../../src/services/ingestion.service.js';
 import '../../src/services/parsing.service.js';
+import '../../src/services/embedding.service.js';
+
+/*
+ * The pipeline's last stage is EMBEDDING, so a document is not finished until
+ * it has vectors. Provider credentials are blanked for the whole suite, so the
+ * provider is replaced rather than removed — see tests/helpers/fake-embeddings.js.
+ */
+vi.mock('../../src/lib/embeddings.js', async () => {
+  const { fakeEmbeddingModule } = await import('../helpers/fake-embeddings.js');
+  return fakeEmbeddingModule();
+});
 
 /**
  * Phase 16 — crawling, against a real HTTP server.
@@ -214,7 +225,9 @@ describe('crawling one page', () => {
     expect(outcome.outcome).toBe('succeeded');
 
     const source = await readSource(dataSourceId);
-    expect(source.status).toBe('EMBEDDING');
+    // The end of the pipeline. Phases 13–16 each moved this forward; Phase 17
+    // registered the last stage, so INDEXED is now where a finished source rests.
+    expect(source.status).toBe('INDEXED');
     expect(source.metadata.parsed.pageCount ?? source.metadata.parsed.blockCount).toBeGreaterThan(0);
 
     const chunks = await readChunks(dataSourceId);

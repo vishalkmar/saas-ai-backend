@@ -186,7 +186,22 @@ const schema = z.object({
   EMBED_MODEL: z.string().default('nvidia/nv-embedqa-e5-v5'),
   /// Must match the model's output dimension — a mismatch only shows up as
   /// nonsense retrieval results, so it is asserted at startup in Phase 17.
-  EMBED_DIM: z.coerce.number().int().positive().default(1024),
+  EMBED_DIM: z.coerce.number().int().positive().default(2048),
+  EMBED_TIMEOUT_MS: z.coerce.number().int().positive().default(60_000),
+
+  // --- Phase 17: retrieval ---------------------------------------------------
+  /// How many passages a search returns by default.
+  RAG_TOP_K: z.coerce.number().int().min(1).max(50).default(6),
+  /// Below this cosine similarity a passage is not returned at all. A wrong
+  /// answer with a citation is worse than "I don't know" — see
+  /// docs/rag-architecture.md.
+  RAG_MIN_SCORE: z.coerce.number().min(0).max(1).default(0.35),
+  /// How many candidates the vector and keyword halves each fetch before they
+  /// are fused. More candidates means better recall and a slower query.
+  RAG_CANDIDATES: z.coerce.number().int().min(10).max(500).default(60),
+  /// HNSW search breadth. Raised above pgvector's default of 40 because every
+  /// query here is filtered by namespace, which discards candidates.
+  RAG_EF_SEARCH: z.coerce.number().int().min(10).max(1000).default(120),
   VECTOR_DB_URL: z.string().optional(),
   VECTOR_DB_API_KEY: z.string().optional(),
 

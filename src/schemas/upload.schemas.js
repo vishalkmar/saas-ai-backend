@@ -134,3 +134,24 @@ export const reviseTranscriptSchema = z
 
 /** Exposed so the dashboard's file picker and this validator cannot disagree. */
 export const uploadTypeEnum = z.enum(UPLOAD_TYPES.map((entry) => entry.type));
+
+/**
+ * Asking the knowledge base a question (module 17.05).
+ *
+ * `mode` is exposed because the two halves fail differently and somebody
+ * debugging "why did it not find this" needs to be able to isolate one.
+ */
+export const retrieveSchema = z
+  .object({
+    agentId: uuid,
+    query: z.string().trim().min(2).max(2000),
+    topK: z.coerce.number().int().min(1).max(20).optional(),
+    /// `0` is meaningful — "show me everything, however weak" — so it is
+    /// allowed rather than treated as unset.
+    minScore: z.coerce.number().min(0).max(1).optional(),
+    mode: z.enum(['hybrid', 'vector', 'keyword']).default('hybrid'),
+    dataSourceIds: z.array(uuid).max(50).optional(),
+  })
+  .strict();
+
+export const agentIdParam = z.object({ id: uuid }).strict();

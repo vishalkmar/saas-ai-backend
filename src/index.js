@@ -12,6 +12,7 @@ import { startScheduler, stopScheduler } from './lib/scheduler.js';
 // being imported, so the worker started below has something to run.
 import './services/ingestion.service.js';
 import './services/parsing.service.js';
+import './services/embedding.service.js';
 
 const SHUTDOWN_TIMEOUT_MS = 15_000;
 

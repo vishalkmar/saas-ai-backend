@@ -6,6 +6,16 @@ import { prisma } from '../../src/lib/prisma.js';
 import { runAsSystem } from '../../src/lib/tenant-scope.js';
 import { makeTextPng } from '../helpers/text-image.js';
 
+/*
+ * The pipeline's last stage is EMBEDDING, so a document is not finished until
+ * it has vectors. Provider credentials are blanked for the whole suite, so the
+ * provider is replaced rather than removed — see tests/helpers/fake-embeddings.js.
+ */
+vi.mock('../../src/lib/embeddings.js', async () => {
+  const { fakeEmbeddingModule } = await import('../helpers/fake-embeddings.js');
+  return fakeEmbeddingModule();
+});
+
 /**
  * Phase 15 — media through the whole pipeline.
  *
@@ -69,6 +79,7 @@ vi.mock('../../src/lib/media/ffmpeg.js', () => ({
 const { createApp } = await import('../../src/app.js');
 const { runIngestionJob } = await import('../../src/services/ingestion.service.js');
 await import('../../src/services/parsing.service.js');
+await import('../../src/services/embedding.service.js');
 const { stopOcr } = await import('../../src/lib/media/ocr.js');
 
 const app = createApp();
@@ -232,7 +243,7 @@ describe('an image through the pipeline', () => {
     const source = await runAsSystem('read source', () =>
       prisma.dataSource.findUnique({ where: { id: dataSourceId } }),
     );
-    expect(source.status).toBe('EMBEDDING');
+    expect(source.status).toBe('INDEXED');
     expect(source.chunkCount).toBeGreaterThan(0);
 
     const chunks = await runAsSystem('read chunks', () =>
