@@ -300,15 +300,19 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done · `[!]` blocked (r
 
 ## Phase 20 — Chat Engine & Playground
 
-- [ ] 20.01 Core `/v1/chat` endpoint (retrieval + persona + model call)
-- [ ] 20.02 Conversation/Message persistence for every channel
-- [ ] 20.03 Streaming response support (SSE)
-- [ ] 20.04 Playground chat mode against draft agent version
-- [ ] 20.05 Playground call-mode simulation UI
-- [ ] 20.06 Publish/Rollback mechanism (live vs draft agent version)
-- [ ] 20.07 Conversation rating/feedback capture
-- [ ] 20.08 Tests for chat correctness + streaming
-- [ ] 20.09 Load-test concurrent conversations
+- [x] 20.01 Core chat endpoint — `POST /v1/tenant/chat` and `/chat/stream`
+- [x] 20.02 Conversation/Message persistence for every channel — `conversation.service.js`
+- [x] 20.03 Streaming response support (SSE) — `lib/sse.js`, `completeStream`, `answerQuestionStream`
+- [x] 20.04 Playground chat mode against the draft persona — `useDraft`
+- [x] 20.05 Playground call-mode simulation — Web Speech where available, typing everywhere
+- [x] 20.06 Publish/Rollback — delivered in Phase 19 (immutable versions, one live pointer)
+- [x] 20.07 Conversation rating/feedback capture — per message and per conversation
+- [x] 20.08 Tests for chat correctness + streaming — 31 integration, 9 streaming unit, 20 frontend
+- [x] 20.09 Concurrent conversations — eight simultaneous, streamed and not
+
+> The guardrail hold-back is the piece worth knowing about: nothing is released until it has been
+> checked as part of a longer buffer, so a restricted topic never reaches the wire at all. There is
+> no retraction event to trust. See `docs/project/phase-20-chat.md`.
 
 ## Phase 21 — Voice / Call Agent Engine
 

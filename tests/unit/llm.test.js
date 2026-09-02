@@ -30,8 +30,15 @@ process.env.LLM_4_MODEL = '';
 process.env.LLM_5_MODEL = '';
 process.env.LLM_TIMEOUT_MS = '2000';
 
-const { complete, modelChain, llmCapability, chainStartForPlan, stripThinking, clearRetiredModels } =
-  await import('../../src/lib/llm.js');
+const {
+  complete,
+  completeStream,
+  modelChain,
+  llmCapability,
+  chainStartForPlan,
+  stripThinking,
+  clearRetiredModels,
+} = await import('../../src/lib/llm.js');
 
 /** A provider reply in the shape the OpenAI-compatible API actually returns. */
 const ok = (content, { model = 'first/model', tokensIn = 10, tokensOut = 4 } = {}) => ({
@@ -221,5 +228,164 @@ describe('reasoning that leaks into the answer', () => {
   it('leaves an ordinary answer alone', () => {
     const answer = 'You can return damaged goods at any time [1].';
     expect(stripThinking(answer)).toBe(answer);
+  });
+});
+
+// =============================================================================
+//  Streaming (module 20.03)
+// =============================================================================
+
+const DONE_FRAME = 'data: [DONE]\n\n';
+
+/**
+ * A streaming provider response.
+ *
+ * `frames` are written to the body exactly as given, so a test can split one
+ * JSON object across two chunks — which is what a real network does, and what a
+ * per-chunk parser gets wrong.
+ */
+const streamOf = (frames, { status = 200 } = {}) => ({
+  ok: status < 400,
+  status,
+  text: async () => 'stream error',
+  body: (async function* body() {
+    const encoder = new TextEncoder();
+    for (const frame of frames) yield encoder.encode(frame);
+  })(),
+});
+
+const sseFrame = (content) =>
+  `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`;
+
+/** Drain a stream into the deltas it produced. */
+async function drain(generator) {
+  const deltas = [];
+  let done = null;
+
+  for await (const event of generator) {
+    if (event.done) done = event;
+    else if (event.delta) deltas.push(event.delta);
+  }
+
+  return { deltas, text: deltas.join(''), done };
+}
+
+const askStream = () => completeStream({ messages: [{ role: 'user', content: 'hello' }] });
+
+describe('streaming', () => {
+  it('yields each delta as it arrives', async () => {
+    fetchMock.mockResolvedValueOnce(
+      streamOf([sseFrame('Refunds '), sseFrame('take '), sseFrame('thirty days.'), DONE_FRAME]),
+    );
+
+    const { deltas, text } = await drain(askStream());
+
+    expect(deltas).toEqual(['Refunds ', 'take ', 'thirty days.']);
+    expect(text).toBe('Refunds take thirty days.');
+  });
+
+  it('reassembles a frame split across two network chunks', async () => {
+    /*
+     * The bug this catches: parsing each chunk as it arrives. That works in
+     * testing, where a small response arrives whole, and corrupts under load,
+     * where a JSON object is cut in half at an arbitrary byte.
+     */
+    const frame = sseFrame('Refunds take thirty days.');
+    const cut = Math.floor(frame.length / 2);
+
+    fetchMock.mockResolvedValueOnce(streamOf([frame.slice(0, cut), frame.slice(cut)]));
+
+    expect((await drain(askStream())).text).toBe('Refunds take thirty days.');
+  });
+
+  it('carries usage from the final frame', async () => {
+    const usageFrame = `data: ${JSON.stringify({
+      choices: [],
+      usage: { prompt_tokens: 40, completion_tokens: 7 },
+    })}\n\n`;
+
+    fetchMock.mockResolvedValueOnce(streamOf([sseFrame('Fine.'), usageFrame, DONE_FRAME]));
+
+    const { done } = await drain(askStream());
+    expect(done).toMatchObject({ tokensIn: 40, tokensOut: 7 });
+  });
+
+  it('skips a malformed frame rather than losing the answer', async () => {
+    fetchMock.mockResolvedValueOnce(
+      streamOf([sseFrame('Refunds '), 'data: {not json\n\n', sseFrame('take thirty days.')]),
+    );
+
+    // One bad frame is the provider's problem; discarding an answer that is
+    // otherwise arriving fine would make it the customer's.
+    expect((await drain(askStream())).text).toBe('Refunds take thirty days.');
+  });
+
+  it('asks the provider to stream', async () => {
+    fetchMock.mockResolvedValueOnce(streamOf([sseFrame('Fine.')]));
+    await drain(askStream());
+
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(body.stream).toBe(true);
+    expect(fetchMock.mock.calls[0][1].headers.accept).toBe('text/event-stream');
+  });
+
+  it('fails over before the first token', async () => {
+    fetchMock
+      .mockResolvedValueOnce(streamOf([], { status: 500 }))
+      .mockResolvedValueOnce(streamOf([sseFrame('the second model')]));
+
+    expect((await drain(askStream())).text).toBe('the second model');
+  });
+
+  it('treats a stream that says nothing as a failure', async () => {
+    fetchMock
+      .mockResolvedValueOnce(streamOf([DONE_FRAME]))
+      .mockResolvedValueOnce(streamOf([sseFrame('a real answer')]));
+
+    // A 200 with no content is the streaming form of an empty answer, and a
+    // blank reply is worse than moving on to the next model.
+    expect((await drain(askStream())).text).toBe('a real answer');
+  });
+
+  it('does not fail over after tokens have been sent', async () => {
+    /*
+     * Splicing a second model's answer onto a half-finished first one produces
+     * a reply that contradicts itself mid-sentence — worse than an honest
+     * failure, because it still looks like an answer.
+     */
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      body: (async function* body() {
+        yield new TextEncoder().encode(sseFrame('Refunds take'));
+        throw new Error('the connection dropped');
+      })(),
+    });
+
+    const seen = [];
+    await expect(
+      (async () => {
+        for await (const event of askStream()) if (event.delta) seen.push(event.delta);
+      })(),
+    ).rejects.toThrow();
+
+    expect(seen).toEqual(['Refunds take']);
+    // The second model was never asked.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('retires a model that streams a 410', async () => {
+    fetchMock
+      .mockResolvedValueOnce(streamOf([], { status: 410 }))
+      .mockResolvedValueOnce(streamOf([sseFrame('from the second')]));
+
+    await drain(askStream());
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    fetchMock.mockResolvedValueOnce(streamOf([sseFrame('again')]));
+    await drain(askStream());
+
+    // Three, not four: the retired model was not asked again.
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 });

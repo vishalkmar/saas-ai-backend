@@ -3,9 +3,18 @@ import express, { Router } from 'express';
 import { env } from '../config/env.js';
 import { uploadCatalog } from '../config/upload-types.js';
 import { asyncHandler } from '../lib/async-handler.js';
+import { NotFoundError } from '../lib/errors.js';
+import { prisma } from '../lib/prisma.js';
 import { identify, requireTenantUser } from '../middleware/authenticate.middleware.js';
 import { requireTenantRole } from '../middleware/authorize.middleware.js';
 import { validate } from '../middleware/validate.middleware.js';
+import { openEventStream, sendStreamError } from '../lib/sse.js';
+import {
+  chatSchema,
+  conversationRatingSchema,
+  messageFeedbackSchema,
+  messageIdParam,
+} from '../schemas/chat.schemas.js';
 import {
   changeRoleSchema,
   inviteMemberSchema,
@@ -45,11 +54,20 @@ import {
   retryIngestion,
 } from '../services/ingestion.service.js';
 import { agentCapability } from '../services/agent-graph.service.js';
-import { ask, getConversation, listConversations } from '../services/conversation.service.js';
+import {
+  ask,
+  askStream,
+  closeConversation,
+  getConversation,
+  listConversations,
+  rateConversation,
+  rateMessage,
+} from '../services/conversation.service.js';
 import { indexStatus, reembedAgent } from '../services/embedding.service.js';
 import { getParsedDocument, listChunks, reviseTranscript } from '../services/parsing.service.js';
 import {
   discardDraft,
+  draftPersona,
   getPromptWorkspace,
   listVersions,
   previewPrompt,
@@ -80,6 +98,17 @@ import {
 } from '../services/upload.service.js';
 
 const router = Router();
+
+/** 404 unless this agent belongs to this workspace. */
+async function requireOwnAgent(tenantId, agentId) {
+  const agent = await prisma.agent.findFirst({
+    where: { id: agentId, tenantId, deletedAt: null },
+    select: { id: true },
+  });
+
+  if (!agent) throw new NotFoundError('Agent');
+  return agent;
+}
 
 /**
  * A customer's own workspace (spec §6, "Tenant — Settings"; Phase 12).
@@ -378,6 +407,111 @@ router.post(
         run: req.body.run,
       }),
     });
+  }),
+);
+
+// =============================================================================
+//  Chat (Phase 20)
+// =============================================================================
+
+/**
+ * One turn, streamed (modules 20.01–20.04).
+ *
+ * A POST rather than the `EventSource` GET the SSE examples all use: the body
+ * carries a question of up to 4000 characters and a bearer token, and neither
+ * belongs in a URL that will be written to every access log between here and
+ * the browser.
+ *
+ * The response starts before the answer is known, so a failure after the first
+ * byte cannot be a 4xx or 5xx — it goes down the stream as an `error` event.
+ * That is the only channel left once a 200 has been sent.
+ */
+router.post(
+  '/chat/stream',
+  validate({ body: chatSchema }),
+  asyncHandler(async (req, res) => {
+    const { agentId, question, conversationId, useDraft, persist } = req.body;
+
+    /*
+     * Both resolved before the stream opens. Once a 200 has gone out there is
+     * no status code left to send, so anything that should be a 404 has to be
+     * discovered first — otherwise a client asking about an agent that is not
+     * theirs gets a successful response carrying an error event.
+     */
+    await requireOwnAgent(req.auth.tenantId, agentId);
+    const config = useDraft ? await draftPersona(req.auth.tenantId, agentId) : undefined;
+
+    const stream = openEventStream(req, res);
+
+    try {
+      for await (const event of askStream({
+        tenantId: req.auth.tenantId,
+        agentId,
+        question,
+        conversationId,
+        config,
+        persist,
+        channel: 'PLAYGROUND',
+        // The client's own disconnection: closing the tab stops the model.
+        signal: stream.signal,
+      })) {
+        // Stop pulling from the generator the moment nobody is listening.
+        if (!stream.send(event.type, event)) break;
+      }
+      stream.close();
+    } catch (error) {
+      sendStreamError(stream, error);
+    }
+  }),
+);
+
+/** The same turn, without streaming — for callers that just want the answer. */
+router.post(
+  '/chat',
+  validate({ body: chatSchema }),
+  asyncHandler(async (req, res) => {
+    const { agentId, question, conversationId, useDraft, persist } = req.body;
+
+    res.json({
+      data: await ask({
+        tenantId: req.auth.tenantId,
+        agentId,
+        question,
+        conversationId,
+        config: useDraft ? await draftPersona(req.auth.tenantId, agentId) : undefined,
+        persist,
+        channel: 'PLAYGROUND',
+      }),
+    });
+  }),
+);
+
+/** How a reader rates one answer (module 20.07). */
+router.post(
+  '/messages/:id/feedback',
+  validate({ params: messageIdParam, body: messageFeedbackSchema }),
+  asyncHandler(async (req, res) => {
+    res.json({
+      data: await rateMessage(req.auth.tenantId, req.params.id, req.body.feedback, req.body.comment),
+    });
+  }),
+);
+
+/** How a reader rates the whole visit (module 20.07). */
+router.post(
+  '/conversations/:id/rating',
+  validate({ params: conversationIdParam, body: conversationRatingSchema }),
+  asyncHandler(async (req, res) => {
+    res.json({ data: await rateConversation(req.auth.tenantId, req.params.id, req.body) });
+  }),
+);
+
+/** End a conversation, so its duration is a fact rather than "still open". */
+router.post(
+  '/conversations/:id/close',
+  validate({ params: conversationIdParam }),
+  asyncHandler(async (req, res) => {
+    res.json({ data: await closeConversation(req.auth.tenantId, req.params.id) });
   }),
 );
 

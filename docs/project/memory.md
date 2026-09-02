@@ -413,3 +413,43 @@ the scenario's own deltas. (`revenue.test.js` churn was fixed this way in Phase 
 `afterAll`, so tenants, plans and subscriptions pile up — hundreds of them — slowing every run and
 coupling any global-metric assertion to junk. Worth clearing periodically with
 `DATABASE_URL=$TEST_DATABASE_URL npx prisma db push --force-reset` when it gets bad.
+
+**Streaming plus guardrails: hold back, never retract.** Release nothing until it has been checked as
+part of a longer buffer, holding back as many characters as the longest restricted topic. A
+"discard that" event means the restricted text was already displayed and relies on the client
+honouring a retraction. Assert on the concatenation of deltas *sent*, not on the final answer — a
+broken hold-back still produces a correct final result.
+
+**Failover must stop once a token has been sent.** Splicing a second model's answer onto a
+half-finished first one reads as an answer and contradicts itself mid-sentence.
+
+**Parse SSE from a buffer, never per chunk.** A JSON frame gets cut in half at an arbitrary byte
+under load. Per-chunk parsing works in development and corrupts in production. Applies on both the
+server and the browser side.
+
+**Three headers decide whether streaming survives deployment:** `X-Accel-Buffering: no`,
+`Cache-Control: no-transform`, `Content-Encoding: identity` — plus a comment-line heartbeat, because
+a load balancer closes a connection with no bytes on it.
+
+**Once a 200 has been sent there is no status code left.** Anything that should be a 404 has to be
+resolved *before* the stream opens, or the client gets a successful response carrying an error event.
+
+**JSON-encode SSE data.** A raw newline inside a `data:` line ends the event early and splits one
+message into two malformed ones.
+
+**Validate ownership before writing, not only before answering.** `openConversation` created a row
+for another workspace's agent and only then failed — nothing leaked, but the row lied about who
+talked to whom.
+
+**`null` is not `undefined` for an optional Zod field.** `z.string().uuid().optional()` rejects
+`null`, so a client that sends an unset id as `null` gets a 422 on the first request only.
+
+**An async generator does not start until its first `next()`.** So
+`runWithContext(ctx, () => generator(...))` hands back a generator with the context already unwound,
+and every query inside runs unscoped. Iterate inside the context.
+
+**Guard `scrollIntoView` with `?.()`, not just `?.`** — it is missing from jsdom and some embedded
+webviews, and an auto-scroll that throws takes the whole component down.
+
+**Clean up in `afterEach` before asserting in it.** An assertion that throws first skips the cleanup
+below it, and the *next* test fails on stale data instead of on its own behaviour.

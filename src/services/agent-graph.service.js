@@ -6,7 +6,13 @@ import {
   REWRITE_SYSTEM,
 } from '../config/prompts.js';
 import { NotFoundError } from '../lib/errors.js';
-import { chainStartForPlan, complete, llmCapability } from '../lib/llm.js';
+import {
+  chainStartForPlan,
+  complete,
+  completeStream,
+  llmCapability,
+  stripThinking,
+} from '../lib/llm.js';
 import { createLogger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
@@ -435,7 +441,17 @@ function usageOf(completion) {
   };
 }
 
-function finish({ answer, citations, answered, reason, usage, trace, startedAt, renderedUserPrompt = null }) {
+function finish({
+  answer,
+  citations,
+  answered,
+  reason,
+  usage,
+  trace,
+  startedAt,
+  renderedUserPrompt = null,
+  replace = false,
+}) {
   return {
     answer,
     citations,
@@ -444,6 +460,9 @@ function finish({ answer, citations, answered, reason, usage, trace, startedAt, 
     usage,
     trace,
     renderedUserPrompt,
+    // Streaming only: tells the client to drop what it has already shown.
+    // Always false on the non-streaming path, where nothing has been shown.
+    replace,
     latencyMs: Date.now() - startedAt,
   };
 }
@@ -509,4 +528,301 @@ export function defaultPromptConfig() {
 /** Whether this deployment can answer at all. */
 export function agentCapability() {
   return llmCapability();
+}
+
+// =============================================================================
+//  Streaming (module 20.03)
+// =============================================================================
+
+/**
+ * How much text is held back before the first token is released.
+ *
+ * `NO_ANSWER` is nine characters, and models sometimes bold it or lead with
+ * whitespace. Twenty-four is comfortably past that, and it is the only text a
+ * reader ever waits for — after the probe, tokens flow.
+ */
+const REFUSAL_PROBE = 24;
+
+/**
+ * Answer a question, releasing text as it is produced (module 20.03).
+ *
+ * ## The problem streaming creates, and how it is solved here
+ *
+ * Phase 18's guardrails run on the finished answer. Streaming has no finished
+ * answer — by the time a restricted word appears, the words before it are
+ * already on somebody's screen. The usual fix is to send a "discard that"
+ * message and hope the client honours it, which means the restricted text *was*
+ * displayed, briefly, to the person it was being kept from. For a restriction
+ * that exists because saying the thing is a legal problem, "briefly" is not a
+ * defence.
+ *
+ * So nothing is emitted until it has been checked as part of a longer string:
+ *
+ * ```
+ *   accumulated:  "our margin on that line is th"
+ *   checked:      └────────── the whole buffer ──────────┘
+ *   emitted:      └──────────────────┘
+ *                                     └── held back, as long as the longest
+ *                                         topic, so a topic cannot be forming
+ *                                         across the edge
+ * ```
+ *
+ * Every character released has already passed the check as part of a buffer
+ * that extends beyond it. **Nothing restricted is ever sent**, and there is no
+ * retraction event to trust.
+ *
+ * With no restricted topics the hold-back is zero and text flows immediately. A
+ * customer who configures a restriction pays for it in a few characters of
+ * latency, which is the right person to charge.
+ *
+ * ## What it yields
+ *
+ * `{ type: 'meta' }` once, then `{ type: 'delta', text }` repeatedly, then
+ * `{ type: 'done', result }` carrying exactly what `answerQuestion` returns —
+ * so code that persists a turn does not care which of the two produced it.
+ *
+ * @param {object} params  as `answerQuestion`
+ */
+export async function* answerQuestionStream({
+  tenantId,
+  agentId,
+  question,
+  history = [],
+  config: override,
+  signal,
+}) {
+  const startedAt = Date.now();
+  const trace = [];
+  const step = (name, detail) => {
+    trace.push({ step: name, at: Date.now() - startedAt, ...detail });
+  };
+
+  const agent = await prisma.agent.findFirst({
+    where: { id: agentId, tenantId, deletedAt: null },
+    select: { id: true, name: true },
+  });
+  if (!agent) throw new NotFoundError('Agent');
+
+  const config = override ?? (await loadPromptConfig(tenantId, agentId));
+  const plan = await resolvePlanForTenant(tenantId);
+  const features = plan?.features ?? {};
+
+  const budget = AbortSignal.timeout(env.LLM_REQUEST_BUDGET_MS);
+  const deadline = signal ? AbortSignal.any([signal, budget]) : budget;
+  const startAt = chainStartForPlan(features);
+
+  const topics = config.restrictedTopics ?? [];
+
+  /** Every non-generating outcome is decided before a byte is sent. */
+  const bail = (reason) => ({
+    type: 'done',
+    result: finish({
+      answer: fallbackFor(config),
+      citations: [],
+      answered: false,
+      reason,
+      usage: { model: null, tokensIn: 0, tokensOut: 0 },
+      trace,
+      startedAt,
+    }),
+  });
+
+  // --- 0. the question -------------------------------------------------------
+
+  const onQuestion = checkRestrictedTopics(question, topics);
+  if (!onQuestion.allowed) {
+    step('guardrail', { blocked: true, on: 'question', topic: onQuestion.topic });
+    yield bail('restricted_topic');
+    return;
+  }
+
+  // --- 1–3. rewrite, retrieve, decide ---------------------------------------
+
+  const searchQuery = await rewriteForSearch({ question, history, deadline, startAt, step });
+
+  const { passages, took } = await retrieve({
+    tenantId,
+    agentId,
+    query: searchQuery,
+    topK: config.topK,
+    minScore: config.scoreThreshold,
+    mode: features.hybrid_search ? 'hybrid' : 'vector',
+  });
+
+  step('retrieve', {
+    query: searchQuery,
+    mode: features.hybrid_search ? 'hybrid' : 'vector',
+    found: passages.length,
+    bestScore: passages[0]?.similarity ?? null,
+    tookMs: took,
+  });
+
+  if (passages.length === 0) {
+    step('decide', { branch: 'fallback', why: 'no passages above the score threshold' });
+    yield bail('no_context');
+    return;
+  }
+
+  step('decide', { branch: 'generate', passages: passages.length });
+
+  // --- 4. generate, releasing only what is safe -----------------------------
+
+  const userPrompt = buildUserPrompt({ question, passages });
+
+  const messages = [
+    { role: 'system', content: buildSystemPrompt({ config, restrictedTopics: topics }) },
+    ...history.slice(-HISTORY_TURNS).map((turn) => ({
+      role: turn.role === 'ASSISTANT' ? 'assistant' : 'user',
+      content: turn.content,
+    })),
+    { role: 'user', content: userPrompt },
+  ];
+
+  const holdBack = topics.reduce((longest, topic) => Math.max(longest, String(topic).length), 0);
+
+  let raw = '';
+  let released = 0;
+  let usage = { tokensIn: 0, tokensOut: 0 };
+  let model = null;
+  let tried = [];
+  let blockedBy = null;
+  let refused = false;
+
+  // Ours to trip, so the model stops the moment a decision has been made and we
+  // are not billed for tokens nobody will ever read.
+  const stopper = new AbortController();
+  const streamSignal = AbortSignal.any([deadline, stopper.signal]);
+
+  yield { type: 'meta', agent: { id: agent.id, name: agent.name } };
+
+  try {
+    for await (const event of completeStream({
+      messages,
+      temperature: config.temperature,
+      maxTokens: config.maxTokens,
+      startAt,
+      signal: streamSignal,
+    })) {
+      model = event.model ?? model;
+      tried = event.tried ?? tried;
+
+      if (event.done) {
+        usage = { tokensIn: event.tokensIn ?? 0, tokensOut: event.tokensOut ?? 0 };
+        break;
+      }
+      if (!event.delta) continue;
+
+      raw += event.delta;
+      const visible = stripThinking(raw);
+
+      // Nothing is released until a refusal can be ruled out.
+      if (visible.length < REFUSAL_PROBE) continue;
+
+      if (released === 0 && isRefusal(visible)) {
+        refused = true;
+        stopper.abort();
+        break;
+      }
+
+      const verdict = checkRestrictedTopics(visible, topics);
+      if (!verdict.allowed) {
+        blockedBy = verdict;
+        stopper.abort();
+        break;
+      }
+
+      const safeUpTo = Math.max(0, visible.length - holdBack);
+      if (safeUpTo > released) {
+        yield { type: 'delta', text: visible.slice(released, safeUpTo) };
+        released = safeUpTo;
+      }
+    }
+  } catch (error) {
+    /*
+     * An abort we caused is a decision, not a failure — the refusal check or the
+     * guardrail stopped the model deliberately, and the outcome is decided below.
+     */
+    if (!stopper.signal.aborted) {
+      log.error({ err: error, agentId }, 'Streamed generation failed');
+      step('generate', { failed: true, error: error.message });
+      yield bail('generation_failed');
+      return;
+    }
+  }
+
+  step('generate', { model, tried, tokensOut: usage.tokensOut, streamed: true });
+
+  // --- 5–6. the checks that need the whole answer ---------------------------
+
+  const answer = stripThinking(raw);
+
+  if (refused || (released === 0 && isRefusal(answer))) {
+    step('refusal', { by: 'model' });
+
+    yield {
+      type: 'done',
+      result: finish({
+        answer: fallbackFor(config),
+        citations: [],
+        answered: false,
+        reason: 'model_declined',
+        usage: { model, ...usage },
+        trace,
+        startedAt,
+        replace: released > 0,
+      }),
+    };
+    return;
+  }
+
+  const guarded = blockedBy ?? checkRestrictedTopics(answer, topics);
+
+  if (!guarded.allowed) {
+    step('guardrail', { blocked: true, on: 'answer', topic: guarded.topic, released });
+
+    yield {
+      type: 'done',
+      result: finish({
+        answer: fallbackFor(config),
+        citations: [],
+        answered: false,
+        reason: 'restricted_topic',
+        usage: { model, ...usage },
+        trace,
+        startedAt,
+        /*
+         * Anything already released is clean — that is what the hold-back is
+         * for — but it is the opening of an answer that was then abandoned, and
+         * half a sentence left above the fallback reads as a bug.
+         */
+        replace: released > 0,
+      }),
+    };
+    return;
+  }
+
+  step('guardrail', { blocked: false });
+
+  // --- 7. the tail, and attribution -----------------------------------------
+
+  if (answer.length > released) {
+    yield { type: 'delta', text: answer.slice(released) };
+  }
+
+  const citations = citationsFrom(answer, passages);
+  step('cite', { cited: citations.length, of: passages.length });
+
+  yield {
+    type: 'done',
+    result: finish({
+      answer,
+      citations,
+      answered: true,
+      reason: 'answered',
+      usage: { model, ...usage },
+      trace,
+      startedAt,
+      renderedUserPrompt: userPrompt,
+    }),
+  };
 }

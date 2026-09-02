@@ -364,6 +364,28 @@ export async function previewPrompt({ tenantId, agentId, question, config, run =
   };
 }
 
+/**
+ * The unpublished draft, for the playground's draft mode (module 20.04).
+ *
+ * Refuses rather than silently answering with the live persona when there is no
+ * draft: a playground that says "testing the draft" while using the published
+ * one is worse than an error, because the customer publishes on the strength of
+ * a test that never ran.
+ *
+ * @param {string} tenantId
+ * @param {string} agentId
+ */
+export async function draftPersona(tenantId, agentId) {
+  await requireAgent(tenantId, agentId);
+
+  const draft = await prisma.systemPromptConfig.findFirst({
+    where: { tenantId, agentId, version: DRAFT_VERSION },
+  });
+
+  if (!draft) throw new NotFoundError('Draft');
+  return draft;
+}
+
 /** In-product writing guidance (module 19.07). */
 export function promptGuidance() {
   return { sections: PROMPT_GUIDANCE };

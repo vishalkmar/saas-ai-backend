@@ -258,3 +258,184 @@ export function stripThinking(raw) {
 export function chainStartForPlan(features) {
   return features?.priority_model === true ? 0 : 1;
 }
+
+// =============================================================================
+//  Streaming (module 20.03)
+// =============================================================================
+
+/**
+ * The same chain walk, yielding tokens as they arrive.
+ *
+ * ## Why this is a separate function rather than a flag on `complete`
+ *
+ * The failure modes differ in a way a flag would hide. A non-streaming call
+ * fails before anything is returned, so failover is invisible. A streaming call
+ * can fail **after** twenty tokens have already been handed to a caller — and
+ * silently starting a second model then would produce an answer that is two
+ * models spliced together, mid-sentence.
+ *
+ * So the rule here is: failover is allowed **only before the first token**.
+ * After that, a failure is a failure, and the caller is told. That is a
+ * different contract from `complete`, and one worth being able to read.
+ *
+ * @param {object} params
+ * @param {Array<object>} params.messages
+ * @param {number} [params.temperature]
+ * @param {number} [params.maxTokens]
+ * @param {number} [params.startAt]
+ * @param {AbortSignal} [params.signal]
+ * @returns {AsyncGenerator<{ delta?: string, done?: boolean, model: string, tokensIn?: number, tokensOut?: number }>}
+ */
+export async function* completeStream({ messages, temperature, maxTokens, startAt = 0, signal }) {
+  const capability = llmCapability();
+  if (!capability.available) {
+    const error = new Error(capability.reason);
+    error.permanent = true;
+    error.expose = true;
+    throw error;
+  }
+
+  const candidates = capability.models.slice(startAt);
+  const chain = candidates.length > 0 ? candidates : capability.models;
+
+  const tried = [];
+  let lastError;
+
+  for (const model of chain) {
+    tried.push(model);
+    let emitted = false;
+
+    try {
+      for await (const event of streamModel({ model, messages, temperature, maxTokens, signal })) {
+        emitted = true;
+        yield { ...event, model, tried: [...tried] };
+      }
+      return;
+    } catch (error) {
+      lastError = error;
+
+      if (error.retired) {
+        retired.add(model);
+        log.error({ model }, 'Model retired by the provider; removed from the chain');
+      }
+
+      /*
+       * Tokens are already with the caller. Splicing a second model's answer
+       * onto a half-finished first one would produce a reply that contradicts
+       * itself mid-sentence — worse than an honest failure, because it looks
+       * like an answer.
+       */
+      if (emitted) {
+        log.error({ model, err: error.message }, 'Stream failed after tokens were sent');
+        throw error;
+      }
+
+      if (signal?.aborted) throw error;
+      log.warn({ model, err: error.message }, 'Stream failed before any token; trying the next');
+    }
+  }
+
+  throw lastError ?? new UpstreamError('llm', new Error('No model answered'));
+}
+
+/**
+ * One model, as Server-Sent Events.
+ *
+ * The provider speaks the OpenAI streaming dialect: `data: {json}` lines, ended
+ * by `data: [DONE]`. Chunks arrive split at arbitrary byte boundaries — a JSON
+ * object can be cut in half — so lines are assembled from a buffer rather than
+ * parsed per chunk. Doing it per chunk works in testing and corrupts under load.
+ */
+async function* streamModel({ model, messages, temperature, maxTokens, signal }) {
+  const timeout = AbortSignal.timeout(env.LLM_TIMEOUT_MS);
+  const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+
+  let response;
+  try {
+    response = await fetch(`${env.LLM_BASE_URL.replace(/\/+$/, '')}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${env.LLM_API_KEY}`,
+        'content-type': 'application/json',
+        accept: 'text/event-stream',
+      },
+      body: JSON.stringify({
+        model,
+        messages,
+        temperature: temperature ?? env.LLM_TEMPERATURE,
+        max_tokens: maxTokens ?? env.LLM_MAX_TOKENS,
+        stream: true,
+        // Asked for so usage arrives on the final chunk rather than being lost;
+        // providers that ignore it simply send no usage, which is handled.
+        stream_options: { include_usage: true },
+        ...(env.LLM_DISABLE_THINKING ? { chat_template_kwargs: { thinking: false } } : {}),
+      }),
+      signal: combined,
+    });
+  } catch (cause) {
+    throw new UpstreamError('llm', cause);
+  }
+
+  if (!response.ok) {
+    const body = await response.text().catch(() => '');
+    const error = new UpstreamError('llm', new Error(`${model} returned ${response.status}`));
+    if (response.status === 410) error.retired = true;
+    log.error({ model, status: response.status, body: body.slice(0, 300) }, 'Stream request failed');
+    throw error;
+  }
+
+  if (!response.body) throw new UpstreamError('llm', new Error(`${model} sent no body`));
+
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let usage = { tokensIn: 0, tokensOut: 0 };
+  let sawContent = false;
+
+  for await (const chunk of response.body) {
+    buffer += decoder.decode(chunk, { stream: true });
+
+    // Everything up to the last newline is complete; the tail may be a
+    // half-delivered line and stays in the buffer.
+    const lines = buffer.split('\n');
+    buffer = lines.pop() ?? '';
+
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith('data:')) continue;
+
+      const payload = trimmed.slice(5).trim();
+      if (payload === '[DONE]') continue;
+
+      let event;
+      try {
+        event = JSON.parse(payload);
+      } catch {
+        // A malformed frame is the provider's problem, and one bad frame is not
+        // worth discarding an answer that is otherwise arriving fine.
+        log.warn({ model }, 'Skipped an unparseable stream frame');
+        continue;
+      }
+
+      if (event.usage) {
+        usage = {
+          tokensIn: event.usage.prompt_tokens ?? 0,
+          tokensOut: event.usage.completion_tokens ?? 0,
+        };
+      }
+
+      const delta = event.choices?.[0]?.delta?.content;
+      if (typeof delta === 'string' && delta.length > 0) {
+        sawContent = true;
+        yield { delta };
+      }
+    }
+  }
+
+  if (!sawContent) {
+    // An empty stream is the streaming form of an empty answer: a 200 with
+    // nothing in it. Treated the same way, so the chain can move on.
+    throw new UpstreamError('llm', new Error(`${model} streamed nothing`));
+  }
+
+  yield { done: true, ...usage };
+}
