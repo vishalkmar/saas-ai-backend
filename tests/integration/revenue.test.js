@@ -217,8 +217,22 @@ describe('churn', () => {
 
     expect(after.churned.customers - before.churned.customers).toBe(1);
     expect(after.churned.mrrMinor - before.churned.mrrMinor).toBe(1_000_000);
-    // Revenue churn is far higher than customer churn — the whole point.
-    expect(after.revenueChurnPct).toBeGreaterThan(after.customerChurnPct);
+
+    /*
+     * The point of the module, asserted on **this scenario's own numbers**.
+     *
+     * One of the three customers left — a third of them — but they were 98% of
+     * the revenue those three brought in. Comparing the two published
+     * percentages instead would compare platform-wide figures that every other
+     * tenant in the database contributes to, which is a test that passes or
+     * fails on what some unrelated suite happened to leave behind.
+     */
+    const customerShare = (after.churned.customers - before.churned.customers) / 3;
+    const revenueShare =
+      (after.churned.mrrMinor - before.churned.mrrMinor) / (10_000 + 10_000 + 1_000_000);
+
+    expect(revenueShare).toBeGreaterThan(customerShare);
+    expect(revenueShare).toBeGreaterThan(0.9);
   });
 
   it('groups the reasons customers gave', async () => {

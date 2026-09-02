@@ -383,3 +383,33 @@ while always being `undefined`.
 **`tests/setup.js` blanks credentials but not model names.** The developer's own `.env` chain leaks
 into the suite, so a test asserting on the chain must set `LLM_*_MODEL` itself or it passes or fails
 depending on whose machine ran it.
+
+**Immutable versions plus a live pointer, never "the latest row".** `agent.livePromptConfigId` is
+the record of which persona answers, the same shape as `agent.embeddingVersion`. Reading "the newest
+published version" instead makes rollback a lie: the UI shows v1 live, the history looks right, and
+the agent keeps answering as v2. Test it by asserting on what the agent *says*, not on the pointer.
+
+**Validate the merged document, not the patch.** An editor that PATCHes single fields as somebody
+types sends `{ personaName }` with no prompt in it — validating the patch rejects every partial save
+with "a persona needs a prompt".
+
+**A new draft seeds from what is live, not from defaults.** Otherwise changing one field silently
+reverts the other nine to values the customer never chose.
+
+**Attribute a publish to whoever published it.** Copy the draft's content into a new row rather than
+renumbering the draft in place; the draft's `createdById` is whoever started it.
+
+**Per-field problems belong in `error.details`, not in the message.** One banner covering everything
+wrong with a form is a banner nobody reads.
+
+**Preview must run the real code path.** A parallel "preview" implementation is a demo, and the gap
+shows up the moment a customer publishes. `answerQuestion` takes a `config` override for this.
+
+**Never assert a global metric in a shared test database.** Platform-wide percentages depend on
+every row every other suite left behind, so the test passes or fails on unrelated work. Assert on
+the scenario's own deltas. (`revenue.test.js` churn was fixed this way in Phase 19.)
+
+**The test database accumulates fixtures.** Suites that fail or are interrupted never run their
+`afterAll`, so tenants, plans and subscriptions pile up — hundreds of them — slowing every run and
+coupling any global-metric assertion to junk. Worth clearing periodically with
+`DATABASE_URL=$TEST_DATABASE_URL npx prisma db push --force-reset` when it gets bad.

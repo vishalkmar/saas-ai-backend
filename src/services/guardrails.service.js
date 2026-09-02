@@ -32,7 +32,7 @@ const log = createLogger('guardrails');
  * price, which is most of them for a support agent. A customer who genuinely
  * wants that should write the phrase they mean.
  */
-const TOO_COMMON = new Set([
+export const TOO_COMMON = new Set([
   'the', 'and', 'for', 'you', 'your', 'our', 'we', 'is', 'are', 'a', 'an', 'to', 'of', 'in', 'it',
   'this', 'that', 'with', 'as', 'be', 'or', 'not', 'can', 'do', 'how', 'what', 'when', 'why',
 ]);

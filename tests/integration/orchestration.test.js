@@ -208,9 +208,15 @@ async function seed(tenantId, agentId, name, passages) {
   return source;
 }
 
-/** Publish a prompt configuration, the way Phase 19's editor will. */
+/**
+ * Publish a prompt configuration the way Phase 19's editor does.
+ *
+ * The row *and* the agent's `livePromptConfigId` pointer — creating the row
+ * alone leaves the agent still answering with the default, which is exactly
+ * what the pointer is for.
+ */
 async function publishConfig(tenantId, agentId, overrides = {}) {
-  return runAsSystem('publish a prompt config', () =>
+  const config = await runAsSystem('publish a prompt config', () =>
     prisma.systemPromptConfig.create({
       data: {
         tenantId,
@@ -226,6 +232,12 @@ async function publishConfig(tenantId, agentId, overrides = {}) {
       },
     }),
   );
+
+  await runAsSystem('point the agent at it', () =>
+    prisma.agent.update({ where: { id: agentId }, data: { livePromptConfigId: config.id } }),
+  );
+
+  return config;
 }
 
 beforeAll(async () => {
@@ -324,9 +336,13 @@ afterEach(async () => {
   // A leftover reply would silently answer the *next* test's question.
   expect(llm.script).toHaveLength(0);
 
-  await runAsSystem('clear published configs', () =>
-    prisma.systemPromptConfig.deleteMany({ where: { tenantId: { in: cleanup.tenants } } }),
-  );
+  await runAsSystem('clear published configs', async () => {
+    await prisma.agent.updateMany({
+      where: { tenantId: { in: cleanup.tenants } },
+      data: { livePromptConfigId: null },
+    });
+    await prisma.systemPromptConfig.deleteMany({ where: { tenantId: { in: cleanup.tenants } } });
+  });
 });
 
 // =============================================================================

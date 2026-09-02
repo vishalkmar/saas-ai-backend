@@ -285,13 +285,18 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done · `[!]` blocked (r
 
 ## Phase 19 — System Prompt & Persona Configuration Engine
 
-- [ ] 19.01 SystemPromptConfig CRUD API per Agent
-- [ ] 19.02 Persona editor UI (name, tone, prompt, restricted topics, fallback, languages)
-- [ ] 19.03 Prompt versioning with rollback
-- [ ] 19.04 Prompt preview against a sample question
-- [ ] 19.05 Guardrail enforcement hook into Phase 18 pipeline
-- [ ] 19.06 Tests for versioning + guardrail enforcement
-- [ ] 19.07 In-product prompt-writing guidance
+- [x] 19.01 SystemPromptConfig CRUD API per Agent — `prompt-config.service.js`
+- [x] 19.02 Persona editor UI — `frontend/src/pages/tenant/PersonaStudio.jsx`
+- [x] 19.03 Prompt versioning with rollback — immutable versions, one live pointer
+- [x] 19.04 Prompt preview against a sample question — real documents, nothing persisted
+- [x] 19.05 Guardrail enforcement — refused at save, and enforced on the answering path
+- [x] 19.06 Tests for versioning + guardrail enforcement — 43 backend, 18 frontend
+- [x] 19.07 In-product prompt-writing guidance — `config/prompt-guidance.js` + per-draft hints
+
+> Versions are immutable and `agent.livePromptConfigId` says which one answers, so publishing and
+> rolling back are single atomic updates and history is append-only. Phase 18's `loadPromptConfig`
+> was changed to follow that pointer — reading "the newest published version" would have kept the
+> rolled-away-from persona live after a rollback the customer watched succeed.
 
 ## Phase 20 — Chat Engine & Playground
 

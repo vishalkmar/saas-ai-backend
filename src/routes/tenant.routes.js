@@ -31,6 +31,12 @@ import {
   retrieveSchema,
   reviseTranscriptSchema,
 } from '../schemas/upload.schemas.js';
+import {
+  agentIdParam as promptAgentIdParam,
+  previewSchema,
+  saveDraftSchema,
+  versionParam,
+} from '../schemas/prompt.schemas.js';
 import { addHtmlSnippet, addWebsite, recrawlNow, setRefreshInterval } from '../services/crawl.service.js';
 import {
   ingestionSummary,
@@ -42,6 +48,16 @@ import { agentCapability } from '../services/agent-graph.service.js';
 import { ask, getConversation, listConversations } from '../services/conversation.service.js';
 import { indexStatus, reembedAgent } from '../services/embedding.service.js';
 import { getParsedDocument, listChunks, reviseTranscript } from '../services/parsing.service.js';
+import {
+  discardDraft,
+  getPromptWorkspace,
+  listVersions,
+  previewPrompt,
+  promptGuidance,
+  publishDraft,
+  rollbackTo,
+  saveDraft,
+} from '../services/prompt-config.service.js';
 import { retrieve } from '../services/retrieval.service.js';
 import { getTenantOverview, searchWorkspace } from '../services/tenant-overview.service.js';
 import {
@@ -258,6 +274,110 @@ router.post(
   asyncHandler(async (req, res) => {
     const data = await completeUpload(req.auth.tenantId, req.params.id);
     res.json({ data });
+  }),
+);
+
+// =============================================================================
+//  Persona configuration (Phase 19)
+// =============================================================================
+
+/**
+ * Reading a persona is open to every member; **changing one is Owner-only**.
+ *
+ * The persona is what the customer's own customers hear. That is closer to
+ * branding and to legal exposure than it is to the training work an Editor does
+ * day to day — a restricted topic is often there because saying it is a problem
+ * for the business, and removing one should take the person who owns that risk.
+ */
+
+/** Writing guidance (module 19.07). Static, so no agent is needed. */
+router.get(
+  '/prompt/guidance',
+  asyncHandler(async (req, res) => {
+    res.json({ data: promptGuidance() });
+  }),
+);
+
+/** Everything the editor opens with: live, draft, history and guidance. */
+router.get(
+  '/agents/:id/prompt',
+  validate({ params: promptAgentIdParam }),
+  asyncHandler(async (req, res) => {
+    res.json({ data: await getPromptWorkspace(req.auth.tenantId, req.params.id) });
+  }),
+);
+
+router.get(
+  '/agents/:id/prompt/versions',
+  validate({ params: promptAgentIdParam }),
+  asyncHandler(async (req, res) => {
+    res.json({ data: await listVersions(req.auth.tenantId, req.params.id) });
+  }),
+);
+
+/** Create or update the single draft. */
+router.put(
+  '/agents/:id/prompt/draft',
+  ownerOnly,
+  validate({ params: promptAgentIdParam, body: saveDraftSchema }),
+  asyncHandler(async (req, res) => {
+    res.json({
+      data: await saveDraft(req.auth.tenantId, req.params.id, req.body, req.auth.userId),
+    });
+  }),
+);
+
+router.delete(
+  '/agents/:id/prompt/draft',
+  ownerOnly,
+  validate({ params: promptAgentIdParam }),
+  asyncHandler(async (req, res) => {
+    res.json({ data: await discardDraft(req.auth.tenantId, req.params.id) });
+  }),
+);
+
+/** Make the draft the live persona (module 19.03). */
+router.post(
+  '/agents/:id/prompt/publish',
+  ownerOnly,
+  validate({ params: promptAgentIdParam }),
+  asyncHandler(async (req, res) => {
+    res.json({ data: await publishDraft(req.auth.tenantId, req.params.id, req.auth) });
+  }),
+);
+
+/** Point the agent back at a version that already exists (module 19.03). */
+router.post(
+  '/agents/:id/prompt/versions/:version/rollback',
+  ownerOnly,
+  validate({ params: versionParam }),
+  asyncHandler(async (req, res) => {
+    res.json({
+      data: await rollbackTo(req.auth.tenantId, req.params.id, req.params.version, req.auth),
+    });
+  }),
+);
+
+/**
+ * Try a configuration against a real question (module 19.04).
+ *
+ * Not Owner-only, and not a write: an Editor who is training the agent should
+ * be able to see how it answers. Nothing is persisted — no conversation, no
+ * draft — so the worst this can do is spend one model call.
+ */
+router.post(
+  '/agents/:id/prompt/preview',
+  validate({ params: promptAgentIdParam, body: previewSchema }),
+  asyncHandler(async (req, res) => {
+    res.json({
+      data: await previewPrompt({
+        tenantId: req.auth.tenantId,
+        agentId: req.params.id,
+        question: req.body.question,
+        config: req.body.config,
+        run: req.body.run,
+      }),
+    });
   }),
 );
 

@@ -69,7 +69,7 @@ const HISTORY_TURNS = 6;
  * @param {AbortSignal} [params.signal]
  * @returns {Promise<AgentAnswer>}
  */
-export async function answerQuestion({ tenantId, agentId, question, history = [], signal }) {
+export async function answerQuestion({ tenantId, agentId, question, history = [], config: override, signal }) {
   const startedAt = Date.now();
   const trace = [];
   const step = (name, detail) => {
@@ -82,7 +82,13 @@ export async function answerQuestion({ tenantId, agentId, question, history = []
   });
   if (!agent) throw new NotFoundError('Agent');
 
-  const config = await loadPromptConfig(tenantId, agentId);
+  /*
+   * An override is how the persona editor previews an unsaved draft (module
+   * 19.04). It runs this graph rather than a parallel "preview" path, because a
+   * preview that took a different route would be a demo — and the first thing a
+   * customer would discover after publishing is that it had lied to them.
+   */
+  const config = override ?? (await loadPromptConfig(tenantId, agentId));
   const plan = await resolvePlanForTenant(tenantId);
   const features = plan?.features ?? {};
 
@@ -177,6 +183,8 @@ export async function answerQuestion({ tenantId, agentId, question, history = []
 
   // --- 4. generate -----------------------------------------------------------
 
+  const userPrompt = buildUserPrompt({ question, passages });
+
   const messages = [
     { role: 'system', content: buildSystemPrompt({ config, restrictedTopics: config.restrictedTopics }) },
     // Prior turns go in as themselves so the model can resolve "it" and "that",
@@ -185,7 +193,7 @@ export async function answerQuestion({ tenantId, agentId, question, history = []
       role: turn.role === 'ASSISTANT' ? 'assistant' : 'user',
       content: turn.content,
     })),
-    { role: 'user', content: buildUserPrompt({ question, passages }) },
+    { role: 'user', content: userPrompt },
   ];
 
   let completion;
@@ -279,6 +287,9 @@ export async function answerQuestion({ tenantId, agentId, question, history = []
     usage: usageOf(completion),
     trace,
     startedAt,
+    // Only on the answered path: on every other branch no prompt was sent, and
+    // returning one would suggest the model saw something it never did.
+    renderedUserPrompt: userPrompt,
   });
 }
 
@@ -424,36 +435,69 @@ function usageOf(completion) {
   };
 }
 
-function finish({ answer, citations, answered, reason, usage, trace, startedAt }) {
-  return { answer, citations, answered, reason, usage, trace, latencyMs: Date.now() - startedAt };
+function finish({ answer, citations, answered, reason, usage, trace, startedAt, renderedUserPrompt = null }) {
+  return {
+    answer,
+    citations,
+    answered,
+    reason,
+    usage,
+    trace,
+    renderedUserPrompt,
+    latencyMs: Date.now() - startedAt,
+  };
 }
 
 /**
- * The agent's published prompt configuration, or a usable default.
+ * The configuration this agent is *currently* answering with.
  *
- * Phase 19 builds the editor for this. Until then — and for any agent whose
- * owner has not configured one — a default keeps the agent answering rather
- * than failing, because an agent that cannot answer until somebody writes a
- * persona is an agent that looks broken on day one.
+ * Read through `agent.livePromptConfigId` rather than by finding the highest
+ * published version, because those are different questions and Phase 19 makes
+ * the difference matter: rolling back moves the pointer without deleting the
+ * newer version, so "the latest one" would keep answering after a rollback that
+ * the customer watched succeed.
+ *
+ * The pointer is also what makes publishing and rolling back atomic — the same
+ * shape as `agent.embeddingVersion` in Phase 17, for the same reason.
+ *
+ * @param {string} tenantId
+ * @param {string} agentId
  */
 export async function loadPromptConfig(tenantId, agentId) {
-  const config = await runAsSystem('load a prompt config', () =>
-    prisma.systemPromptConfig.findFirst({
-      where: { tenantId, agentId, isPublished: true },
-      orderBy: { version: 'desc' },
-    }),
-  );
+  const config = await runAsSystem('load a prompt config', async () => {
+    const agent = await prisma.agent.findFirst({
+      where: { id: agentId, tenantId },
+      select: { livePromptConfigId: true },
+    });
 
-  if (config) return config;
+    if (!agent?.livePromptConfigId) return null;
 
+    return prisma.systemPromptConfig.findFirst({
+      where: { id: agent.livePromptConfigId, tenantId, agentId },
+    });
+  });
+
+  return config ?? defaultPromptConfig();
+}
+
+/**
+ * What an agent answers with before anybody has configured it.
+ *
+ * A working default rather than an error: an agent that cannot answer until
+ * somebody writes a persona is an agent that looks broken on the day it is
+ * handed over. The persona editor opens pre-filled with this, so the customer
+ * edits what their agent is actually doing rather than an empty box.
+ */
+export function defaultPromptConfig() {
   return {
-    personaName: null,
+    personaName: 'Assistant',
     tone: null,
     systemPrompt:
       'You are a support assistant for this company. Answer questions from the company’s own ' +
       'documentation, accurately and briefly.',
     fallbackMessage: "I'm not sure about that yet — let me connect you with the team.",
     restrictedTopics: [],
+    languages: ['en'],
     temperature: 0.2,
     maxTokens: 1024,
     topK: env.RAG_TOP_K,
