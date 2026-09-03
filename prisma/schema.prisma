@@ -1510,6 +1510,29 @@ model NotificationChannelConfig {
   @@map("notification_channel_configs")
 }
 
+/// Inbound webhooks already handled, so a redelivery is not acted on twice.
+///
+/// Every provider retries anything it does not get a fast 2xx for, and defines
+/// "fast" generously in its own favour. Answering a WhatsApp message twice is
+/// two model calls, two lines in a customer's transcript and two notifications
+/// on somebody's phone — so the provider's own message id is claimed here
+/// first, and the unique constraint is what decides the race rather than a
+/// read-then-write that two simultaneous redeliveries would both pass.
+model ProcessedWebhook {
+  id         String   @id @default(uuid()) @db.Uuid
+  tenantId   String?  @map("tenant_id") @db.Uuid
+  provider   String
+  /// The provider's own identifier for the thing being delivered.
+  externalId String   @map("external_id")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@unique([provider, externalId])
+  /// Rows older than the provider's retry window are dead weight; this is what
+  /// a periodic sweep orders by.
+  @@index([createdAt])
+  @@map("processed_webhooks")
+}
+
 model WebhookEndpoint {
   id             String    @id @default(uuid()) @db.Uuid
   tenantId       String    @map("tenant_id") @db.Uuid

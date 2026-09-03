@@ -1,0 +1,77 @@
+import { z } from 'zod';
+
+/**
+ * Integration request shapes (Phase 22).
+ */
+
+const uuid = z.string().uuid();
+
+/**
+ * Connecting a channel (module 22.01).
+ *
+ * `credentials` is deliberately a loose record: each type needs different
+ * fields, and the required ones are declared once in `integration.service.js`
+ * alongside which of them are secret. Duplicating that list here would give two
+ * places to forget when a type is added.
+ *
+ * The bounds are still real — a token is a token, not a file upload.
+ */
+export const connectIntegrationSchema = z
+  .object({
+    type: z.enum(['WHATSAPP']),
+    agentId: uuid,
+    credentials: z.record(z.string().trim().max(4000)).refine(
+      (value) => Object.keys(value).length > 0,
+      { message: 'Some credentials are needed.' },
+    ),
+    config: z.record(z.union([z.string().max(1000), z.number(), z.boolean()])).optional(),
+  })
+  .strict();
+
+export const integrationIdParam = z.object({ id: uuid }).strict();
+
+/**
+ * A WhatsApp number, as Meta wants it.
+ *
+ * Digits only, no `+`, no spaces, no dashes — Meta rejects anything else, and a
+ * customer typing "+44 161 496 0000" from their contacts is the normal case
+ * rather than the exception. Normalised here so the error is never theirs.
+ */
+const whatsappNumber = z
+  .string()
+  .trim()
+  .min(6)
+  .max(20)
+  .transform((value) => value.replace(/[^\d]/g, ''))
+  .refine((value) => value.length >= 8 && value.length <= 15, {
+    message: 'That does not look like a phone number with a country code.',
+  });
+
+/** The setup screen's test send (module 22.07). */
+export const testSendSchema = z
+  .object({
+    to: whatsappNumber,
+    text: z.string().trim().min(1).max(1000).default('This is a test from your AI agent.'),
+  })
+  .strict();
+
+/** Sending an approved template (module 22.04). */
+export const templateSendSchema = z
+  .object({
+    to: whatsappNumber,
+    /*
+     * Meta's own constraint on template names: lowercase letters, digits and
+     * underscores. Worth enforcing here so a customer sees why rather than
+     * getting "(#132001) Template name does not exist" from Meta.
+     */
+    template: z
+      .string()
+      .trim()
+      .min(1)
+      .max(512)
+      .regex(/^[a-z0-9_]+$/, 'A template name is lowercase letters, digits and underscores.'),
+    language: z.string().trim().min(2).max(10).default('en'),
+    /** Fills `{{1}}`, `{{2}}`… in the order Meta approved them. */
+    variables: z.array(z.string().max(1000)).max(20).default([]),
+  })
+  .strict();

@@ -491,3 +491,39 @@ nothing.
 **`UsageRecord` is written by `recordUsage` in `usage.service.js`** — nothing wrote to it before
 Phase 21, though Phase 9 has read it since it was built. Metering failures are logged, never thrown:
 losing a minute of billing costs a rupee, failing the call costs a customer.
+
+**WhatsApp's 24-hour service window is the rule that shapes the whole connector.** A business may
+reply freely only within a day of the customer's last message; outside it only a pre-approved
+template is delivered (Meta error `131047`). Check it before sending and explain it — a connector
+that ignores it works perfectly in testing and fails on every overnight enquiry.
+
+**One webhook URL serves every customer, so the tenant must be identified before the signature can
+be checked.** The phone number id in the payload is the only link. A platform-wide secret would let
+any connected customer forge messages for any other.
+
+**Acknowledge a provider webhook before doing the work.** Meta retries anything slower than it likes,
+and a retry storm multiplies whatever went wrong.
+
+**A webhook has no tenant context.** Nothing has authenticated, so every tenant-scoped query is
+denied by default — background work started from one must run inside `runWithContext({ tenantId,
+actorType: 'END_USER' })`. This was a real bug: every WhatsApp reply failed until it was added.
+
+**Claim a provider's message id with a unique constraint, not a read-then-write.** Two redeliveries
+arriving together both pass a check and both get answered.
+
+**`FIELD_ENCRYPTION_KEY` — AES-256-GCM, in `lib/field-crypto.js`.** Third-party credentials are
+encrypted per field, versioned as `v1.<iv>.<tag>.<ciphertext>`. GCM's tag matters: without
+authentication, an attacker who can write to the database can flip bits and get *different*
+plaintext out. Connecting is refused when the key is missing rather than falling back to plaintext.
+
+**A secret goes in and never comes back out.** Read paths report a field as set, nothing more —
+masking ciphertext says nothing, and masking the real value would mean decrypting on every read.
+
+**Validate required fields against the merged record, not the patch.** Same class of bug as Phase
+19's draft: a customer editing a phone number cannot re-type a token they were never shown.
+
+**Whatever a health check returns becomes public** — it is stored in `config`, which the hub shows.
+
+**Prisma CLI's `.env` wins over a shell-set `DATABASE_URL`.** `DATABASE_URL=... npx prisma db push`
+silently targets whatever `.env` says. Use `prisma db execute --url` for a specific database, and
+check the "Datasource" line the CLI prints before trusting where a command went.

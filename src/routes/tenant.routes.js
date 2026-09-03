@@ -11,6 +11,12 @@ import { requireTenantRole } from '../middleware/authorize.middleware.js';
 import { validate } from '../middleware/validate.middleware.js';
 import { openEventStream, sendStreamError } from '../lib/sse.js';
 import {
+  connectIntegrationSchema,
+  integrationIdParam,
+  templateSendSchema,
+  testSendSchema,
+} from '../schemas/integration.schemas.js';
+import {
   callIdParam,
   consentSchema,
   openCallSchema,
@@ -86,6 +92,19 @@ import {
 } from '../services/prompt-config.service.js';
 import { retrieve } from '../services/retrieval.service.js';
 import { telephonyCapability } from '../services/telephony.service.js';
+import {
+  connectIntegration,
+  checkIntegration,
+  disconnectIntegration,
+  getIntegration,
+  integrationCatalog,
+  listIntegrations,
+} from '../services/integration.service.js';
+import {
+  sendApprovedTemplate,
+  sendTestMessage,
+  whatsappStatus,
+} from '../services/whatsapp-channel.service.js';
 import {
   closeSession,
   getSession,
@@ -433,6 +452,112 @@ router.post(
         run: req.body.run,
       }),
     });
+  }),
+);
+
+// =============================================================================
+//  Integrations (Phase 22)
+// =============================================================================
+
+/**
+ * Connecting another system is **Owner-only**.
+ *
+ * A WhatsApp token can message the customer's own customers as them, and
+ * disconnecting one silently stops a channel their business runs on. That is a
+ * commercial decision, not the training work an Editor does day to day.
+ *
+ * Reading the hub is open to everyone: knowing which channels are live, and
+ * whether one is broken, is what the hub is *for*.
+ */
+
+/** What can be connected, and what each needs. */
+router.get(
+  '/integrations/catalog',
+  asyncHandler(async (req, res) => {
+    res.json({ data: integrationCatalog() });
+  }),
+);
+
+router.get(
+  '/integrations',
+  asyncHandler(async (req, res) => {
+    res.json({ data: await listIntegrations(req.auth.tenantId) });
+  }),
+);
+
+router.get(
+  '/integrations/:id',
+  validate({ params: integrationIdParam }),
+  asyncHandler(async (req, res) => {
+    res.json({ data: await getIntegration(req.auth.tenantId, req.params.id) });
+  }),
+);
+
+router.post(
+  '/integrations',
+  ownerOnly,
+  validate({ body: connectIntegrationSchema }),
+  asyncHandler(async (req, res) => {
+    res.status(201).json({
+      data: await connectIntegration({
+        tenantId: req.auth.tenantId,
+        ...req.body,
+        actor: req.auth,
+      }),
+    });
+  }),
+);
+
+/** Ask the other end whether it still works (module 22.06). */
+router.post(
+  '/integrations/:id/check',
+  validate({ params: integrationIdParam }),
+  asyncHandler(async (req, res) => {
+    res.json({ data: await checkIntegration(req.auth.tenantId, req.params.id) });
+  }),
+);
+
+router.delete(
+  '/integrations/:id',
+  ownerOnly,
+  validate({ params: integrationIdParam }),
+  asyncHandler(async (req, res) => {
+    res.json({ data: await disconnectIntegration(req.auth.tenantId, req.params.id, req.auth) });
+  }),
+);
+
+// --- WhatsApp (module 22.07) --------------------------------------------------
+
+router.get(
+  '/whatsapp/status',
+  asyncHandler(async (req, res) => {
+    res.json({ data: await whatsappStatus(req.auth.tenantId) });
+  }),
+);
+
+/**
+ * A test send, from the setup screen.
+ *
+ * Refused outside the 24-hour service window with an explanation rather than
+ * Meta's error code — this is the moment a customer first meets that rule, and
+ * "(#131047)" is not something anybody can act on.
+ */
+router.post(
+  '/whatsapp/test',
+  ownerOnly,
+  validate({ body: testSendSchema }),
+  asyncHandler(async (req, res) => {
+    res.json({ data: await sendTestMessage({ tenantId: req.auth.tenantId, ...req.body }) });
+  }),
+);
+
+/** Send an approved template — the only way to reach somebody outside it. */
+router.post(
+  '/whatsapp/template',
+  ownerOnly,
+  validate({ body: templateSendSchema }),
+  asyncHandler(async (req, res) => {
+    res.json({ data: await sendApprovedTemplate({ tenantId: req.auth.tenantId, ...req.body }) });
   }),
 );
 

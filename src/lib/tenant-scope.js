@@ -50,6 +50,17 @@ export const ADMIN_WIDE_MODELS = new Set([
   'EmailLog',
   'Notification',
   'NotificationEvent',
+  /*
+   * `ProcessedWebhook` carries a tenantId for diagnostics, but its uniqueness is
+   * deliberately **global**: a provider's message id identifies one delivery
+   * across the whole platform, and a per-tenant claim would let the same
+   * delivery be acted on twice if it were ever attributed to two workspaces.
+   *
+   * It is also written on a webhook path, where no tenant context exists yet —
+   * the claim happens before the work that would establish one. Nothing reads it
+   * to answer a customer's question; it exists only to say "already handled".
+   */
+  'ProcessedWebhook',
 ]);
 
 const systemScope = new AsyncLocalStorage();

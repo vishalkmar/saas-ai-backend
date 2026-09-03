@@ -618,10 +618,8 @@ describe('search latency', () => {
     );
     await seed(tenantA.id, bulkAgent.id, 'bulk.md', passages);
 
-    const times = [];
-    for (let i = 0; i < 10; i += 1) {
-      const started = Date.now();
-      await asTenant(tenantA.id, () =>
+    const search = () =>
+      asTenant(tenantA.id, () =>
         retrieve({
           tenantId: tenantA.id,
           agentId: bulkAgent.id,
@@ -629,6 +627,22 @@ describe('search latency', () => {
           minScore: 0,
         }),
       );
+
+    /*
+     * Warm first, and discard those.
+     *
+     * The first queries after a cold start pay to pull the HNSW index off disk
+     * into shared buffers — measured at over a second on a freshly restarted
+     * container, against roughly a tenth of that once warm. Including them
+     * measures the container's startup, not the query, and this assertion is
+     * about steady state.
+     */
+    for (let i = 0; i < 3; i += 1) await search();
+
+    const times = [];
+    for (let i = 0; i < 10; i += 1) {
+      const started = Date.now();
+      await search();
       times.push(Date.now() - started);
     }
 

@@ -20,6 +20,7 @@ import publicEmailRoutes from './emails.public.routes.js';
 import publicLeadRoutes from './leads.public.routes.js';
 import notificationRoutes from './notifications.routes.js';
 import voiceWebhookRoutes from './voice.webhook.routes.js';
+import whatsappWebhookRoutes from './whatsapp.webhook.routes.js';
 import webhookRoutes from './webhooks.routes.js';
 import publicPlanRoutes from './plans.public.routes.js';
 import tenantRoutes from './tenant.routes.js';
@@ -96,6 +97,11 @@ router.use('/notifications', notificationRoutes);
 // authorised the same way: a signature over the request, not a bearer token,
 // because a telephone network has nowhere to put one.
 router.use('/voice/telephony', voiceWebhookRoutes);
+
+// Phase 22 — one URL for every customer's WhatsApp. Which tenant a delivery
+// belongs to is decided by the phone number inside the payload, and the
+// signature is checked against *that* tenant's secret.
+router.use('/webhooks/whatsapp', whatsappWebhookRoutes);
 
 router.use('/webhooks', webhookRoutes);
 router.use('/admin/notifications', adminNotificationRoutes);

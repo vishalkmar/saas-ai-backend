@@ -336,15 +336,22 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done · `[!]` blocked (r
 
 ## Phase 22 — Integration: WhatsApp Business Connector
 
-- [ ] 22.01 WhatsApp Cloud API credential storage per tenant
-- [ ] 22.02 Inbound webhook receiver + signature verification
-- [ ] 22.03 Outbound message sending
-- [ ] 22.04 Template message support
-- [ ] 22.05 Webhook → Conversation/Message mapping
-- [ ] 22.06 Connection status/health check in Integrations Hub
-- [ ] 22.07 WhatsApp Setup screen with test-send
-- [ ] 22.08 Tests using sandbox/test numbers
-- [ ] 22.09 `docs/integrations/whatsapp.md`
+- [x] 22.01 Per-tenant credentials, AES-256-GCM encrypted — `lib/field-crypto.js`
+- [x] 22.02 Inbound webhook + per-tenant signature verification
+- [x] 22.03 Outbound sending, inside the 24-hour service window
+- [x] 22.04 Template messages — the only thing allowed outside it
+- [x] 22.05 Webhook → Conversation/Message, keyed on Meta's own ids
+- [x] 22.06 Connection status and health check — `integration.service.js`
+- [x] 22.07 Setup screen with test-send — `IntegrationsHub.jsx`
+- [x] 22.08 Tests — 44 integration, 19 on the encryption
+- [x] 22.09 `docs/integrations/whatsapp.md`
+
+> `FIELD_ENCRYPTION_KEY` was declared for Phase 30 and implemented here instead: this is the first
+> phase to store a live third-party token, and keeping one in plaintext until Phase 30 is not a
+> degraded mode, it is the breach. Connecting is refused outright without the key.
+>
+> `integration.service.js` is deliberately generic — Phase 23 (email), 24 (database) and 25 (widget)
+> are the same shape, and each declares only its secret fields and its health check.
 
 ## Phase 23 — Integration: Email Channel Connector
 
