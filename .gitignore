@@ -40,3 +40,11 @@ tmp/
 # Tesseract caches its language data into the working directory when it has to
 # fall back to the CDN. It is 15MB of generated data, not source.
 *.traineddata
+
+# SDK build artefacts — generated, never source
+sdks/*/vendor/
+sdks/*/node_modules/
+sdks/python/**/__pycache__/
+sdks/python/build/
+sdks/python/dist/
+sdks/python/*.egg-info/

@@ -639,28 +639,33 @@ describe('search latency', () => {
      */
     for (let i = 0; i < 3; i += 1) await search();
 
-    const times = [];
-    for (let i = 0; i < 10; i += 1) {
-      const started = Date.now();
-      await search();
-      times.push(Date.now() - started);
-    }
-
     /*
-     * The same measurement against an agent with three passages, in the same
-     * run, on the same machine.
+     * The same query against an agent with three passages, and the two
+     * measurements **interleaved**.
      *
-     * This is the comparison that actually means something. An absolute
-     * millisecond budget measures whoever's laptop is running the suite —
-     * it passed alone and failed under load, which told nobody anything about
-     * the code. What would genuinely break is an `ORDER BY` that no longer
-     * matches the index expression, and that turns a search from *the same
-     * cost regardless of size* into one that grows with the table.
+     * The comparison is the assertion: two hundred times the data should cost
+     * a small multiple of the time, because an HNSW scan does not grow with the
+     * table and a sequential one does. What would genuinely break that is an
+     * `ORDER BY` that stops matching the index expression.
+     *
+     * Interleaved because they are otherwise not comparable. Measuring ten
+     * bulk searches and then five small ones means a load spike during the
+     * first block inflates one side and not the other — which is exactly how
+     * this test failed in a full suite run while passing alone, reporting a
+     * ratio that said nothing about the code. Alternating puts both samples
+     * through the same machine, whatever that machine is doing.
      */
+    const times = [];
     const baseline = [];
-    for (let i = 0; i < 5; i += 1) {
+
+    const timed = async (fn) => {
       const started = Date.now();
-      await asTenant(tenantA.id, () =>
+      await fn();
+      return Date.now() - started;
+    };
+
+    const searchSmall = () =>
+      asTenant(tenantA.id, () =>
         retrieve({
           tenantId: tenantA.id,
           agentId: supportAgent.id,
@@ -668,25 +673,32 @@ describe('search latency', () => {
           minScore: 0,
         }),
       );
-      baseline.push(Date.now() - started);
+
+    for (let i = 0; i < 9; i += 1) {
+      times.push(await timed(search));
+      baseline.push(await timed(searchSmall));
     }
 
     times.sort((a, b) => a - b);
     baseline.sort((a, b) => a - b);
 
-    const median = times[5];
-    const smallMedian = baseline[2];
+    const median = times[4];
+    const smallMedian = baseline[4];
 
-    // Two hundred times the data, within a small multiple of the time. The real
-    // figures and where the time goes are in docs/rag-architecture.md.
-    expect(median).toBeLessThan(Math.max(smallMedian * 4, 300));
+    /*
+     * The floor exists only because a three-row search can measure as 0ms on a
+     * fast machine, and every ratio against zero fails. It is not a latency
+     * budget — an absolute budget here measures whoever's laptop is running
+     * the suite. The smoke alarm below is the absolute check.
+     */
+    expect(median).toBeLessThan(Math.max(smallMedian * 4, 150));
 
     /*
      * A loose absolute ceiling as well, so a search that became slow *for every
      * size* still fails. Deliberately far above anything measured — this is a
      * smoke alarm, not a benchmark.
      */
-    expect(median).toBeLessThan(5000);
+    expect(median).toBeLessThan(15_000);
 
     await runAsSystem('clean bulk', () => prisma.agent.delete({ where: { id: bulkAgent.id } }));
   }, 120_000);

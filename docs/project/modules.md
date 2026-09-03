@@ -406,16 +406,16 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done · `[!]` blocked (r
 
 ## Phase 26 — Public API & Multi-Language SDKs
 
-- [ ] 26.01 Finalise and freeze the v1 REST API contract
-- [ ] 26.02 Node.js/npm SDK
-- [ ] 26.03 Python/pip SDK
-- [ ] 26.04 PHP/composer SDK
-- [ ] 26.05 Consistent error-response shape + status codes
-- [ ] 26.06 Per-plan rate limiting at the gateway layer
-- [ ] 26.07 API Keys & SDK screen with copy-paste snippets
-- [ ] 26.08 Publish SDKs to npm/PyPI/Packagist
-- [ ] 26.09 SDK integration tests against staging
-- [ ] 26.10 `docs/api-versioning.md`
+- [x] 26.01 Finalise and freeze the v1 REST API contract
+- [x] 26.02 Node.js/npm SDK
+- [x] 26.03 Python/pip SDK
+- [x] 26.04 PHP/composer SDK
+- [x] 26.05 Consistent error-response shape + status codes
+- [x] 26.06 Per-plan rate limiting at the gateway layer
+- [x] 26.07 API Keys & SDK screen with copy-paste snippets
+- [ ] 26.08 Publish SDKs to npm/PyPI/Packagist — **blocked**: needs registry accounts, package names and the real API host. See `sdks/PUBLISHING.md`.
+- [x] 26.09 SDK integration tests against staging
+- [x] 26.10 `docs/api-versioning.md`
 
 ## Phase 27 — API Documentation Portal
 

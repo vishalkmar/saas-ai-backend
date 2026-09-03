@@ -1,0 +1,31 @@
+{
+  "name": "@agentsaas/sdk",
+  "version": "1.0.0",
+  "description": "Official Node.js SDK for the AI-Agent SaaS platform v1 API.",
+  "type": "module",
+  "main": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "types": "./src/index.d.ts",
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test \"tests/**/*.test.js\""
+  },
+  "keywords": [
+    "ai",
+    "agent",
+    "rag",
+    "chatbot",
+    "sdk"
+  ],
+  "license": "MIT",
+  "dependencies": {},
+  "devDependencies": {}
+}

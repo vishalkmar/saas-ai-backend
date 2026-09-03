@@ -23,6 +23,7 @@ import voiceWebhookRoutes from './voice.webhook.routes.js';
 import whatsappWebhookRoutes from './whatsapp.webhook.routes.js';
 import webhookRoutes from './webhooks.routes.js';
 import publicPlanRoutes from './plans.public.routes.js';
+import publicApiRoutes from './public-api.routes.js';
 import widgetPublicRoutes from './widget.public.routes.js';
 import tenantRoutes from './tenant.routes.js';
 
@@ -116,6 +117,20 @@ router.use('/admin/notifications', adminNotificationRoutes);
 // somebody who is very likely not logged in.
 router.use('/emails', publicEmailRoutes);
 router.use('/admin/emails', adminEmailRoutes);
+
+/*
+ * Phase 26 — the frozen public API, mounted last and at the root.
+ *
+ * At the root because its URLs are part of the contract: an SDK user writes
+ * `POST /v1/chat`, not `/v1/some-namespace/chat`. It is the one router allowed
+ * to do this, and it is safe here for two reasons — every path it claims is
+ * explicit and unclaimed above, and it attaches its authentication per route
+ * rather than with `router.use`, so a request matching nothing falls through to
+ * the 404 handler instead of being told it needs a key.
+ *
+ * Last, so nothing here can shadow a route defined above it.
+ */
+router.use('/', publicApiRoutes);
 
 router.get('/', (req, res) => {
   res.json({

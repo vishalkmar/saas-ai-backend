@@ -639,3 +639,41 @@ list rather than on whatever happens to be on the page.
 
 **A "coming soon" list has to be deleted when the last item ships.** A permanently empty card, or
 one still naming a phase that has landed, reads as breakage.
+
+**A public API contract is frozen by a test, not by a document.** `public-api.test.js` asserts the
+exact *key set* of every response — a missing field fails and an unexpected one fails too. The
+second half is that nothing in `public-api.service.js` returns a Prisma record; every response goes
+through a named presenter. Without both, the usual thing happens: somebody adds a column, a
+presenter grows a field, and an integration sees something nobody designed.
+
+**Do not build a frozen surface on a shaper the dashboard owns.** `listDataSources` shapes rows for
+a list screen and is free to change with it — and it carries no timestamps, so the public presenter
+was returning nulls for `createdAt`. The public API reads its own explicit column list.
+
+**`answered: false` must be a 200.** The agent declining to guess is the product working. A 4xx
+would make every SDK throw on a correct refusal, every integration would learn to catch and ignore
+it, and that is how a real error gets swallowed six months later.
+
+**A router mounted at `/` must attach its middleware per route, never with `router.use`.** Otherwise
+every unmatched path in the whole API answers 401 instead of 404, which reads as a broken token and
+sends somebody hunting through their credentials for a routing mistake. `identify` is per-router in
+this codebase, not global — a new router that forgets it gets a 401 on a perfectly good key.
+
+**An SDK must not retry a network failure.** A 429 or a 5xx means the request was refused; a timeout
+or a dropped socket means it may have *arrived*. Retrying that could mean two answers and two
+charges for one question. All three SDKs retry the first and never the second.
+
+**Never let a plaintext key into the query cache.** It exists for one render. Cached data is
+re-read, persisted by devtools, and outlives the dialog that needed it — the mutation returns it and
+the component holds it in state until unmount.
+
+**An interleaved measurement is the only fair one.** The retrieval latency test measured ten bulk
+searches and then five small ones, so a load spike during the first block inflated one side only —
+it failed in a full suite run and passed alone, reporting a ratio that said nothing about the code.
+Alternating the two puts both samples through the same machine. An absolute millisecond budget
+measures whoever's laptop is running the suite; keep one only as a loose smoke alarm.
+
+**Publishing to a public registry is not a build step.** A version number, once taken, can never be
+reused and a package name, once claimed by someone else, is gone. Phase 26 wrote the SDKs and the
+release process and deliberately published nothing — the names, the real API host and the tokens
+are the business's decisions to make first.

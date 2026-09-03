@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agentsaas"
+version = "1.0.0"
+description = "Official Python SDK for the AI-Agent SaaS platform v1 API."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+keywords = ["ai", "agent", "rag", "chatbot", "sdk"]
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Topic :: Software Development :: Libraries :: Python Modules",
+]
+
+# Deliberately empty. A dependency here becomes a dependency in every
+# customer's environment, with its own release cadence and its own pins to
+# fight with — and nothing this client does needs one.
+dependencies = []
+
+[project.urls]
+Documentation = "https://docs.example.com/sdks/python"
+
+[tool.setuptools.packages.find]
+include = ["agentsaas*"]
