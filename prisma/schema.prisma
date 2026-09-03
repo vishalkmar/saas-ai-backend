@@ -678,7 +678,7 @@ model PlanVersion {
   /// cost is dominated by one person uploading a three-hour recording by
   /// accident. Monthly usage is metered separately in Phase 29.
   /// `0` means unlimited, as with every other quota here.
-  maxMediaMinutes     Int @default(30) @map("max_media_minutes")
+  maxMediaMinutes Int @default(30) @map("max_media_minutes")
 
   // overage
   overagePer1kMessagesMinor Int @default(0) @map("overage_per_1k_messages_minor")
@@ -934,28 +934,29 @@ model Tenant {
   accountManager AdminStaff? @relation("TenantAccountManager", fields: [accountManagerId], references: [id], onDelete: SetNull)
   sourceLead     Lead?       @relation("LeadConversion")
 
-  users            TenantUser[]      @relation("TenantMembers")
-  agents           Agent[]
-  dataSources      DataSource[]
-  ingestionJobs    IngestionJob[]
-  knowledgeChunks  KnowledgeChunk[]
-  integrations     Integration[]
-  apiKeys          ApiKey[]
-  conversations    Conversation[]
-  messages         Message[]
-  usageRecords     UsageRecord[]
-  usageRollups     UsageRollup[]
-  reports          Report[]
-  subscriptions    Subscription[]
-  invoices         Invoice[]
-  payments         Payment[]
-  credits          TenantCredit[]
-  contracts        Contract[]
-  tickets          SupportTicket[]
-  notifications    Notification[]
-  webhookEndpoints WebhookEndpoint[]
-  emailLogs        EmailLog[]
-  auditLogs        AuditLog[]
+  users             TenantUser[]       @relation("TenantMembers")
+  agents            Agent[]
+  dataSources       DataSource[]
+  ingestionJobs     IngestionJob[]
+  knowledgeChunks   KnowledgeChunk[]
+  integrations      Integration[]
+  apiKeys           ApiKey[]
+  conversations     Conversation[]
+  messages          Message[]
+  usageRecords      UsageRecord[]
+  usageRollups      UsageRollup[]
+  reports           Report[]
+  subscriptions     Subscription[]
+  invoices          Invoice[]
+  payments          Payment[]
+  credits           TenantCredit[]
+  contracts         Contract[]
+  tickets           SupportTicket[]
+  notifications     Notification[]
+  webhookEndpoints  WebhookEndpoint[]
+  emailLogs         EmailLog[]
+  auditLogs         AuditLog[]
+  databaseQueryLogs DatabaseQueryLog[]
 
   @@index([status])
   @@index([deletedAt])
@@ -985,6 +986,7 @@ model Agent {
   knowledgeChunks KnowledgeChunk[]
   promptConfigs   SystemPromptConfig[]
   integrations    Integration[]
+  databaseQueries DatabaseQueryLog[]
   conversations   Conversation[]
   apiKeys         ApiKey[]
   usageRecords    UsageRecord[]
@@ -1518,6 +1520,42 @@ model NotificationChannelConfig {
 /// on somebody's phone — so the provider's own message id is claimed here
 /// first, and the unique constraint is what decides the race rather than a
 /// read-then-write that two simultaneous redeliveries would both pass.
+/// Every question ever asked of a customer's own database (module 24.06).
+///
+/// Recorded whether the query ran, was refused by the guard, or failed — because
+/// the refusals are the interesting ones. A customer who connects their
+/// production database is trusting this product not to write to it, and the only
+/// way to make that checkable rather than promised is to keep the evidence.
+///
+/// The SQL is stored verbatim. It is generated text, not a secret, and without
+/// it "the agent read your orders table" is an assertion nobody can verify.
+model DatabaseQueryLog {
+  id             String   @id @default(uuid()) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  agentId        String?  @map("agent_id") @db.Uuid
+  conversationId String?  @map("conversation_id") @db.Uuid
+  /// What the person actually asked, before any SQL existed.
+  question       String
+  sql            String?
+  /// Which tables it read, as the guard resolved them.
+  tables         String[] @default([])
+  /// `ran`, `blocked` or `failed`.
+  outcome        String
+  /// Why the guard refused it, when it did.
+  blockedReason  String?  @map("blocked_reason")
+  rowCount       Int?     @map("row_count")
+  durationMs     Int?     @map("duration_ms")
+  error          String?
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  agent  Agent? @relation(fields: [agentId], references: [id])
+
+  @@index([tenantId, createdAt])
+  @@index([tenantId, outcome])
+  @@map("database_query_logs")
+}
+
 model ProcessedWebhook {
   id         String   @id @default(uuid()) @db.Uuid
   tenantId   String?  @map("tenant_id") @db.Uuid

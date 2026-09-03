@@ -502,6 +502,20 @@ describe('the retry queue', () => {
 describe('the template manager', () => {
   const key = 'billing.receipt';
 
+  /*
+   * Start from the code default, with no stored versions.
+   *
+   * These tests assert on version *numbers*, which are only meaningful from a
+   * known starting point. `email_templates` has no tenant, so a suite that was
+   * interrupted leaves rows behind and the next run finds version 6 where it
+   * expected 2 — a failure that has nothing to do with the code.
+   */
+  beforeAll(async () => {
+    await runAsSystem('clear stored templates', () =>
+      prisma.emailTemplate.deleteMany({ where: { key } }),
+    );
+  });
+
   it('lists every template with its source', async () => {
     const token = await login(support.email);
     const { body } = await request(app)

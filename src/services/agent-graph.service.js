@@ -17,6 +17,7 @@ import { createLogger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
 import { applyGuardrails, checkRestrictedTopics, fallbackFor } from './guardrails.service.js';
+import { answerFromDatabase, renderRows } from './database-connector.service.js';
 import { resolvePlanForTenant } from './plan.service.js';
 import { citationFor, retrieve } from './retrieval.service.js';
 
@@ -168,11 +169,38 @@ export async function answerQuestion({ tenantId, agentId, question, history = []
 
   if (passages.length === 0) {
     /*
-     * Nothing above the threshold. Generation is skipped entirely rather than
-     * asking a model to answer from an empty context — which costs a call and
-     * invites exactly the invention the threshold exists to prevent.
+     * The documents have nothing. Before falling back, the customer's own
+     * database is asked — this is the third branch module 18.02 described and
+     * Phase 24 built.
+     *
+     * Documents first, deliberately. A question a document answers is answered
+     * from text somebody wrote and approved; a question the database answers is
+     * answered from a query a model wrote. When both could apply, the written
+     * answer is the better one.
      */
-    step('decide', { branch: 'fallback', why: 'no passages above the score threshold' });
+    const data = await queryDatabase({ tenantId, agentId, question, step, signal: deadline });
+
+    if (data) {
+      return generateFromData({
+        tenantId,
+        config,
+        question,
+        history,
+        data,
+        startAt,
+        deadline,
+        trace,
+        step,
+        startedAt,
+      });
+    }
+
+    /*
+     * Nothing anywhere. Generation is skipped entirely rather than asking a
+     * model to answer from an empty context — which costs a call and invites
+     * exactly the invention the threshold exists to prevent.
+     */
+    step('decide', { branch: 'fallback', why: 'no passages and no data' });
 
     return finish({
       answer: fallbackFor(config),
@@ -497,6 +525,148 @@ export async function loadPromptConfig(tenantId, agentId) {
   });
 
   return config ?? defaultPromptConfig();
+}
+
+/**
+ * Ask the customer's own database, if there is one (module 24.05).
+ *
+ * Everything about *how* — generating the SQL, refusing it, running it inside a
+ * read-only transaction, logging it — lives in `database-connector.service.js`.
+ * This is the graph's view: a step that either produces rows or does not.
+ *
+ * A failure is not an error here. No connection, no shared tables, a question
+ * the model declined to turn into SQL, a query the guard refused, a database
+ * that timed out — all of them mean the same thing to the graph, which is that
+ * there is nothing to answer from.
+ */
+async function queryDatabase({ tenantId, agentId, question, step, signal }) {
+  try {
+    const data = await answerFromDatabase({ tenantId, question, agentId, signal });
+
+    step('database', data ? { rows: data.rowCount, tables: data.tables } : { rows: 0 });
+    return data && data.rowCount > 0 ? data : null;
+  } catch (error) {
+    // Already logged and recorded by the connector; the graph carries on to the
+    // fallback rather than turning a data question into an error.
+    log.warn({ err: error, tenantId }, 'The database branch failed');
+    step('database', { failed: true, error: error.message });
+    return null;
+  }
+}
+
+/**
+ * Answer from rows rather than from passages.
+ *
+ * The same persona, the same guardrails and the same refusal token — only the
+ * context differs. An agent that behaved differently when the answer came from
+ * a database would be one nobody could reason about, and it would be the data
+ * path that quietly lost the restrictions.
+ *
+ * The citation is the query itself: which tables were read, and the SQL. That
+ * is the only honest source for a number, and it is what makes "where did that
+ * figure come from" answerable.
+ */
+async function generateFromData({
+  config,
+  question,
+  history,
+  data,
+  startAt,
+  deadline,
+  trace,
+  step,
+  startedAt,
+}) {
+  step('decide', { branch: 'database', rows: data.rowCount });
+
+  const messages = [
+    {
+      role: 'system',
+      content: buildSystemPrompt({ config, restrictedTopics: config.restrictedTopics }),
+    },
+    ...history.slice(-HISTORY_TURNS).map((turn) => ({
+      role: turn.role === 'ASSISTANT' ? 'assistant' : 'user',
+      content: turn.content,
+    })),
+    { role: 'user', content: `${renderRows(data)}\n\nQUESTION: ${question}` },
+  ];
+
+  let completion;
+  try {
+    completion = await complete({
+      messages,
+      temperature: config.temperature,
+      maxTokens: config.maxTokens,
+      startAt,
+      signal: deadline,
+    });
+  } catch (error) {
+    log.error({ err: error }, 'Generation from data failed');
+    step('generate', { failed: true, error: error.message });
+
+    return finish({
+      answer: fallbackFor(config),
+      citations: [],
+      answered: false,
+      reason: 'generation_failed',
+      usage: { model: null, tokensIn: 0, tokensOut: 0 },
+      trace,
+      startedAt,
+    });
+  }
+
+  step('generate', { model: completion.model, tokensOut: completion.tokensOut, from: 'database' });
+
+  if (isRefusal(completion.text)) {
+    step('refusal', { by: 'model' });
+
+    return finish({
+      answer: fallbackFor(config),
+      citations: [],
+      answered: false,
+      reason: 'model_declined',
+      usage: usageOf(completion),
+      trace,
+      startedAt,
+    });
+  }
+
+  const guarded = applyGuardrails({ answer: completion.text, question, config });
+
+  if (guarded.blocked) {
+    step('guardrail', { blocked: true, topic: guarded.verdict.topic });
+
+    return finish({
+      answer: guarded.answer,
+      citations: [],
+      answered: false,
+      reason: 'restricted_topic',
+      usage: usageOf(completion),
+      trace,
+      startedAt,
+    });
+  }
+
+  step('guardrail', { blocked: false });
+
+  return finish({
+    answer: guarded.answer,
+    citations: [
+      {
+        marker: 1,
+        kind: 'database',
+        label: `your database (${data.tables.join(', ')})`,
+        sql: data.sql,
+        rowCount: data.rowCount,
+        inferred: false,
+      },
+    ],
+    answered: true,
+    reason: 'answered_from_data',
+    usage: usageOf(completion),
+    trace,
+    startedAt,
+  });
 }
 
 /**

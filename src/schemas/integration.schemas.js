@@ -108,3 +108,44 @@ export const sendDraftSchema = z
   .strict();
 
 export const messageIdParam = z.object({ id: uuid }).strict();
+
+/**
+ * Which tables the agent may read (module 24.03).
+ *
+ * `schema.table`, verified against the real database before it is stored — a
+ * typo here would otherwise become an agent that silently cannot answer.
+ */
+export const shareTablesSchema = z
+  .object({
+    allowedTables: z
+      .array(
+        z
+          .string()
+          .trim()
+          .min(1)
+          .max(200)
+          /*
+           * Letters, digits, underscores and one dot. Anything else is either a
+           * quoted identifier this build does not support or an attempt to get
+           * something past the guard by way of the allow-list itself.
+           */
+          .regex(/^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)?$/, 'Use schema.table, letters and digits only.'),
+      )
+      .max(100),
+  })
+  .strict();
+
+/** Reading the query log (module 24.06). */
+export const queryLogQuerySchema = z
+  .object({
+    outcome: z.enum(['ran', 'blocked', 'failed']).optional(),
+    limit: z.coerce.number().int().min(1).max(200).default(50),
+  })
+  .strict();
+
+/** Trying a question against the database from the setup screen. */
+export const tryQuestionSchema = z
+  .object({
+    question: z.string().trim().min(1).max(1000),
+  })
+  .strict();

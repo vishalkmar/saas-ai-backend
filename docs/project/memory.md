@@ -565,3 +565,41 @@ on: in an inbox, "I do not know" is worse than the enquiry waiting for a person.
 
 **Two similar cards on one page need `role="region"` and an `aria-label`.** For a screen reader
 first, and it is what lets a test scope to one of them.
+
+**A language model writing SQL against a customer's production database needs three independent
+layers, and none may be trusted alone.** (1) Parse and check the statement — one SELECT, allow-listed
+tables only. (2) A read-only transaction with a statement timeout, so the *server* refuses a write.
+(3) Verify the account is read-only rather than believing it. Test each with the others removed —
+a layer that only works when the others do is not a layer.
+
+**Run the lexical checks before the parser.** The parser is a dependency whose bugs become security
+holes; semicolons outside literals, comments, null bytes and "does not start with SELECT" are wrong
+shapes regardless of what any parser thinks.
+
+**`SELECT … INTO` parses as a select and creates a table.** A statement-type check alone misses it.
+
+**A read-only transaction does not stop `pg_read_file`, `dblink` or `load_file`** — reading a file
+is a read. Only the statement check can.
+
+**In a SQL AST, a column reference carries a table name too** — `SELECT c.name FROM customers c`
+gives a node with `table: 'c'`, the alias. Only `FROM` entries are tables; recording aliases refuses
+every aliased join.
+
+**A CTE named after a real table is not that table.** The parser's flat table list loses the
+distinction, so `WITH orders AS (SELECT * FROM salaries)` satisfies an allow-list entry for `orders`
+while reading `salaries`. Walk the tree.
+
+**An unqualified table name may match a qualified allow-list entry, but only when exactly one entry
+has that name.** Two schemas with the same table means the reference is ambiguous — refuse rather
+than guess which of a customer's tables to expose.
+
+**Never probe write access with `CREATE TEMP TABLE`.** `TEMP` is granted to `PUBLIC` by default, so
+a properly restricted account passes and the probe reports "writable" for everybody. Ask
+`has_table_privilege` — not `information_schema.table_privileges`, which lists only *direct* grants
+and misses everything inherited through a role.
+
+**`node-sql-parser` is CommonJS.** `import { Parser }` throws under plain Node; Vitest's transform
+hides it, so the failure appears only when the server boots. Default-import and destructure.
+
+**Prisma's introspection queries differ per engine.** Passing a parameter to a Postgres statement
+with no placeholder is a bind error, not a no-op.

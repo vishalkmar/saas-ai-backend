@@ -15,9 +15,12 @@ import {
   emailSettingsSchema,
   integrationIdParam,
   messageIdParam as draftIdParam,
+  queryLogQuerySchema,
   sendDraftSchema,
+  shareTablesSchema,
   templateSendSchema,
   testSendSchema,
+  tryQuestionSchema,
 } from '../schemas/integration.schemas.js';
 import {
   callIdParam,
@@ -104,6 +107,13 @@ import {
   integrationCatalog,
   listIntegrations,
 } from '../services/integration.service.js';
+import {
+  answerFromDatabase,
+  databaseStatus,
+  listQueryLog,
+  readSchema,
+  shareTables,
+} from '../services/database-connector.service.js';
 import {
   emailStatus,
   listDrafts,
@@ -578,6 +588,78 @@ router.post(
   validate({ body: templateSendSchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: await sendApprovedTemplate({ tenantId: req.auth.tenantId, ...req.body }) });
+  }),
+);
+
+// --- The customer's own database (Phase 24) ----------------------------------
+
+router.get(
+  '/database/status',
+  asyncHandler(async (req, res) => {
+    res.json({ data: await databaseStatus(req.auth.tenantId) });
+  }),
+);
+
+/**
+ * Everything the connected account can see (module 24.02).
+ *
+ * Reading the schema is open to every member: knowing which tables exist is how
+ * somebody decides what to share, and it exposes structure rather than data.
+ */
+router.get(
+  '/database/schema',
+  asyncHandler(async (req, res) => {
+    res.json({ data: await readSchema(req.auth.tenantId) });
+  }),
+);
+
+/**
+ * Choose what the agent may read (module 24.03).
+ *
+ * Owner-only. This is the control that decides what a language model can reach
+ * inside somebody's production database, and it is not a preference.
+ */
+router.put(
+  '/database/tables',
+  ownerOnly,
+  validate({ body: shareTablesSchema }),
+  asyncHandler(async (req, res) => {
+    res.json({ data: await shareTables(req.auth.tenantId, req.body.allowedTables) });
+  }),
+);
+
+/** What the agent has read, and what was refused (module 24.06). */
+router.get(
+  '/database/queries',
+  validate({ query: queryLogQuerySchema }),
+  asyncHandler(async (req, res) => {
+    res.json({ data: await listQueryLog(req.auth.tenantId, req.query) });
+  }),
+);
+
+/**
+ * Try a question and see the SQL it produces.
+ *
+ * The setup screen's equivalent of the persona preview: run the whole thing —
+ * generation, the guard, the read-only transaction — and show what happened,
+ * including the query. That is the only way a customer can satisfy themselves
+ * about what the agent will actually do to their database.
+ */
+router.post(
+  '/database/try',
+  ownerOnly,
+  validate({ body: tryQuestionSchema }),
+  asyncHandler(async (req, res) => {
+    const result = await answerFromDatabase({
+      tenantId: req.auth.tenantId,
+      question: req.body.question,
+    });
+
+    res.json({
+      data: result
+        ? { ran: true, sql: result.sql, tables: result.tables, rowCount: result.rowCount, rows: result.rows, tookMs: result.tookMs }
+        : { ran: false, reason: 'Nothing was run — see the query log for why.' },
+    });
   }),
 );
 

@@ -375,15 +375,23 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done · `[!]` blocked (r
 
 ## Phase 24 — Integration: Custom Database Connector (Read-Only Sandbox)
 
-- [ ] 24.01 DB credential storage (Postgres/MySQL/MongoDB) encrypted at rest
-- [ ] 24.02 Connection test + schema introspection
-- [ ] 24.03 Table/view/column allow-list configuration
-- [ ] 24.04 Strictly read-only query sandbox (separate role, timeout, row limits)
-- [ ] 24.05 NL → safe scoped SQL generation in the LangGraph pipeline
-- [ ] 24.06 Query logging/audit trail
-- [ ] 24.07 Database Connector setup screen with read-only messaging
-- [ ] 24.08 Tests proving write/delete are impossible
-- [ ] 24.09 `docs/integrations/database.md`
+- [x] 24.01 Credentials encrypted at rest — Postgres and MySQL
+- [x] 24.02 Connection test, privilege check and schema introspection
+- [x] 24.03 Table/view allow-list, per table, nothing on by default
+- [x] 24.04 Read-only sandbox — three layers, none trusted to be enough
+- [x] 24.05 NL → scoped SQL in the graph — the third branch Phase 18 deferred
+- [x] 24.06 Query audit trail — every attempt, including every refusal
+- [x] 24.07 Setup screen that makes the promise checkable — `DatabaseCard.jsx`
+- [x] 24.08 Tests against a real database with a real read-only role — 50 unit, 50 integration
+- [x] 24.09 `docs/integrations/database.md`
+
+> **MongoDB is deliberately not included.** It has no SQL, so none of layer 1 applies — it needs an
+> aggregation-pipeline generator and its own safety model, which is a phase's work rather than a
+> driver swap. A half-checked one would be worse than none.
+>
+> The three layers are tested *separately*, each with the others removed: the guard on its own, the
+> read-only transaction by running an `UPDATE` past the guard as the database owner, and the
+> read-only role by connecting as it. A layer that only works when the other two do is not a layer.
 
 ## Phase 25 — Integration: Website Widget SDK
 

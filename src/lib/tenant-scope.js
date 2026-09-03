@@ -35,6 +35,12 @@ export const TENANT_SCOPED_MODELS = new Set([
   'TenantCredit',
   'SupportTicket',
   'WebhookEndpoint',
+  /*
+   * A customer's record of what the agent read from their own database. Scoped
+   * like any other tenant data — the opposite of `ProcessedWebhook` below,
+   * which is a platform-wide idempotency key rather than anybody's data.
+   */
+  'DatabaseQueryLog',
 ]);
 
 /**

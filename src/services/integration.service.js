@@ -62,6 +62,18 @@ const TYPES = {
     feature: 'email_channel',
     required: ['imapHost', 'imapUser', 'imapPassword', 'smtpHost', 'smtpUser', 'fromAddress'],
   },
+
+  DATABASE: {
+    label: 'Your own database',
+    /*
+     * Only the password. The host, port, database and username are shown back
+     * to the customer on the setup screen — they are how somebody recognises
+     * which connection this is, and hiding them would make the screen useless.
+     */
+    secrets: ['password'],
+    feature: 'custom_database',
+    required: ['engine', 'host', 'database', 'user', 'password'],
+  },
 };
 
 /** The types this build knows about, for the hub. */
