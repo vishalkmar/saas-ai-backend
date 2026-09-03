@@ -71,6 +71,11 @@ internal commentary in front of a customer.
 | `support.ticket_updated`    | TENANT |   INFO   | in-app, email          |   —    |
 | `agent.training_completed`  | TENANT | SUCCESS  | in-app, webhook        |   ✅   |
 | `agent.training_failed`     | TENANT | CRITICAL | in-app, email, webhook |   —    |
+| `voice.transfer_requested`  | TENANT | CRITICAL | in-app, email, webhook |   —    |
+
+`voice.transfer_requested` is the one event here where a delay costs something
+irrecoverable: a caller is on the line *now*, and by the time a digest goes out
+they have hung up. That is why it is CRITICAL, emailed, and not digestible.
 
 Four events are **defined but not yet emitted**: `usage.quota_warning`,
 `usage.quota_exceeded` (Phase 29), `support.ticket_raised`,

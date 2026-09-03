@@ -1,9 +1,11 @@
 import { z } from 'zod';
 
+import { queryBoolean } from './query.js';
+
 import { CHANNELS, eventKeys } from '../config/events.js';
 
 export const listNotificationsQuerySchema = z.object({
-  unreadOnly: z.coerce.boolean().default(false),
+  unreadOnly: queryBoolean(false),
   limit: z.coerce.number().int().min(1).max(100).default(50),
   /// Cursor for "load older": everything created before this instant.
   before: z.coerce.date().optional(),

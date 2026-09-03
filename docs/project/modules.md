@@ -316,16 +316,23 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done · `[!]` blocked (r
 
 ## Phase 21 — Voice / Call Agent Engine
 
-- [ ] 21.01 Telephony/voice provider integration (SIP/PSTN or WebRTC)
-- [ ] 21.02 Streaming speech-to-text for live transcription
-- [ ] 21.03 Wire live transcript into the Phase 18/20 pipeline
-- [ ] 21.04 Text-to-speech for agent responses
-- [ ] 21.05 Call recording + storage with consent messaging
-- [ ] 21.06 Transfer-to-human fallback flow
-- [ ] 21.07 Call UI (Playground + widget) with live transcript
-- [ ] 21.08 Call-minute metering feeding Phase 29
-- [ ] 21.09 Tests using recorded sample audio
-- [ ] 21.10 `docs/voice.md`
+- [x] 21.01 Browser calls end to end, plus a telephony adapter — `telephony.service.js`
+- [x] 21.02 Turn detection and per-utterance transcription — `lib/voice/audio.js`
+- [x] 21.03 Transcript into the Phase 18 agent — the same `ask()`, unchanged
+- [x] 21.04 Text-to-speech — `lib/media/tts.js`, cleaned and split for a listener
+- [x] 21.05 Recording with consent asked **before** anything is captured
+- [x] 21.06 Transfer to a human — asked for, or twice unanswered
+- [x] 21.07 Call UI with a live transcript — `CallPanel.jsx`, `useMicrophone.js`
+- [x] 21.08 Call-minute metering — `usage.service.js`, feeding Phase 9's overage
+- [x] 21.09 Tests on generated sample audio — 27 unit, 41 integration, 17 frontend
+- [x] 21.10 `docs/voice.md`
+
+> The browser path runs end to end today and needs no telephony account. The PSTN adapter's
+> verifiable parts — signature checks, call-control markup, the media-frame protocol, µ-law
+> conversion, turn detection — are real and tested; a call actually arriving needs a provider
+> account, a purchased number and Indian business KYC. An inbound call is **refused** unless
+> `TELEPHONY_AGENT_ID` names the agent, because inferring one would eventually connect a caller to
+> another tenant's agent.
 
 ## Phase 22 — Integration: WhatsApp Business Connector
 

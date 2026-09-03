@@ -453,3 +453,41 @@ webviews, and an auto-scroll that throws takes the whole component down.
 
 **Clean up in `afterEach` before asserting in it.** An assertion that throws first skips the cleanup
 below it, and the *next* test fails on stale data instead of on its own behaviour.
+
+**`z.coerce.boolean()` must never touch a query string.** It is `Boolean(value)`, and
+`Boolean('false')` is **true** — so `?immediate=false` cancels a subscription immediately. Three of
+these were live before Phase 21 found them. Use `queryBoolean()` from `src/schemas/query.js`, and
+`bool()` from `env.js` for environment variables.
+
+**`'.!?'.includes('')` is true.** `String.prototype.includes('')` always returns true, so a
+`while` loop testing `text[i] ?? ''` never terminates at the end of a string. Test the character
+itself.
+
+**A regex that cannot match at a position skips forward and loses text.** `[^.!?]+([.!?]+(?=\s|$))`
+fails on "₹1.50" and silently matches from *after* the stop — "The fee is ₹1" disappears. Scan
+character by character when nothing may be dropped.
+
+**Ask for consent before opening the microphone, not after.** "We started listening and will stop if
+you object" is not consent. On telephony that means the announcement is the first `<Say>` in the
+answer markup; in a browser it means before `getUserMedia` is called at all.
+
+**A phone number carries no tenant.** Routing an inbound call to "the default agent" eventually
+connects one company's caller to another company's agent, and looks like a working line the whole
+time. Name the agent explicitly or refuse the call.
+
+**Decode µ-law before measuring loudness.** It is logarithmic: byte values have no linear
+relationship to energy, so a detector measuring raw bytes ends every turn in the wrong place.
+
+**Filter out the agent's own voice on a telephone line.** It is one channel, so the agent hears
+itself, transcribes itself, and answers its own answer until the call runs away.
+
+**Clean text before speaking it.** A voice reads `[1]` as "bracket one" and `**` as "asterisk
+asterisk". `toSpokenChunks` exists for this.
+
+**Render an error outside the state branch that caused it.** A call that failed to *open* never
+reaches the connected state, so an error rendered only there leaves a button that appears to do
+nothing.
+
+**`UsageRecord` is written by `recordUsage` in `usage.service.js`** — nothing wrote to it before
+Phase 21, though Phase 9 has read it since it was built. Metering failures are logged, never thrown:
+losing a minute of billing costs a rupee, failing the call costs a customer.

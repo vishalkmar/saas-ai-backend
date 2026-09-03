@@ -3,12 +3,20 @@ import express, { Router } from 'express';
 import { env } from '../config/env.js';
 import { uploadCatalog } from '../config/upload-types.js';
 import { asyncHandler } from '../lib/async-handler.js';
-import { NotFoundError } from '../lib/errors.js';
+import { NotFoundError, ValidationError } from '../lib/errors.js';
+import { synthesise } from '../lib/media/tts.js';
 import { prisma } from '../lib/prisma.js';
 import { identify, requireTenantUser } from '../middleware/authenticate.middleware.js';
 import { requireTenantRole } from '../middleware/authorize.middleware.js';
 import { validate } from '../middleware/validate.middleware.js';
 import { openEventStream, sendStreamError } from '../lib/sse.js';
+import {
+  callIdParam,
+  consentSchema,
+  openCallSchema,
+  speakSchema,
+  utteranceQuerySchema,
+} from '../schemas/voice.schemas.js';
 import {
   chatSchema,
   conversationRatingSchema,
@@ -77,6 +85,15 @@ import {
   saveDraft,
 } from '../services/prompt-config.service.js';
 import { retrieve } from '../services/retrieval.service.js';
+import { telephonyCapability } from '../services/telephony.service.js';
+import {
+  closeSession,
+  getSession,
+  handleUtterance,
+  openSession,
+  setRecordingConsent,
+  voiceCapability,
+} from '../services/voice.service.js';
 import { getTenantOverview, searchWorkspace } from '../services/tenant-overview.service.js';
 import {
   changeRole,
@@ -98,6 +115,15 @@ import {
 } from '../services/upload.service.js';
 
 const router = Router();
+
+/** A filename the transcription API can infer a container from. */
+function filenameFor(mimeType = '') {
+  if (mimeType.includes('webm')) return 'utterance.webm';
+  if (mimeType.includes('ogg')) return 'utterance.ogg';
+  if (mimeType.includes('mp4') || mimeType.includes('m4a')) return 'utterance.m4a';
+  if (mimeType.includes('mpeg') || mimeType.includes('mp3')) return 'utterance.mp3';
+  return 'utterance.wav';
+}
 
 /** 404 unless this agent belongs to this workspace. */
 async function requireOwnAgent(tenantId, agentId) {
@@ -407,6 +433,140 @@ router.post(
         run: req.body.run,
       }),
     });
+  }),
+);
+
+// =============================================================================
+//  Voice (Phase 21)
+// =============================================================================
+
+/**
+ * Whether this deployment can take calls, and how.
+ *
+ * Answered before a call is attempted so the UI can say "spoken replies are off
+ * on this deployment" rather than presenting a microphone that produces
+ * silence.
+ */
+router.get(
+  '/voice/capability',
+  asyncHandler(async (req, res) => {
+    res.json({ data: { ...voiceCapability(), telephony: telephonyCapability() } });
+  }),
+);
+
+/** Open a call (module 21.01). */
+router.post(
+  '/voice/calls',
+  validate({ body: openCallSchema }),
+  asyncHandler(async (req, res) => {
+    const { agentId, useDraft, record } = req.body;
+
+    res.status(201).json({
+      data: await openSession({
+        tenantId: req.auth.tenantId,
+        agentId,
+        channel: 'VOICE',
+        config: useDraft ? await draftPersona(req.auth.tenantId, agentId) : undefined,
+        record,
+      }),
+    });
+  }),
+);
+
+/**
+ * One spoken turn (modules 21.02–21.04).
+ *
+ * The audio is the raw request body. Base64 inside a JSON envelope would
+ * inflate every utterance by a third and buffer it twice for nothing.
+ *
+ * The reply comes back as JSON with the audio base64-encoded *once*, because it
+ * arrives alongside the transcript, the citations and the transfer decision —
+ * and a client that had to make a second request for the sound would play it
+ * after it had already shown the words.
+ */
+router.post(
+  '/voice/calls/:id/utterance',
+  validate({ params: callIdParam, query: utteranceQuerySchema }),
+  express.raw({
+    type: '*/*',
+    // Generous for two minutes of compressed speech, and far below the upload
+    // ceiling — this is one sentence, not a document.
+    limit: '10mb',
+  }),
+  asyncHandler(async (req, res) => {
+    if (!req.body?.length) {
+      throw new ValidationError([{ field: 'audio', message: 'No audio was sent.' }]);
+    }
+
+    const turn = await handleUtterance({
+      sessionId: req.params.id,
+      audio: req.body,
+      mimeType: req.query.mimeType,
+      filename: filenameFor(req.query.mimeType),
+      interim: req.query.interim,
+      speak: req.query.speak,
+    });
+
+    res.json({
+      data: {
+        ...turn,
+        speech: turn.speech
+          ? {
+              mimeType: turn.speech.mimeType,
+              ttsMs: turn.speech.ttsMs,
+              audio: turn.speech.audio.toString('base64'),
+            }
+          : null,
+      },
+    });
+  }),
+);
+
+/** Speak a specific line — the greeting, or the consent announcement. */
+router.post(
+  '/voice/speak',
+  validate({ body: speakSchema }),
+  asyncHandler(async (req, res) => {
+    const capability = voiceCapability();
+    if (!capability.speech.available) {
+      return res.json({ data: { audio: null, reason: capability.speech.reason } });
+    }
+
+    const speech = await synthesise(req.body.text, { voice: req.body.voice });
+
+    return res.json({
+      data: {
+        audio: speech.audio.toString('base64'),
+        mimeType: speech.mimeType,
+        voice: speech.voice,
+      },
+    });
+  }),
+);
+
+/** The caller's answer to the recording announcement (module 21.05). */
+router.post(
+  '/voice/calls/:id/consent',
+  validate({ params: callIdParam, body: consentSchema }),
+  asyncHandler(async (req, res) => {
+    res.json({ data: setRecordingConsent(req.params.id, req.body.consented) });
+  }),
+);
+
+router.get(
+  '/voice/calls/:id',
+  validate({ params: callIdParam }),
+  asyncHandler(async (req, res) => {
+    res.json({ data: getSession(req.params.id, req.auth.tenantId) });
+  }),
+);
+
+/** Hang up: store the recording, bill the minutes, close the conversation. */
+router.post(
+  '/voice/calls/:id/hangup',
+  validate({ params: callIdParam }),
+  asyncHandler(async (req, res) => {
+    res.json({ data: await closeSession(req.params.id, { reason: 'hangup' }) });
   }),
 );
 

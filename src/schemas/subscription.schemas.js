@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { queryBoolean } from './query.js';
+
 const reason = z.string().trim().min(3, 'Give a reason — it is recorded in the audit log').max(500);
 
 /**
@@ -41,7 +43,7 @@ export const cancelSubscriptionSchema = z.object({
 
 /** Admin-only. A customer cancelling their own plan never ends service today. */
 export const adminCancelSubscriptionSchema = cancelSubscriptionSchema.extend({
-  immediate: z.coerce.boolean().default(false),
+  immediate: queryBoolean(false),
 });
 
 export const resumeSubscriptionSchema = z.object({ reason: reason.optional() });
@@ -57,7 +59,7 @@ export const runJobSchema = z.object({
    * destructive version of "raise every invoice" should be something an
    * operator opts into, not the default of a button on an admin screen.
    */
-  dryRun: z.coerce.boolean().default(true),
+  dryRun: queryBoolean(true),
 });
 
 export const jobNameParam = z.object({

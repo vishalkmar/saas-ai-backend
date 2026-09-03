@@ -245,6 +245,66 @@ const schema = z.object({
     .positive()
     .default(10 * 60_000),
 
+  // --- voice (Phase 21) -------------------------------------------------------
+
+  /**
+   * Spoken replies, over an OpenAI-compatible `/audio/speech` endpoint.
+   *
+   * Unset, calls still work: the agent answers in text and the caller is told
+   * plainly that audio is off. A silent call is worse than a written one.
+   */
+  TTS_MODEL: z.string().optional(),
+  TTS_BASE_URL: z.string().url().optional(),
+  TTS_API_KEY: z.string().optional(),
+  TTS_VOICE: z.string().default('alloy'),
+  /*
+   * Far shorter than the transcription timeout. This is a person waiting on a
+   * call with nothing to look at — thirty seconds of silence is a hang-up.
+   */
+  TTS_TIMEOUT_MS: z.coerce.number().int().positive().default(20_000),
+
+  /** How long a voice session may sit idle before it is closed and billed. */
+  VOICE_SESSION_TTL_MS: z.coerce.number().int().positive().default(15 * 60_000),
+
+  /**
+   * Longest single utterance accepted, in seconds.
+   *
+   * A bound on what one request can cost: transcription is priced per second of
+   * audio, and without this a client can post an hour of it.
+   */
+  VOICE_MAX_UTTERANCE_SECONDS: z.coerce.number().int().positive().default(120),
+
+  /**
+   * Whether calls are recorded, and what the caller is told before they are.
+   *
+   * Off by default, deliberately. Recording somebody without telling them is
+   * illegal in much of the world and always a betrayal; making a customer turn
+   * it on means somebody decided to.
+   */
+  VOICE_RECORDING_ENABLED: bool('false'),
+
+  // --- telephony (module 21.01) ----------------------------------------------
+
+  /**
+   * The telephony provider, when there is one.
+   *
+   * `webrtc` is the browser path and needs nothing. A PSTN provider needs an
+   * account, a purchased number and — in India — business KYC, so it stays off
+   * until somebody has done that.
+   */
+  TELEPHONY_PROVIDER: z.enum(['none', 'twilio']).default('none'),
+  TELEPHONY_ACCOUNT_SID: z.string().optional(),
+  TELEPHONY_AUTH_TOKEN: z.string().optional(),
+  TELEPHONY_NUMBER: z.string().optional(),
+  /**
+   * Which agent answers that number.
+   *
+   * Named explicitly because a phone call carries no workspace: anything
+   * inferred here ("the default agent") would eventually connect one company's
+   * caller to another company's agent, trained on another company's documents.
+   */
+  TELEPHONY_AGENT_ID: z.string().uuid().optional(),
+
   /**
    * ffmpeg, for video: the audio track has to come out before it can be
    * transcribed, and keyframes before they can be described.

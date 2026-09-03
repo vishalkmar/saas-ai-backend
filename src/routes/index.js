@@ -19,6 +19,7 @@ import fileRoutes from './files.routes.js';
 import publicEmailRoutes from './emails.public.routes.js';
 import publicLeadRoutes from './leads.public.routes.js';
 import notificationRoutes from './notifications.routes.js';
+import voiceWebhookRoutes from './voice.webhook.routes.js';
 import webhookRoutes from './webhooks.routes.js';
 import publicPlanRoutes from './plans.public.routes.js';
 import tenantRoutes from './tenant.routes.js';
@@ -91,6 +92,11 @@ router.use('/tenant', tenantRoutes);
 // Phase 11 — one router for both realms: an admin and a tenant user ask the
 // same questions about their own notifications.
 router.use('/notifications', notificationRoutes);
+// Phase 21 — inbound telephone calls. Public like the payment webhook, and
+// authorised the same way: a signature over the request, not a bearer token,
+// because a telephone network has nowhere to put one.
+router.use('/voice/telephony', voiceWebhookRoutes);
+
 router.use('/webhooks', webhookRoutes);
 router.use('/admin/notifications', adminNotificationRoutes);
 

@@ -245,6 +245,32 @@ export const EVENTS = {
     body: (p) => p.reason ?? 'The document could not be processed.',
     link: () => '/app/knowledge',
   },
+
+  // ------------------------------------------------------------------ voice
+  /**
+   * Somebody on a call wanted a person (module 21.06).
+   *
+   * `CRITICAL` and emailed, because it is the one notification in this file
+   * where a delay costs something irrecoverable: a caller is on the line now.
+   * By the time a digest goes out they have hung up.
+   */
+  'voice.transfer_requested': {
+    scope: 'TENANT',
+    level: 'CRITICAL',
+    channels: ['IN_APP', 'EMAIL', 'WEBHOOK'],
+    digestible: false,
+    description: 'A call needs a human. Phase 21 fires it.',
+    title: () => 'A caller asked for a person',
+    body: (p) => TRANSFER_REASONS[p.reason] ?? 'The agent could not help.',
+    link: (p) => (p.conversationId ? `/app/conversations/${p.conversationId}` : '/app/playground'),
+  },
+};
+
+/** Why a call was escalated, in words a person reading a notification wants. */
+const TRANSFER_REASONS = {
+  requested: 'They asked to speak to someone.',
+  repeated_no_answer: 'The agent could not answer twice in a row.',
+  long_conversation: 'A long call that was going in circles.',
 };
 
 export const CHANNELS = ['IN_APP', 'EMAIL', 'WEBHOOK'];
