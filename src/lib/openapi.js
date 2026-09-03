@@ -1,0 +1,708 @@
+/**
+ * The OpenAPI document, built from the schemas the server actually validates
+ * with (modules 27.01, 27.03).
+ *
+ * ## Why this is generated rather than written
+ *
+ * A hand-written spec is a second description of the API that nobody updates.
+ * It is wrong within a month, and it is wrong in the worst possible way: it
+ * looks authoritative. So every request shape here comes from the same Zod
+ * schema `validate()` runs, and every path comes from the router itself.
+ *
+ * Response shapes are the exception and are declared below by hand, because
+ * there is nothing to derive them from — the server validates what comes *in*,
+ * not what goes out. They are kept honest by `public-api.test.js`, which
+ * asserts the exact key set of every response, and by `openapi.test.js`, which
+ * checks the two agree.
+ *
+ * ## The converter is deliberately small
+ *
+ * It handles the constructs the public schemas actually use and **throws** on
+ * anything else, rather than emitting a permissive `{}` for a shape it did not
+ * understand. A spec that quietly describes an unknown field as "anything" is
+ * worse than a build that fails: somebody would ship against it.
+ */
+
+import {
+  addDocumentSchema,
+  addWebsiteSchema,
+  askSchema,
+  listConversationsQuerySchema,
+  listDocumentsQuerySchema,
+} from '../schemas/public-api.schemas.js';
+
+/**
+ * Zod v3 → JSON Schema, for the constructs this API uses.
+ *
+ * @param {import('zod').ZodTypeAny} schema
+ * @returns {object}
+ */
+export function toJsonSchema(schema) {
+  const def = schema?._def;
+  if (!def) throw new Error('Not a Zod schema.');
+
+  const described = (result) => (def.description ? { ...result, description: def.description } : result);
+
+  switch (def.typeName) {
+    case 'ZodObject': {
+      const shape = def.shape();
+      const properties = {};
+      const required = [];
+
+      for (const [key, value] of Object.entries(shape)) {
+        properties[key] = toJsonSchema(value);
+        if (!isOptional(value)) required.push(key);
+      }
+
+      return described({
+        type: 'object',
+        properties,
+        ...(required.length > 0 ? { required } : {}),
+        // Every public schema is `.strict()`, and saying so in the spec is the
+        // difference between a caller discovering a typo now and wondering
+        // later why their field is ignored.
+        additionalProperties: def.unknownKeys === 'strict' ? false : undefined,
+      });
+    }
+
+    case 'ZodString': {
+      const result = { type: 'string' };
+
+      for (const check of def.checks ?? []) {
+        if (check.kind === 'min') result.minLength = check.value;
+        if (check.kind === 'max') result.maxLength = check.value;
+        if (check.kind === 'uuid') result.format = 'uuid';
+        if (check.kind === 'url') result.format = 'uri';
+        if (check.kind === 'email') result.format = 'email';
+        if (check.kind === 'regex') result.pattern = check.regex.source;
+      }
+
+      return described(result);
+    }
+
+    case 'ZodNumber': {
+      const result = { type: 'number' };
+
+      for (const check of def.checks ?? []) {
+        if (check.kind === 'int') result.type = 'integer';
+        if (check.kind === 'min') result.minimum = check.value;
+        if (check.kind === 'max') result.maximum = check.value;
+      }
+
+      return described(result);
+    }
+
+    case 'ZodBoolean':
+      return described({ type: 'boolean' });
+
+    case 'ZodArray': {
+      const result = { type: 'array', items: toJsonSchema(def.type) };
+      if (def.minLength) result.minItems = def.minLength.value;
+      if (def.maxLength) result.maxItems = def.maxLength.value;
+      return described(result);
+    }
+
+    case 'ZodEnum':
+      return described({ type: 'string', enum: [...def.values] });
+
+    case 'ZodRecord':
+      return described({ type: 'object', additionalProperties: true });
+
+    case 'ZodUnknown':
+    case 'ZodAny':
+      return described({});
+
+    case 'ZodLiteral':
+      return described({ const: def.value });
+
+    /*
+     * Wrappers. Optionality is expressed by absence from `required`, and a
+     * default is documented rather than treated as a different type — a caller
+     * needs to know what happens when they omit a field.
+     */
+    case 'ZodOptional':
+      return toJsonSchema(def.innerType);
+
+    case 'ZodNullable': {
+      const inner = toJsonSchema(def.innerType);
+      return { ...inner, nullable: true };
+    }
+
+    case 'ZodDefault':
+      return { ...toJsonSchema(def.innerType), default: def.defaultValue() };
+
+    case 'ZodEffects':
+      // `.transform()` and `.refine()`. The shape a caller sends is the inner
+      // one; what the server does with it afterwards is not their concern.
+      return toJsonSchema(def.schema);
+
+    default:
+      /*
+       * Deliberately fatal. Emitting `{}` for an unrecognised construct would
+       * publish a spec saying "this field accepts anything", and somebody
+       * would build against it.
+       */
+      throw new Error(
+        `openapi: no JSON Schema mapping for ${def.typeName}. Add one in src/lib/openapi.js.`,
+      );
+  }
+}
+
+function isOptional(schema) {
+  const name = schema?._def?.typeName;
+  return name === 'ZodOptional' || name === 'ZodDefault' || schema.isOptional?.() === true;
+}
+
+// =============================================================================
+
+/** The envelope every error uses, and the reason an SDK has one error path. */
+const ERROR_SCHEMA = {
+  type: 'object',
+  required: ['error'],
+  properties: {
+    error: {
+      type: 'object',
+      required: ['code', 'message', 'details', 'requestId'],
+      properties: {
+        code: { type: 'string', description: 'Machine-readable. Branch on this, never on the message.' },
+        message: { type: 'string', description: 'Written for a person. May be reworded without notice.' },
+        details: { nullable: true, description: 'Per-field problems, when there are any.' },
+        requestId: {
+          type: ['string', 'null'],
+          description: 'Quote this when reporting a problem — it is in our logs against this exact request.',
+        },
+      },
+    },
+  },
+};
+
+const CITATION = {
+  type: 'object',
+  properties: {
+    marker: { type: ['integer', 'null'] },
+    label: { type: ['string', 'null'] },
+    sourceId: { type: ['string', 'null'], format: 'uuid' },
+    url: { type: ['string', 'null'] },
+  },
+};
+
+/**
+ * Response shapes.
+ *
+ * The one hand-written part of this file. Kept honest by `openapi.test.js`,
+ * which compares these against what the endpoints actually return — so a field
+ * added here without being added to the API, or the reverse, fails the build.
+ */
+const RESPONSES = {
+  Answer: {
+    type: 'object',
+    required: ['answer', 'answered', 'reason', 'conversationId', 'messageId', 'citations', 'usage'],
+    properties: {
+      answer: { type: 'string' },
+      answered: {
+        type: 'boolean',
+        description:
+          'false means the agent declined to guess. This is a 200 and is not an error — see reason.',
+      },
+      reason: { type: ['string', 'null'] },
+      conversationId: { type: ['string', 'null'], format: 'uuid' },
+      messageId: { type: ['string', 'null'], format: 'uuid' },
+      citations: { type: 'array', items: CITATION },
+      usage: {
+        type: 'object',
+        properties: {
+          inputTokens: { type: ['integer', 'null'] },
+          outputTokens: { type: ['integer', 'null'] },
+          model: { type: ['string', 'null'] },
+        },
+      },
+    },
+  },
+
+  Agent: {
+    type: 'object',
+    required: ['id', 'name', 'description', 'isDefault', 'status', 'createdAt'],
+    properties: {
+      id: { type: 'string', format: 'uuid' },
+      name: { type: 'string' },
+      description: { type: ['string', 'null'] },
+      isDefault: { type: 'boolean' },
+      status: { type: 'string', description: 'May gain values. Do not switch on it exhaustively.' },
+      createdAt: { type: 'string', format: 'date-time' },
+    },
+  },
+
+  Conversation: {
+    type: 'object',
+    required: [
+      'id',
+      'agentId',
+      'status',
+      'channel',
+      'externalId',
+      'messageCount',
+      'rating',
+      'startedAt',
+      'endedAt',
+      'updatedAt',
+    ],
+    properties: {
+      id: { type: 'string', format: 'uuid' },
+      agentId: { type: 'string', format: 'uuid' },
+      status: { type: 'string' },
+      channel: { type: 'string' },
+      externalId: { type: ['string', 'null'], description: 'Your own thread id, if you sent one.' },
+      messageCount: { type: 'integer' },
+      rating: { type: ['integer', 'null'] },
+      startedAt: { type: 'string', format: 'date-time' },
+      endedAt: { type: ['string', 'null'], format: 'date-time' },
+      updatedAt: { type: 'string', format: 'date-time' },
+    },
+  },
+
+  Message: {
+    type: 'object',
+    required: ['id', 'role', 'content', 'citations', 'createdAt'],
+    properties: {
+      id: { type: 'string', format: 'uuid' },
+      role: { type: 'string' },
+      content: { type: 'string' },
+      citations: { type: 'array', items: CITATION },
+      createdAt: { type: 'string', format: 'date-time' },
+    },
+  },
+
+  Document: {
+    type: 'object',
+    required: [
+      'id',
+      'agentId',
+      'name',
+      'type',
+      'status',
+      'statusMessage',
+      'sourceUrl',
+      'sizeBytes',
+      'chunkCount',
+      'createdAt',
+      'updatedAt',
+    ],
+    properties: {
+      id: { type: 'string', format: 'uuid' },
+      agentId: { type: ['string', 'null'], format: 'uuid' },
+      name: { type: 'string' },
+      type: { type: 'string' },
+      status: {
+        type: 'string',
+        description: 'INDEXED means the agent can answer from it. Anything else means not yet.',
+      },
+      statusMessage: { type: ['string', 'null'] },
+      sourceUrl: { type: ['string', 'null'] },
+      sizeBytes: { type: ['integer', 'null'] },
+      chunkCount: { type: 'integer' },
+      createdAt: { type: 'string', format: 'date-time' },
+      updatedAt: { type: 'string', format: 'date-time' },
+    },
+  },
+
+  KeyInfo: {
+    type: 'object',
+    required: ['key', 'tenant'],
+    properties: {
+      key: {
+        type: 'object',
+        required: ['id', 'name', 'type', 'scopes', 'rateLimitPerMin', 'agentId', 'expiresAt', 'lastUsedAt'],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          name: { type: 'string' },
+          type: { type: 'string', enum: ['LIVE', 'TEST', 'PUBLIC_WIDGET'] },
+          scopes: { type: 'array', items: { type: 'string' } },
+          rateLimitPerMin: { type: 'integer' },
+          agentId: { type: ['string', 'null'], format: 'uuid' },
+          expiresAt: { type: ['string', 'null'], format: 'date-time' },
+          lastUsedAt: { type: ['string', 'null'], format: 'date-time' },
+        },
+      },
+      tenant: {
+        type: 'object',
+        required: ['id', 'name'],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          name: { type: ['string', 'null'] },
+        },
+      },
+    },
+  },
+
+  Usage: {
+    type: 'object',
+    required: ['periodStart', 'periodEnd', 'plan', 'metrics'],
+    properties: {
+      periodStart: { type: 'string', format: 'date-time' },
+      periodEnd: { type: 'string', format: 'date-time' },
+      plan: {
+        type: ['object', 'null'],
+        description: 'null when the workspace has no active subscription.',
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          key: { type: 'string' },
+          name: { type: 'string' },
+        },
+      },
+      metrics: {
+        type: 'object',
+        additionalProperties: {
+          type: 'object',
+          required: ['used', 'limit', 'remaining'],
+          properties: {
+            used: { type: 'integer' },
+            limit: {
+              type: ['integer', 'null'],
+              description: 'null means unmetered on this plan — not zero.',
+            },
+            remaining: { type: ['integer', 'null'] },
+          },
+        },
+      },
+    },
+  },
+
+  Deleted: {
+    type: 'object',
+    required: ['id', 'deleted'],
+    properties: {
+      id: { type: 'string', format: 'uuid' },
+      deleted: { type: 'boolean' },
+    },
+  },
+};
+
+// =============================================================================
+
+const SCOPE_NOTE = (scope) => `Requires the \`${scope}\` scope.`;
+
+/** Every failure an endpoint can produce, in the shape they all share. */
+function errors(...codes) {
+  const catalogue = {
+    400: 'The body was not valid JSON.',
+    401: 'No credential, an invalid one, or a dashboard session where a key is required.',
+    403: 'A valid key without the scope, or reaching outside what the key is bound to.',
+    404: 'No such record — or one belonging to somebody else. The two are deliberately indistinguishable.',
+    422: 'The body parsed but did not validate. `details` lists the fields.',
+    429: 'Rate limited. Honour `Retry-After`.',
+  };
+
+  return Object.fromEntries(
+    codes.map((code) => [
+      String(code),
+      {
+        description: catalogue[code],
+        content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } },
+      },
+    ]),
+  );
+}
+
+function jsonBody(schema, description) {
+  return {
+    required: true,
+    description,
+    content: { 'application/json': { schema } },
+  };
+}
+
+function jsonResponse(ref, description, { array = false } = {}) {
+  const schema = array
+    ? { type: 'array', items: { $ref: `#/components/schemas/${ref}` } }
+    : { $ref: `#/components/schemas/${ref}` };
+
+  return {
+    description,
+    content: {
+      'application/json': {
+        // Every success is wrapped. Saying so once per endpoint is repetitive;
+        // leaving it out would have every caller unwrap something the spec
+        // never mentioned.
+        schema: { type: 'object', required: ['data'], properties: { data: schema } },
+      },
+    },
+  };
+}
+
+/** Query parameters, from the same schema `validate()` uses. */
+function queryParams(schema) {
+  const json = toJsonSchema(schema);
+
+  return Object.entries(json.properties ?? {}).map(([name, property]) => ({
+    name,
+    in: 'query',
+    required: (json.required ?? []).includes(name),
+    schema: property,
+    description: property.description,
+  }));
+}
+
+const ID_PARAM = {
+  name: 'id',
+  in: 'path',
+  required: true,
+  schema: { type: 'string', format: 'uuid' },
+};
+
+/**
+ * Build the document.
+ *
+ * @param {object} [options]
+ * @param {string} [options.serverUrl]  the public base URL of this deployment
+ */
+export function buildOpenApiDocument({ serverUrl = '/v1' } = {}) {
+  return {
+    openapi: '3.0.3',
+    info: {
+      title: 'AI-Agent SaaS Platform API',
+      version: '1.0.0',
+      description: [
+        'Ask your trained agent questions, read its conversations, and manage what it has learned.',
+        '',
+        '**This is the whole public surface.** Everything else under `/v1` — in particular',
+        '`/v1/tenant` and `/v1/admin` — serves the dashboard, changes whenever a screen changes,',
+        'and carries no compatibility promise. Do not build on it.',
+        '',
+        'Inside `v1` nothing that exists will change: no field is removed, renamed or retyped.',
+        'New optional fields and new enum values may appear, so ignore what you do not recognise',
+        'and never switch exhaustively on an enum.',
+      ].join('\n'),
+    },
+    servers: [{ url: serverUrl }],
+
+    tags: [
+      { name: 'Chat', description: 'Ask questions.' },
+      { name: 'Conversations', description: 'Read and close threads.' },
+      { name: 'Training', description: 'What the agent has learned.' },
+      { name: 'Account', description: 'This key, and what it has used.' },
+    ],
+
+    components: {
+      securitySchemes: {
+        apiKey: {
+          type: 'http',
+          scheme: 'bearer',
+          description: [
+            'An API key from **API Keys & SDK** in the dashboard, sent as `Authorization: Bearer sk_live_…`.',
+            '',
+            'A dashboard session (a JWT) is rejected here deliberately: a session belongs to a person at a',
+            'screen and expires accordingly, and building a server integration on one produces an outage',
+            'nobody can explain.',
+          ].join('\n'),
+        },
+      },
+      schemas: { Error: ERROR_SCHEMA, ...RESPONSES },
+    },
+
+    security: [{ apiKey: [] }],
+
+    paths: {
+      '/me': {
+        get: {
+          tags: ['Account'],
+          summary: 'What this key is and what it may do',
+          description:
+            'Needs no scope of its own. The call to make first, and the call to make when something is wrong.',
+          responses: {
+            200: jsonResponse('KeyInfo', 'The key and its workspace.'),
+            ...errors(401, 429),
+          },
+        },
+      },
+
+      '/chat': {
+        post: {
+          tags: ['Chat'],
+          summary: 'Ask a question',
+          description: [
+            SCOPE_NOTE('chat'),
+            '',
+            'A refusal is a **200**: `answered: false` means the agent could not find the answer in your',
+            'documents and declined to guess, which is the product working. Read `reason`.',
+          ].join('\n'),
+          requestBody: jsonBody(toJsonSchema(askSchema)),
+          responses: {
+            200: jsonResponse('Answer', 'The answer, whether or not the agent could give one.'),
+            ...errors(400, 401, 403, 404, 422, 429),
+          },
+        },
+      },
+
+      '/chat/stream': {
+        post: {
+          tags: ['Chat'],
+          summary: 'Ask a question, streamed',
+          description: [
+            SCOPE_NOTE('chat'),
+            '',
+            'Server-sent events. Each event is a JSON object with a `type`: `conversation` first,',
+            'then `token` repeatedly, then `done`. A failure part-way through arrives as an `error`',
+            'event, because the 200 has already been sent.',
+          ].join('\n'),
+          requestBody: jsonBody(toJsonSchema(askSchema)),
+          responses: {
+            200: {
+              description: 'An event stream.',
+              content: { 'text/event-stream': { schema: { type: 'string' } } },
+            },
+            ...errors(400, 401, 403, 404, 422, 429),
+          },
+        },
+      },
+
+      '/agents': {
+        get: {
+          tags: ['Account'],
+          summary: 'List agents',
+          description: `${SCOPE_NOTE('read')} A key bound to one agent sees only that agent.`,
+          responses: {
+            200: jsonResponse('Agent', 'Agents this key can reach.', { array: true }),
+            ...errors(401, 403, 429),
+          },
+        },
+      },
+
+      '/conversations': {
+        get: {
+          tags: ['Conversations'],
+          summary: 'List conversations',
+          description: `${SCOPE_NOTE('read')} Newest first.`,
+          parameters: queryParams(listConversationsQuerySchema),
+          responses: {
+            200: jsonResponse('Conversation', 'Conversations, newest first.', { array: true }),
+            ...errors(401, 403, 422, 429),
+          },
+        },
+      },
+
+      '/conversations/{id}': {
+        get: {
+          tags: ['Conversations'],
+          summary: 'Read one conversation',
+          description: `${SCOPE_NOTE('read')} Includes every message.`,
+          parameters: [ID_PARAM],
+          responses: {
+            200: {
+              description: 'The conversation and its messages.',
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    required: ['data'],
+                    properties: {
+                      data: {
+                        allOf: [
+                          { $ref: '#/components/schemas/Conversation' },
+                          {
+                            type: 'object',
+                            required: ['messages'],
+                            properties: {
+                              messages: {
+                                type: 'array',
+                                items: { $ref: '#/components/schemas/Message' },
+                              },
+                            },
+                          },
+                        ],
+                      },
+                    },
+                  },
+                },
+              },
+            },
+            ...errors(401, 403, 404, 422, 429),
+          },
+        },
+      },
+
+      '/conversations/{id}/close': {
+        post: {
+          tags: ['Conversations'],
+          summary: 'Close a conversation',
+          description: `${SCOPE_NOTE('chat')} Closing writes, so it takes the scope that writes.`,
+          parameters: [ID_PARAM],
+          responses: {
+            200: jsonResponse('Conversation', 'The closed conversation.'),
+            ...errors(401, 403, 404, 422, 429),
+          },
+        },
+      },
+
+      '/documents': {
+        get: {
+          tags: ['Training'],
+          summary: 'List documents',
+          description: SCOPE_NOTE('train'),
+          parameters: queryParams(listDocumentsQuerySchema),
+          responses: {
+            200: jsonResponse('Document', 'What this agent has learned from.', { array: true }),
+            ...errors(401, 403, 422, 429),
+          },
+        },
+        post: {
+          tags: ['Training'],
+          summary: 'Add a document from text',
+          description: [
+            SCOPE_NOTE('train'),
+            '',
+            'Returns **202**, not 201: the document is accepted, not yet searchable. Parsing, chunking',
+            'and embedding happen afterwards — poll `GET /documents` for a `status` of `INDEXED`.',
+          ].join('\n'),
+          requestBody: jsonBody(toJsonSchema(addDocumentSchema)),
+          responses: {
+            202: jsonResponse('Document', 'Accepted and queued for indexing.'),
+            ...errors(400, 401, 403, 404, 422, 429),
+          },
+        },
+      },
+
+      '/documents/website': {
+        post: {
+          tags: ['Training'],
+          summary: 'Add a website',
+          description: `${SCOPE_NOTE('train')} The crawl runs in the background, so this also returns 202.`,
+          requestBody: jsonBody(toJsonSchema(addWebsiteSchema)),
+          responses: {
+            202: jsonResponse('Document', 'Accepted and queued for crawling.'),
+            ...errors(400, 401, 403, 404, 422, 429),
+          },
+        },
+      },
+
+      '/documents/{id}': {
+        delete: {
+          tags: ['Training'],
+          summary: 'Remove a document',
+          description: `${SCOPE_NOTE('train')} The agent stops answering from it.`,
+          parameters: [ID_PARAM],
+          responses: {
+            200: jsonResponse('Deleted', 'Removed.'),
+            ...errors(401, 403, 404, 422, 429),
+          },
+        },
+      },
+
+      '/usage': {
+        get: {
+          tags: ['Account'],
+          summary: 'This month’s usage',
+          description: [
+            SCOPE_NOTE('reports'),
+            '',
+            'The calendar month in UTC, which is the window that is metered and invoiced. Note this is',
+            'not necessarily your subscription period.',
+          ].join('\n'),
+          responses: {
+            200: jsonResponse('Usage', 'Usage for the current calendar month.'),
+            ...errors(401, 403, 429),
+          },
+        },
+      },
+    },
+  };
+}

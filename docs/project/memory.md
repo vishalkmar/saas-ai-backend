@@ -677,3 +677,35 @@ measures whoever's laptop is running the suite; keep one only as a loose smoke a
 reused and a package name, once claimed by someone else, is gone. Phase 26 wrote the SDKs and the
 release process and deliberately published nothing — the names, the real API host and the tokens
 are the business's decisions to make first.
+
+**Documentation drifts silently, and only a test stops it.** The docs landing page had been
+documenting `@agent-platform/sdk` and `client.chat({ agentId, message })` — a package and a method
+that have never existed. Nobody noticed because nothing checked. Every sample now lives in one
+module and a test asserts each method named in one exists on a shipped SDK and each path exists in
+the OpenAPI document.
+
+**Generate the reference from the schemas the server validates with.** A hand-written spec is a
+second description of the API: wrong within a month, and wrong in the worst way, because it looks
+authoritative. `/v1/openapi.json` is built from the same Zod schemas `validate()` runs, and
+`openapi.test.js` reads the routes off the Express router — so an endpoint added without being
+documented, or documented after being removed, fails the build.
+
+**A schema converter must throw on what it does not recognise.** Emitting `{}` for an unknown Zod
+construct publishes a spec saying "this field accepts anything", and somebody builds against it. A
+failing build is the cheaper outcome.
+
+**A "try it" console is the one part of a docs site that can do damage.** It refuses `sk_live_`
+before the request is built — a live key there would spend the customer's quota and appear in their
+real transcripts as though a customer had asked. It is offered on reads and on chat only: a button
+that deletes somebody's documents from a public page is not a feature, however it is labelled. The
+key is never stored anywhere.
+
+**Read the implementation before documenting it.** The webhook page's header name, signature
+format, tolerance and retry schedule were all read out of `webhook.service.js`. A webhook page that
+gets the signing scheme slightly wrong costs every reader an afternoon.
+
+**In-browser search beats an index for a corpus this small.** A few dozen sections match in under a
+millisecond with no service to run and nothing that can go stale — which is the usual failure of
+docs search, answering from the index of a version no longer deployed. The endpoint half of the
+corpus is built from the live OpenAPI document, so a new endpoint is searchable the moment it
+deploys.

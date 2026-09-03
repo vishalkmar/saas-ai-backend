@@ -419,14 +419,14 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done · `[!]` blocked (r
 
 ## Phase 27 — API Documentation Portal
 
-- [ ] 27.01 Docs site scaffold
-- [ ] 27.02 Getting Started, Authentication, SDK Install pages
-- [ ] 27.03 Auto-generated Core Endpoints reference from OpenAPI
-- [ ] 27.04 Training API, Webhooks, Rate Limits & Errors pages
-- [ ] 27.05 Interactive 'try it' console (test keys only, rate-limited)
-- [ ] 27.06 Changelog page fed by release notes
-- [ ] 27.07 Docs search
-- [ ] 27.08 Tests ensuring doc code samples execute against staging
+- [x] 27.01 Docs site scaffold
+- [x] 27.02 Getting Started, Authentication, SDK Install pages
+- [x] 27.03 Auto-generated Core Endpoints reference from OpenAPI
+- [x] 27.04 Training API, Webhooks, Rate Limits & Errors pages
+- [x] 27.05 Interactive 'try it' console (test keys only, rate-limited)
+- [x] 27.06 Changelog page fed by release notes
+- [x] 27.07 Docs search
+- [~] 27.08 Tests ensuring doc code samples execute against staging — **partial**: `docs-portal.test.jsx` asserts every sample names a method the SDKs actually have and a path the OpenAPI document defines. Executing them needs a staging deployment with a seeded agent, which does not exist yet.
 
 ## Phase 28 — Reports Generator (Query → PDF/Excel/PPT)
 

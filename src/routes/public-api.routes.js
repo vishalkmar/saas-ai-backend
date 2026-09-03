@@ -1,7 +1,9 @@
 import { Router } from 'express';
 
+import { env } from '../config/env.js';
 import { asyncHandler } from '../lib/async-handler.js';
 import { createLogger } from '../lib/logger.js';
+import { buildOpenApiDocument } from '../lib/openapi.js';
 import { openEventStream, sendStreamError } from '../lib/sse.js';
 import { identify, requireAuth } from '../middleware/authenticate.middleware.js';
 import { requireScope } from '../middleware/authorize.middleware.js';
@@ -84,6 +86,27 @@ const router = Router();
  * straight through untouched.
  */
 const keyed = [identify, requireAuth, apiKeyLimiter];
+
+/**
+ * The machine-readable description of this API (modules 27.01, 27.03).
+ *
+ * Unauthenticated, and deliberately: a developer reads the documentation
+ * *before* they have a key, and a spec that needed one would be a spec nobody
+ * could use to decide whether to sign up. It describes the shape of the API and
+ * discloses nothing about any workspace.
+ *
+ * The server URL is built from this deployment's own public address rather than
+ * hard-coded, so the "try it" console and every generated client point at the
+ * host they were fetched from.
+ */
+let cachedSpec = null;
+
+router.get('/openapi.json', (req, res) => {
+  cachedSpec ??= buildOpenApiDocument({ serverUrl: `${env.API_PUBLIC_URL ?? ''}/v1` });
+
+  res.set('Cache-Control', 'public, max-age=300');
+  res.json(cachedSpec);
+});
 
 /**
  * What this key is (module 26.01).
