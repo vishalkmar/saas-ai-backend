@@ -527,3 +527,41 @@ masking ciphertext says nothing, and masking the real value would mean decryptin
 **Prisma CLI's `.env` wins over a shell-set `DATABASE_URL`.** `DATABASE_URL=... npx prisma db push`
 silently targets whatever `.env` says. Use `prisma db execute --url` for a specific database, and
 check the "Datasource" line the CLI prints before trusting where a command went.
+
+**Email loop protection is the most damaging thing to get wrong in this codebase.** Two
+auto-responders answering each other send tens of thousands of messages overnight and get the
+customer's domain blocklisted, and it cannot be undone. Never reply when `Auto-Submitted` is
+anything but `no`, when `Precedence` is bulk/list/junk, when `X-Auto-Response-Suppress` is set, when
+`List-Id`/`List-Unsubscribe` is present, when `Return-Path` is `<>`, when the local part is
+`no-reply`/`MAILER-DAEMON`/`postmaster`, or when the sender is the mailbox itself — plus a volume
+cap. And always set `Auto-Submitted: auto-replied` on outgoing, so the *other* side's guard works.
+
+**Match robot addresses on the whole local part.** `noreplyservices@agency.example` is a real
+company; substring matching never answers them.
+
+**An absent `Return-Path` is not an empty one.** Mail read over IMAP routinely has no return path —
+treating that as a bounce blocks every message.
+
+**Strip quoted history before asking the agent.** A reply carries the whole previous conversation;
+sending it buries the question and makes retrieval match the quote rather than the new sentence.
+
+**Thread on the root of `References`, not `In-Reply-To`.** The root is stable for the life of the
+thread; `In-Reply-To` changes with every reply and splits one conversation into many.
+
+**IMAP: use `\Seen`, not a remembered UID.** UIDs reset when a mailbox is migrated, and the
+connector then replays everything or skips everything. Mark read only *after* parsing, so an
+unparseable message is retried rather than dropped.
+
+**Poll mailboxes sequentially.** A burst of simultaneous IMAP connections from one IP is what gets a
+provider to start rate-limiting an address that was working.
+
+**A health check's return value is merged into `config`, never substituted for it.** `config` also
+holds the customer's own settings, so replacing it turns a routine check into a silent reset — this
+was a real bug: every mailbox lost `autoSend` on connect.
+
+**Auto-send stays off until somebody turns it on**, and it is its own endpoint so it cannot ride
+along with a password change. An answer the agent could not give is drafted even when auto-send is
+on: in an inbox, "I do not know" is worse than the enquiry waiting for a person.
+
+**Two similar cards on one page need `role="region"` and an `aria-label`.** For a screen reader
+first, and it is what lets a test scope to one of them.

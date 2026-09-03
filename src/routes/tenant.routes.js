@@ -12,7 +12,10 @@ import { validate } from '../middleware/validate.middleware.js';
 import { openEventStream, sendStreamError } from '../lib/sse.js';
 import {
   connectIntegrationSchema,
+  emailSettingsSchema,
   integrationIdParam,
+  messageIdParam as draftIdParam,
+  sendDraftSchema,
   templateSendSchema,
   testSendSchema,
 } from '../schemas/integration.schemas.js';
@@ -95,11 +98,18 @@ import { telephonyCapability } from '../services/telephony.service.js';
 import {
   connectIntegration,
   checkIntegration,
+  findByType,
   disconnectIntegration,
   getIntegration,
   integrationCatalog,
   listIntegrations,
 } from '../services/integration.service.js';
+import {
+  emailStatus,
+  listDrafts,
+  pollMailbox,
+  sendDraft,
+} from '../services/email-channel.service.js';
 import {
   sendApprovedTemplate,
   sendTestMessage,
@@ -142,6 +152,16 @@ function filenameFor(mimeType = '') {
   if (mimeType.includes('mp4') || mimeType.includes('m4a')) return 'utterance.m4a';
   if (mimeType.includes('mpeg') || mimeType.includes('mp3')) return 'utterance.mp3';
   return 'utterance.wav';
+}
+
+/** The raw mailbox row, which `pollMailbox` needs the credentials from. */
+async function requireOwnMailbox(tenantId) {
+  const integration = await prisma.integration.findFirst({
+    where: { tenantId, type: 'EMAIL', deletedAt: null },
+  });
+
+  if (!integration) throw new NotFoundError('Mailbox');
+  return integration;
 }
 
 /** 404 unless this agent belongs to this workspace. */
@@ -558,6 +578,80 @@ router.post(
   validate({ body: templateSendSchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: await sendApprovedTemplate({ tenantId: req.auth.tenantId, ...req.body }) });
+  }),
+);
+
+// --- Email (module 23.06) -----------------------------------------------------
+
+router.get(
+  '/email/status',
+  asyncHandler(async (req, res) => {
+    res.json({ data: await emailStatus(req.auth.tenantId) });
+  }),
+);
+
+/**
+ * Auto-send, and the rate limits.
+ *
+ * Owner-only and separate from the credentials: turning `autoSend` on is what
+ * lets the agent answer a company's support mail in their name, unsupervised.
+ * That should not ride along with a password change.
+ */
+router.patch(
+  '/email/settings',
+  ownerOnly,
+  validate({ body: emailSettingsSchema }),
+  asyncHandler(async (req, res) => {
+    const integration = await findByType(req.auth.tenantId, 'EMAIL');
+    if (!integration) throw new NotFoundError('Mailbox');
+
+    res.json({
+      data: await connectIntegration({
+        tenantId: req.auth.tenantId,
+        type: 'EMAIL',
+        agentId: integration.agent?.id,
+        credentials: {},
+        config: req.body,
+        actor: req.auth,
+      }),
+    });
+  }),
+);
+
+/** Replies waiting for a person to look at them (module 23.03). */
+router.get(
+  '/email/drafts',
+  asyncHandler(async (req, res) => {
+    res.json({ data: await listDrafts(req.auth.tenantId) });
+  }),
+);
+
+/**
+ * Approve a draft, optionally after editing it.
+ *
+ * Not Owner-only: reviewing and sending support replies is exactly the work an
+ * Editor exists to do, and each one is a deliberate act on a single message.
+ */
+router.post(
+  '/email/drafts/:id/send',
+  validate({ params: draftIdParam, body: sendDraftSchema }),
+  asyncHandler(async (req, res) => {
+    res.json({
+      data: await sendDraft(req.auth.tenantId, req.params.id, {
+        text: req.body.text,
+        actor: req.auth,
+      }),
+    });
+  }),
+);
+
+/** Read the mailbox now, rather than waiting for the next scheduled poll. */
+router.post(
+  '/email/poll',
+  ownerOnly,
+  asyncHandler(async (req, res) => {
+    const integration = await requireOwnMailbox(req.auth.tenantId);
+    res.json({ data: await pollMailbox(integration, { limit: 25 }) });
   }),
 );
 

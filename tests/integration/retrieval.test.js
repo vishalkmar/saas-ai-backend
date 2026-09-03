@@ -605,7 +605,7 @@ describe('re-embedding without disturbing what is live', () => {
 // =============================================================================
 
 describe('search latency', () => {
-  it('stays well under a second against a realistic index', async () => {
+  it('does not get slower as the index grows', async () => {
     const bulkAgent = await runAsSystem('bulk agent', () =>
       prisma.agent.create({ data: { tenantId: tenantA.id, name: 'Bulk', slug: `bulk-${suffix}` } }),
     );
@@ -646,19 +646,47 @@ describe('search latency', () => {
       times.push(Date.now() - started);
     }
 
+    /*
+     * The same measurement against an agent with three passages, in the same
+     * run, on the same machine.
+     *
+     * This is the comparison that actually means something. An absolute
+     * millisecond budget measures whoever's laptop is running the suite —
+     * it passed alone and failed under load, which told nobody anything about
+     * the code. What would genuinely break is an `ORDER BY` that no longer
+     * matches the index expression, and that turns a search from *the same
+     * cost regardless of size* into one that grows with the table.
+     */
+    const baseline = [];
+    for (let i = 0; i < 5; i += 1) {
+      const started = Date.now();
+      await asTenant(tenantA.id, () =>
+        retrieve({
+          tenantId: tenantA.id,
+          agentId: supportAgent.id,
+          query: 'delivery windows and refunds',
+          minScore: 0,
+        }),
+      );
+      baseline.push(Date.now() - started);
+    }
+
     times.sort((a, b) => a - b);
+    baseline.sort((a, b) => a - b);
+
     const median = times[5];
-    const p90 = times[9];
+    const smallMedian = baseline[2];
+
+    // Two hundred times the data, within a small multiple of the time. The real
+    // figures and where the time goes are in docs/rag-architecture.md.
+    expect(median).toBeLessThan(Math.max(smallMedian * 4, 300));
 
     /*
-     * Generous, because this asserts an order of magnitude rather than a
-     * number. The real figures and where the time goes are in
-     * docs/rag-architecture.md; what would fail here is a regression that
-     * stops the index being used at all — an ORDER BY that no longer matches
-     * the index expression turns this from milliseconds into seconds.
+     * A loose absolute ceiling as well, so a search that became slow *for every
+     * size* still fails. Deliberately far above anything measured — this is a
+     * smoke alarm, not a benchmark.
      */
-    expect(median).toBeLessThan(1000);
-    expect(p90).toBeLessThan(2000);
+    expect(median).toBeLessThan(5000);
 
     await runAsSystem('clean bulk', () => prisma.agent.delete({ where: { id: bulkAgent.id } }));
   }, 120_000);

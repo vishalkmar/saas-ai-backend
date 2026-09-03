@@ -355,14 +355,23 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done · `[!]` blocked (r
 
 ## Phase 23 — Integration: Email Channel Connector
 
-- [ ] 23.01 IMAP polling / push inbound ingestion
-- [ ] 23.02 SMTP outbound as tenant's configured address
-- [ ] 23.03 Auto-send vs draft-for-review toggle
-- [ ] 23.04 Thread → Conversation mapping
-- [ ] 23.05 Spam/loop protection
-- [ ] 23.06 Email Channel Setup screen
-- [ ] 23.07 Tests for inbound → parse → reply loop
-- [ ] 23.08 `docs/integrations/email.md`
+- [x] 23.01 IMAP polling every two minutes — `email:poll`, `lib/mailbox.js`
+- [x] 23.02 SMTP outbound as the tenant's own address, properly threaded
+- [x] 23.03 Draft-for-review by default; auto-send is its own deliberate switch
+- [x] 23.04 Thread → Conversation, keyed on the root of `References`
+- [x] 23.05 Loop protection — `lib/email-loop-guard.js`, pure and exhaustively tested
+- [x] 23.06 Setup screen and review queue — `EmailChannelCard.jsx`
+- [x] 23.07 Tests — 37 integration, 29 on the guard, 20 frontend
+- [x] 23.08 `docs/integrations/email.md`
+
+> 23.05 is the module that matters. Two auto-responders answering each other send tens of thousands
+> of messages overnight and get a customer's domain blocklisted, and it cannot be undone — so the
+> decision is a pure function over headers, a sender and a volume count, checked before anything
+> else happens. Our own replies set `Auto-Submitted: auto-replied` so the other side's guard works
+> too.
+>
+> Push (IMAP IDLE) was not built: polling costs one handshake per mailbox per two minutes and
+> removes a connection pool, reconnect logic and a process that cannot restart cleanly.
 
 ## Phase 24 — Integration: Custom Database Connector (Read-Only Sandbox)
 

@@ -5,6 +5,7 @@ import {
   runRenewalReminders as runContractRenewalReminders,
 } from '../services/contract.service.js';
 import { runCrawlRefresh } from '../services/crawl.service.js';
+import { pollAllMailboxes } from '../services/email-channel.service.js';
 import { runIngestionSweep } from '../services/ingestion.service.js';
 // Registers the PARSING and CHUNKING stages as an import side effect, so a
 // sweep on an instance that never started a worker still has the whole
@@ -212,6 +213,26 @@ export function registerAllJobs() {
     description: 'Run ingestion jobs that nobody picked up',
     lockTtlMs: 2 * 60_000,
     handler: () => runIngestionSweep({}),
+  });
+
+  registerJob({
+    name: 'email:poll',
+    /*
+     * Every two minutes.
+     *
+     * A support email answered within two minutes reads as attentive; within
+     * twenty it reads as a queue. The cost is one IMAP handshake per connected
+     * mailbox per run, which is why `pollAllMailboxes` is deliberately
+     * sequential — a burst of simultaneous connections from one IP is what gets
+     * a mail provider to start rate-limiting an address that was working.
+     *
+     * The lock TTL is generous because a mailbox with a backlog does real work:
+     * twenty-five messages, each a retrieval and a model call.
+     */
+    schedule: '*/2 * * * *',
+    description: 'Read connected mailboxes and answer what is in them',
+    lockTtlMs: 10 * 60_000,
+    handler: () => pollAllMailboxes({}),
   });
 
   registerJob({

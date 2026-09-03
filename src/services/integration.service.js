@@ -50,6 +50,18 @@ const TYPES = {
     feature: 'whatsapp',
     required: ['accessToken', 'phoneNumberId'],
   },
+
+  EMAIL: {
+    label: 'Email',
+    /*
+     * Two passwords, because IMAP and SMTP are separate servers and often want
+     * separate credentials. A customer on Gmail pastes the same app password
+     * twice; one on a corporate Exchange does not.
+     */
+    secrets: ['imapPassword', 'smtpPassword'],
+    feature: 'email_channel',
+    required: ['imapHost', 'imapUser', 'imapPassword', 'smtpHost', 'smtpUser', 'fromAddress'],
+  },
 };
 
 /** The types this build knows about, for the hub. */
@@ -348,21 +360,32 @@ async function readCredentials(integration) {
   return plain;
 }
 
+/**
+ * Record the outcome of a check.
+ *
+ * What the check learned is **merged** into `config`, never substituted for it.
+ * The same object holds the customer's own settings — whether email replies
+ * send automatically, which mailbox to read — and replacing it turns a routine
+ * health check into a silent reset of everything they configured.
+ */
 function setStatus(id, status, lastError, detail) {
-  return runAsSystem('update an integration status', () =>
-    prisma.integration.update({
+  return runAsSystem('update an integration status', async () => {
+    const current = await prisma.integration.findUnique({
+      where: { id },
+      select: { config: true },
+    });
+
+    return prisma.integration.update({
       where: { id },
       data: {
         status,
         lastError,
         lastCheckedAt: new Date(),
-        ...(Object.keys(detail ?? {}).length > 0
-          ? { config: { ...(detail ?? {}) } }
-          : {}),
+        config: { ...(current?.config ?? {}), ...(detail ?? {}) },
       },
       include: { agent: { select: { id: true, name: true } } },
-    }),
-  );
+    });
+  });
 }
 
 /**

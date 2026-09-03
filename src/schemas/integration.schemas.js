@@ -18,7 +18,7 @@ const uuid = z.string().uuid();
  */
 export const connectIntegrationSchema = z
   .object({
-    type: z.enum(['WHATSAPP']),
+    type: z.enum(['WHATSAPP', 'EMAIL']),
     agentId: uuid,
     credentials: z.record(z.string().trim().max(4000)).refine(
       (value) => Object.keys(value).length > 0,
@@ -75,3 +75,36 @@ export const templateSendSchema = z
     variables: z.array(z.string().max(1000)).max(20).default([]),
   })
   .strict();
+
+/**
+ * Email channel settings (module 23.06).
+ *
+ * `autoSend` is deliberately its own endpoint rather than part of the
+ * credentials payload: turning it on is the decision that lets an agent answer
+ * a company's support mail unsupervised, and it should not be something that
+ * rides along with a password change.
+ */
+export const emailSettingsSchema = z
+  .object({
+    autoSend: z.boolean().optional(),
+    mailbox: z.string().trim().min(1).max(120).optional(),
+    /*
+     * Bounded well below anything that could be a runaway. The defaults (5 per
+     * sender, 100 per mailbox, per hour) exist because nothing legitimate needs
+     * more, and the ceiling here exists because a customer raising it to 10,000
+     * has misunderstood what it is for.
+     */
+    perSenderLimit: z.coerce.number().int().min(1).max(50).optional(),
+    perMailboxLimit: z.coerce.number().int().min(1).max(1000).optional(),
+  })
+  .strict()
+  .refine((value) => Object.keys(value).length > 0, { message: 'Nothing to change.' });
+
+/** Approving a drafted reply, optionally after editing it. */
+export const sendDraftSchema = z
+  .object({
+    text: z.string().trim().min(1).max(20_000).optional(),
+  })
+  .strict();
+
+export const messageIdParam = z.object({ id: uuid }).strict();

@@ -576,6 +576,20 @@ describe('webhook delivery', () => {
 // =============================================================================
 
 describe('the digest', () => {
+  /*
+   * Start from an empty queue.
+   *
+   * These tests assert on what the *next* digest contains, which is only
+   * meaningful if nothing is already waiting. A suite that was interrupted —
+   * or another file that emitted a digestible event — leaves undigested
+   * notifications behind, and the next run then finds somebody else's item in
+   * its digest and fails for a reason that has nothing to do with the code.
+   */
+  beforeAll(async () => {
+    await runNotificationDigest({});
+    sentMailbox.length = 0;
+  });
+
   it('batches a digestible event instead of emailing it now', async () => {
     sentMailbox.length = 0;
 
