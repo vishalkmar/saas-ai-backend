@@ -395,14 +395,14 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done · `[!]` blocked (r
 
 ## Phase 25 — Integration: Website Widget SDK
 
-- [ ] 25.01 Lightweight embeddable `widget.js` (script-tag install)
-- [ ] 25.02 Bubble + full chat window UI, brandable per tenant
-- [ ] 25.03 Domain-lock enforcement using the public widget key
-- [ ] 25.04 Widget → `/v1/chat` wiring with session persistence
-- [ ] 25.05 Bundle size optimisation
-- [ ] 25.06 Widget customisation options in the dashboard
-- [ ] 25.07 Cross-browser tests for the embed script
-- [ ] 25.08 `docs/integrations/website-widget.md`
+- [x] 25.01 Lightweight embeddable `widget.js` (script-tag install)
+- [x] 25.02 Bubble + full chat window UI, brandable per tenant
+- [x] 25.03 Domain-lock enforcement using the public widget key
+- [x] 25.04 Widget → `/v1/chat` wiring with session persistence
+- [x] 25.05 Bundle size optimisation
+- [x] 25.06 Widget customisation options in the dashboard
+- [x] 25.07 Cross-browser tests for the embed script
+- [x] 25.08 `docs/integrations/website-widget.md`
 
 ## Phase 26 — Public API & Multi-Language SDKs
 

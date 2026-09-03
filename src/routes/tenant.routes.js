@@ -9,6 +9,7 @@ import { prisma } from '../lib/prisma.js';
 import { identify, requireTenantUser } from '../middleware/authenticate.middleware.js';
 import { requireTenantRole } from '../middleware/authorize.middleware.js';
 import { validate } from '../middleware/validate.middleware.js';
+import { configureWidgetSchema } from '../schemas/widget.schemas.js';
 import { openEventStream, sendStreamError } from '../lib/sse.js';
 import {
   connectIntegrationSchema,
@@ -98,6 +99,7 @@ import {
 } from '../services/prompt-config.service.js';
 import { retrieve } from '../services/retrieval.service.js';
 import { telephonyCapability } from '../services/telephony.service.js';
+import { configureWidget, disableWidget, widgetSettings } from '../services/widget.service.js';
 import {
   connectIntegration,
   checkIntegration,
@@ -588,6 +590,45 @@ router.post(
   validate({ body: templateSendSchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: await sendApprovedTemplate({ tenantId: req.auth.tenantId, ...req.body }) });
+  }),
+);
+
+// --- The website widget (module 25.06) ---------------------------------------
+
+/**
+ * Reading the settings is open to every member; changing them is Owner-only.
+ *
+ * Changing the domain list re-issues the key, which stops the widget working on
+ * every site using the old one until somebody re-pastes the snippet. That is a
+ * decision about a live customer-facing surface, not a preference.
+ */
+router.get(
+  '/widget',
+  asyncHandler(async (req, res) => {
+    res.json({ data: await widgetSettings(req.auth.tenantId) });
+  }),
+);
+
+router.put(
+  '/widget',
+  ownerOnly,
+  validate({ body: configureWidgetSchema }),
+  asyncHandler(async (req, res) => {
+    res.json({
+      data: await configureWidget({
+        tenantId: req.auth.tenantId,
+        ...req.body,
+        actor: req.auth,
+      }),
+    });
+  }),
+);
+
+router.delete(
+  '/widget',
+  ownerOnly,
+  asyncHandler(async (req, res) => {
+    res.json({ data: await disableWidget(req.auth.tenantId) });
   }),
 );
 

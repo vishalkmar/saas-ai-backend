@@ -23,6 +23,7 @@ import voiceWebhookRoutes from './voice.webhook.routes.js';
 import whatsappWebhookRoutes from './whatsapp.webhook.routes.js';
 import webhookRoutes from './webhooks.routes.js';
 import publicPlanRoutes from './plans.public.routes.js';
+import widgetPublicRoutes from './widget.public.routes.js';
 import tenantRoutes from './tenant.routes.js';
 
 /**
@@ -101,6 +102,11 @@ router.use('/voice/telephony', voiceWebhookRoutes);
 // Phase 22 — one URL for every customer's WhatsApp. Which tenant a delivery
 // belongs to is decided by the phone number inside the payload, and the
 // signature is checked against *that* tenant's secret.
+// Phase 25 — the embed script and the endpoints it calls. Open to any origin,
+// because the callers are customers' own websites; what protects them is the
+// domain lock on the public key, not a CORS list.
+router.use('/widget', widgetPublicRoutes);
+
 router.use('/webhooks/whatsapp', whatsappWebhookRoutes);
 
 router.use('/webhooks', webhookRoutes);

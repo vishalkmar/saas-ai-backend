@@ -603,3 +603,39 @@ hides it, so the failure appears only when the server boots. Default-import and 
 
 **Prisma's introspection queries differ per engine.** Passing a parameter to a Postgres statement
 with no placeholder is a bind error, not a no-op.
+
+**A public key is a different kind of thing from a secret, and hashing it is theatre.** A widget key
+lives in the page source of a customer's public website. Presenting it once and hashing it means
+somebody who loses their snippet must re-issue the key and re-edit their site, in exchange for
+nothing — the control on a widget key is the domain lock, not secrecy. It is stored in the clear on
+the widget's own `Integration` row, and the hash still drives authentication so every key type takes
+the same code path.
+
+**Do not overload a field that a lookup runs on.** Storing the whole key in `keyPrefix` for widget
+keys looked tidy and broke every widget request: `authenticateApiKey` queries
+`keyPrefix = plaintext.slice(0, 16)`, which cannot match a full-length value. The failure was a 404
+from a route that had nothing wrong with it.
+
+**Normalising away `www.` silently widens a domain lock.** The matcher already treats a registered
+`example.com` as covering `www.example.com`, so stripping the prefix on the way in turns "only the
+www site" into "the bare domain and every subdomain of it" — a permission nobody granted. It also
+lists a domain back to the customer that is not the one they typed.
+
+**A public route has no tenant context, so every scoped query inside it is denied.** Same shape as
+the WhatsApp webhook bug: wrap the work in `runWithContext({ tenantId, actorType: 'END_USER' })`
+once the key has resolved the tenant. Anything reached from outside the authenticated API needs
+this, and the failure is a 500 rather than anything that names the cause.
+
+**CORS is not an access control for an embed.** These routes answer `Access-Control-Allow-Origin: *`
+because the callers are customers' own websites and there is no list of those to configure. CORS
+stops a *page* reading a response, not a server making a request; `Origin` — which a browser sets
+and a page cannot forge — is what the check is actually on, and a request with no `Origin` is
+refused.
+
+**A test that queries by text will collide with the prose explaining that text.** The card's help
+line names `example.com` while the list of registered domains contains it. Give the list an
+`aria-label` and scope the query — better for a screen reader, and the test then asserts on the
+list rather than on whatever happens to be on the page.
+
+**A "coming soon" list has to be deleted when the last item ships.** A permanently empty card, or
+one still naming a phase that has landed, reads as breakage.

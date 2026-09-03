@@ -225,13 +225,24 @@ export async function revokeApiKey(id) {
   return { revoked: true };
 }
 
+/**
+ * A hostname, from whatever the customer pasted.
+ *
+ * Forgiving about the two mistakes everybody makes — a full URL and a trailing
+ * slash — and about case, because a hostname is case-insensitive.
+ *
+ * It deliberately does *not* strip a leading `www.`. Doing so silently widens
+ * the lock: the matcher already treats a registered `example.com` as covering
+ * `www.example.com`, so stripping it turns "only the www site" into "the bare
+ * domain and every subdomain of it" — a permission the customer never granted.
+ * It also means the domain listed back to them is the one they typed.
+ */
 function normaliseDomain(domain) {
   return String(domain)
     .trim()
     .toLowerCase()
     .replace(/^https?:\/\//, '')
-    .replace(/\/.*$/, '')
-    .replace(/^www\./, '');
+    .replace(/\/.*$/, '');
 }
 
 /** Never includes `keyHash`. */

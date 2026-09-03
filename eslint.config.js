@@ -82,6 +82,35 @@ export default [
     rules: { 'no-console': 'off' },
   },
   {
+    /*
+     * The embed script runs on somebody else's website, not in this process.
+     *
+     * Browser globals rather than Node's, and `var` and `function` are allowed
+     * on purpose: a customer's own build step may pass this file through a
+     * minifier or a legacy transpiler, and a syntax error there takes down
+     * their page. `no-console` is off because the console is the only place a
+     * misconfigured widget may report itself — putting an error on somebody's
+     * website in front of their customers is not an option.
+     */
+    files: ['src/widget/**/*.js'],
+    languageOptions: {
+      ecmaVersion: 5,
+      sourceType: 'script',
+      globals: { ...globals.browser },
+    },
+    rules: {
+      ...baseRules,
+      'no-console': 'off',
+      'no-var': 'off',
+      'prefer-arrow-callback': 'off',
+      'object-shorthand': 'off',
+      'prefer-template': 'off',
+      'func-names': 'off',
+      'prefer-destructuring': 'off',
+      'no-plusplus': 'off',
+    },
+  },
+  {
     files: ['tests/**/*.js', '**/*.test.js'],
     languageOptions: { globals: { ...globals.node } },
     rules: { 'no-console': 'off' },
