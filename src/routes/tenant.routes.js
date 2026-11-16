@@ -136,6 +136,7 @@ import {
   voiceCapability,
 } from '../services/voice.service.js';
 import { getTenantOverview, searchWorkspace } from '../services/tenant-overview.service.js';
+import { getTenantUsage } from '../services/usage-monitor.service.js';
 import {
   changeRole,
   getWorkspace,
@@ -221,6 +222,20 @@ router.get(
   validate({ query: overviewQuerySchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: await getTenantOverview(req.auth.tenantId, { days: req.query.days }) });
+  }),
+);
+
+// --- usage (module 29.06) -----------------------------------------------------
+
+/**
+ * Usage against the plan, and overage so far. Open to every member — the
+ * spec's role table gives Developers read-only usage, and an Editor running a
+ * campaign should be able to see the message allowance it is spending.
+ */
+router.get(
+  '/usage',
+  asyncHandler(async (req, res) => {
+    res.json({ data: await getTenantUsage(req.auth.tenantId) });
   }),
 );
 

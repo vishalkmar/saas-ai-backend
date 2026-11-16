@@ -200,6 +200,17 @@ export const EVENTS = {
     link: (p, side) => (side === 'ADMIN' ? `/admin/usage` : '/app/usage'),
   },
 
+  'usage.margin_low': {
+    scope: 'ADMIN',
+    level: 'WARNING',
+    channels: ['IN_APP'],
+    digestible: false,
+    description: 'A tenant’s projected margin this month fell below MARGIN_ALERT_PCT. Phase 29 fires it.',
+    title: (p) => `Low margin: ${p.tenantName}`,
+    body: (p) => `Projected ${p.marginPct}% this month, below the ${p.thresholdPct}% threshold`,
+    link: () => '/admin/usage',
+  },
+
   // ---------------------------------------------------------------- support
   'support.ticket_raised': {
     scope: 'ADMIN',
@@ -244,6 +255,29 @@ export const EVENTS = {
     title: (p) => `Training failed for ${p.agentName}`,
     body: (p) => p.reason ?? 'The document could not be processed.',
     link: () => '/app/knowledge',
+  },
+
+  // ---------------------------------------------------------------- reports
+  'report.completed': {
+    scope: 'TENANT',
+    level: 'SUCCESS',
+    channels: ['IN_APP', 'WEBHOOK'],
+    digestible: true,
+    description: 'A requested report finished and can be downloaded. Phase 28 fires it.',
+    title: (p) => `Report ready: ${p.title}`,
+    body: (p) => `${p.format} · ${p.rowCount} ${p.rowCount === 1 ? 'row' : 'rows'}`,
+    link: () => '/app/reports',
+  },
+
+  'report.failed': {
+    scope: 'TENANT',
+    level: 'WARNING',
+    channels: ['IN_APP'],
+    digestible: false,
+    description: 'A requested report could not be generated. Phase 28 fires it.',
+    title: (p) => `Report failed: ${p.title}`,
+    body: (p) => p.reason ?? 'The report could not be generated.',
+    link: () => '/app/reports',
   },
 
   // ------------------------------------------------------------------ voice

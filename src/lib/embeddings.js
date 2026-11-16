@@ -3,6 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { env } from '../config/env.js';
 import { UpstreamError } from './errors.js';
 import { createLogger } from './logger.js';
+import { meter } from './metering.js';
 
 const log = createLogger('embeddings');
 
@@ -182,6 +183,18 @@ async function embedBatch(batch, inputType) {
 
   const payload = await response.json();
   const data = payload?.data;
+
+  /*
+   * Metered whether or not the rest of this batch is usable — the provider
+   * has charged for it either way. Providers that report no usage are
+   * estimated at four characters to a token, which is close enough for
+   * English and errs high for most other scripts.
+   */
+  const tokens =
+    payload?.usage?.total_tokens ??
+    payload?.usage?.prompt_tokens ??
+    Math.ceil(batch.reduce((sum, text) => sum + text.length, 0) / 4);
+  await meter({ kind: 'embedding', model: env.EMBED_MODEL, tokens });
 
   if (!Array.isArray(data) || data.length !== batch.length) {
     throw new UpstreamError(

@@ -113,29 +113,58 @@ export async function shareTables(tenantId, allowedTables) {
  * @param {AbortSignal} [params.signal]
  */
 export async function answerFromDatabase({ tenantId, question, agentId, conversationId, signal }) {
+  const outcome = await queryDatabase({ tenantId, question, agentId, conversationId, signal });
+  return outcome.ok ? outcome.result : null;
+}
+
+/**
+ * The same pipeline, saying *why* when it has nothing.
+ *
+ * The agent does not need the reason — "the database had nothing" is all it
+ * acts on. A report does: a customer who asked for a PDF and got a failure
+ * should be told whether the question was not about their data, the query was
+ * refused, or the database was unreachable (Phase 28).
+ *
+ * @param {object} params
+ * @param {string} params.tenantId
+ * @param {string} params.question
+ * @param {string} [params.agentId]
+ * @param {string} [params.conversationId]
+ * @param {number} [params.maxRows]   50 for an answer; a report may ask for more
+ * @param {AbortSignal} [params.signal]
+ * @returns {Promise<{ ok: true, result: object } | { ok: false, reason: string, detail?: string }>}
+ */
+export async function queryDatabase({
+  tenantId,
+  question,
+  agentId,
+  conversationId,
+  maxRows = MAX_ROWS_FOR_ANSWER,
+  signal,
+}) {
   const integration = await prisma.integration.findFirst({
     where: { tenantId, type: 'DATABASE', status: 'CONNECTED', deletedAt: null },
   });
 
-  if (!integration) return null;
+  if (!integration) return { ok: false, reason: 'not_connected' };
 
   const allowedTables = integration.config?.allowedTables ?? [];
-  if (allowedTables.length === 0) return null;
+  if (allowedTables.length === 0) return { ok: false, reason: 'no_shared_tables' };
 
   const engine = engineOf(await withCredentials(integration, async (c) => c));
   const schema = await sharedSchema(integration, allowedTables);
 
-  if (schema.length === 0) return null;
+  if (schema.length === 0) return { ok: false, reason: 'no_shared_tables' };
 
   // --- generate -------------------------------------------------------------
 
   let sql;
   try {
-    sql = await generateSql({ question, schema, engine, signal });
+    sql = await generateSql({ question, schema, engine, maxRows, signal });
   } catch (error) {
     log.warn({ err: error, tenantId }, 'Could not generate SQL for a question');
     await record({ tenantId, agentId, conversationId, question, outcome: 'failed', error: error.message });
-    return null;
+    return { ok: false, reason: 'generation_failed', detail: error.message };
   }
 
   if (!sql) {
@@ -145,7 +174,7 @@ export async function answerFromDatabase({ tenantId, question, agentId, conversa
      * creative query is, and it costs nothing.
      */
     await record({ tenantId, agentId, conversationId, question, outcome: 'blocked', blockedReason: 'not_a_data_question' });
-    return null;
+    return { ok: false, reason: 'not_a_data_question' };
   }
 
   // --- layer 1 --------------------------------------------------------------
@@ -166,16 +195,16 @@ export async function answerFromDatabase({ tenantId, question, agentId, conversa
       error: verdict.detail,
     });
 
-    return null;
+    return { ok: false, reason: 'refused', detail: verdict.reason };
   }
 
   // --- layers 2 and 3 -------------------------------------------------------
 
-  const bounded = withRowLimit(sql, MAX_ROWS_FOR_ANSWER);
+  const bounded = withRowLimit(sql, maxRows);
 
   try {
     const result = await withCredentials(integration, (credentials) =>
-      runReadOnly(credentials, bounded, { maxRows: MAX_ROWS_FOR_ANSWER }),
+      runReadOnly(credentials, bounded, { maxRows }),
     );
 
     await record({
@@ -192,7 +221,7 @@ export async function answerFromDatabase({ tenantId, question, agentId, conversa
 
     log.info({ tenantId, rows: result.rowCount, tookMs: result.tookMs }, 'Answered from a database');
 
-    return { sql: bounded, tables: verdict.tables, ...result };
+    return { ok: true, result: { sql: bounded, tables: verdict.tables, ...result } };
   } catch (error) {
     await record({
       tenantId,
@@ -206,7 +235,7 @@ export async function answerFromDatabase({ tenantId, question, agentId, conversa
     });
 
     log.warn({ err: error, tenantId }, 'A database query failed');
-    return null;
+    return { ok: false, reason: 'query_failed', detail: error.message };
   }
 }
 
@@ -225,7 +254,7 @@ export async function answerFromDatabase({ tenantId, question, agentId, conversa
  * point are not database questions, and a model that must always produce SQL
  * produces something creative.
  */
-async function generateSql({ question, schema, engine, signal }) {
+async function generateSql({ question, schema, engine, maxRows = MAX_ROWS_FOR_ANSWER, signal }) {
   const description = schema
     .map((table) => `${table.qualified}(${table.columns.map((c) => `${c.name} ${c.type}`).join(', ')})`)
     .join('\n');
@@ -237,7 +266,7 @@ async function generateSql({ question, schema, engine, signal }) {
     '- Use ONLY the tables and columns listed below. They are the only ones that exist for you.',
     '- One SELECT. No semicolons, no comments, no CTE that writes, no INTO.',
     '- Never UPDATE, DELETE, INSERT, DROP, ALTER, CREATE or GRANT.',
-    '- Add a LIMIT of 50 or fewer.',
+    `- Add a LIMIT of ${maxRows} or fewer.`,
     '- If the question cannot be answered from these tables, reply with exactly: NO_QUERY',
     '- Reply with the SQL alone. No explanation, no markdown fence.',
     '',

@@ -373,6 +373,8 @@ export async function resolvePlanForTenant(tenantId) {
           overagePer1kMessagesMinor: subscription.planVersion.overagePer1kMessagesMinor,
           overagePerCallMinuteMinor: subscription.planVersion.overagePerCallMinuteMinor,
         },
+        // The billing period quotas reset on (Phase 29 counts usage against it).
+        period: { start: subscription.currentPeriodStart, end: subscription.currentPeriodEnd },
       }
     : null;
 

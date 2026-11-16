@@ -8,6 +8,7 @@ import adminNotificationRoutes from './admin/notifications.routes.js';
 import adminPlanRoutes from './admin/plans.routes.js';
 import adminRevenueRoutes from './admin/revenue.routes.js';
 import adminSubscriptionRoutes from './admin/subscriptions.routes.js';
+import adminUsageRoutes from './admin/usage.routes.js';
 import adminTenantRoutes from './admin/tenants.routes.js';
 import apiKeyRoutes from './api-keys.routes.js';
 import authRoutes from './auth.routes.js';
@@ -24,6 +25,7 @@ import whatsappWebhookRoutes from './whatsapp.webhook.routes.js';
 import webhookRoutes from './webhooks.routes.js';
 import publicPlanRoutes from './plans.public.routes.js';
 import publicApiRoutes from './public-api.routes.js';
+import reportRoutes from './reports.routes.js';
 import widgetPublicRoutes from './widget.public.routes.js';
 import tenantRoutes from './tenant.routes.js';
 
@@ -42,6 +44,7 @@ import tenantRoutes from './tenant.routes.js';
  *   Phase 12 → tenant.routes.js          /v1/tenant/*
  *   Phase 13 → agents.routes.js          /v1/agents/*
  *   Phase 20 → chat.routes.js            /v1/chat
+ *   Phase 28 → reports.routes.js         /v1/reports/*
  *   …
  */
 const router = Router();
@@ -88,6 +91,9 @@ router.use('/admin/subscriptions', adminSubscriptionRoutes);
 // Phase 9
 router.use('/admin/revenue', adminRevenueRoutes);
 
+// Phase 29 — what each tenant costs to serve against what they pay.
+router.use('/admin/usage', adminUsageRoutes);
+
 // Phase 12 — a customer administering their own workspace. Every route here
 // takes its tenant from the session, never from the client.
 router.use('/tenant', tenantRoutes);
@@ -117,6 +123,11 @@ router.use('/admin/notifications', adminNotificationRoutes);
 // somebody who is very likely not logged in.
 router.use('/emails', publicEmailRoutes);
 router.use('/admin/emails', adminEmailRoutes);
+
+// Phase 28 — the Reports Generator, at the path the spec names (§6 "Reports").
+// Dashboard users only: a report is a file of the customer's data, generated
+// in the background, and not part of the frozen public API.
+router.use('/reports', reportRoutes);
 
 /*
  * Phase 26 — the frozen public API, mounted last and at the root.

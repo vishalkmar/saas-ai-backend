@@ -455,8 +455,13 @@ export async function getMargin({ months = 6, now = new Date() } = {}) {
         select: { issuedAt: true, subtotalMinor: true, amountPaidMinor: true },
       }),
     ),
+    /*
+     * From the daily rollups (Phase 29), which price tokens per model. Raw
+     * usage records carry no cost for model calls — a single call is a
+     * fraction of a paisa — so summing them would always say zero.
+     */
     runAsSystem('load recorded AI cost', () =>
-      prisma.usageRecord.groupBy({
+      prisma.usageRollup.groupBy({
         by: ['periodDate'],
         where: { periodDate: { gte: start } },
         _sum: { costMinor: true },
@@ -493,7 +498,7 @@ export async function getMargin({ months = 6, now = new Date() } = {}) {
 
   const costDataAvailable = series.some((row) => row.costMinor > 0);
   if (!costDataAvailable) {
-    log.debug('No AI cost recorded — margin is revenue-only until Phase 29 writes UsageRecord');
+    log.debug('No AI cost rolled up for this window — margin is revenue-only');
   }
 
   return {
@@ -503,8 +508,8 @@ export async function getMargin({ months = 6, now = new Date() } = {}) {
     costDataAvailable,
     note: costDataAvailable
       ? null
-      : 'No AI cost has been recorded yet. Phase 29 populates UsageRecord.costMinor; until then ' +
-        'the margin shown is revenue only and is not a real margin.',
+      : 'No AI cost has been rolled up for these months yet, so the margin shown is revenue only ' +
+        'and is not a real margin. Costs come from the hourly usage rollup.',
   };
 }
 

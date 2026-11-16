@@ -26,9 +26,9 @@ const log = createLogger('overage');
  *
  * `UsageRollup`, the daily per-metric aggregate. Not `UsageRecord` — summing
  * millions of raw rows for every tenant every month is the kind of query that
- * works fine until it does not. **Phase 29 owns writing the rollups**; until it
- * lands, this returns zero for everybody, which is correct rather than merely
- * convenient: no usage recorded means no overage owed.
+ * works fine until it does not. The rollups are written hourly by Phase 29's
+ * `usage:rollup` job, whose 00:05 run finalises yesterday before this job runs
+ * at 01:00.
  */
 
 /** How each metered thing is priced. Blocks are what appears on the invoice. */

@@ -3,6 +3,14 @@ import { createLogger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
 import { answerQuestion, answerQuestionStream } from './agent-graph.service.js';
+import { assertMessageAllowance } from './usage.service.js';
+
+/**
+ * Channels whose answers are metered as messages, and so are stopped when a
+ * plan's message allowance runs out (Phase 29). Voice is metered in minutes,
+ * and the playground is the customer testing their own agent.
+ */
+const MESSAGE_METERED = new Set(['WEB_WIDGET', 'WHATSAPP', 'EMAIL', 'API']);
 
 const log = createLogger('conversation');
 
@@ -63,6 +71,9 @@ export async function ask({
   persist = true,
   signal,
 }) {
+  // Before anything is written: a refused question must not open a conversation.
+  if (MESSAGE_METERED.has(channel)) await assertMessageAllowance(tenantId);
+
   const conversation = persist
     ? await openConversation({ tenantId, agentId, conversationId, channel, externalId, endUser, apiKeyId })
     : null;
@@ -252,6 +263,8 @@ export async function* askStream({
   persist = true,
   signal,
 }) {
+  if (MESSAGE_METERED.has(channel)) await assertMessageAllowance(tenantId);
+
   const conversation = persist
     ? await openConversation({ tenantId, agentId, conversationId, channel, externalId, endUser, apiKeyId })
     : null;

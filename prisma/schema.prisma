@@ -1401,11 +1401,30 @@ model Report {
   createdAt     DateTime     @default(now()) @map("created_at")
   updatedAt     DateTime     @updatedAt @map("updated_at")
 
+  /// Phase 28. `workspace` (the tenant's own activity on this platform) or
+  /// `database` (the customer's own database, through the Phase 24 guard).
+  source      String    @default("workspace")
+  /// Storage key of the generated file. `fileUrl` is kept for the Phase 1
+  /// shape, but downloads always go through the API by key: a report is
+  /// tenant data and is never served from a guessable public URL.
+  fileKey     String?   @map("file_key")
+  sizeBytes   Int?      @map("size_bytes")
+  /// A few sentences describing the result, written by the model from the
+  /// rows and checked against them. Shown in history and on the cover page.
+  summary     String?
+  /// What actually ran: the validated workspace plan, or the guarded SQL.
+  /// Printed in the report's appendix so a reader can check the numbers.
+  queryPlan   Json?     @map("query_plan")
+  attempts    Int       @default(0)
+  startedAt   DateTime? @map("started_at")
+  completedAt DateTime? @map("completed_at")
+
   tenant    Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   agent     Agent?      @relation(fields: [agentId], references: [id], onDelete: SetNull)
   requester TenantUser? @relation("ReportRequester", fields: [requestedById], references: [id], onDelete: SetNull)
 
   @@index([tenantId, createdAt])
+  @@index([tenantId, status])
   @@index([status])
   @@map("reports")
 }

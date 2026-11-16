@@ -496,7 +496,7 @@ describe('admin routes', () => {
       .expect(200);
 
     expect(body.data.costDataAvailable).toBe(false);
-    expect(body.data.note).toMatch(/Phase 29/);
+    expect(body.data.note).toMatch(/revenue only/);
   });
 
   it('requires an admin', async () => {

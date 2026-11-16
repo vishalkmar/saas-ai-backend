@@ -1,6 +1,9 @@
+import { QuotaExceededError } from '../lib/errors.js';
 import { createLogger } from '../lib/logger.js';
+import { setMeterSink } from '../lib/metering.js';
 import { prisma } from '../lib/prisma.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
+import { resolvePlanForTenant } from './plan.service.js';
 
 const log = createLogger('usage');
 
@@ -111,4 +114,90 @@ export async function usageThisPeriod(tenantId, when = new Date()) {
  */
 function startOfMonth(date) {
   return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1));
+}
+
+// =============================================================================
+//  Model calls (module 29.01)
+// =============================================================================
+
+/**
+ * What `lib/metering.js` hands over for every model call and embedding batch.
+ *
+ * Tokens are recorded raw, with the model that used them. Their cost is
+ * **not** stored on the row: a single call costs a fraction of a paisa, which
+ * an integer column would round to zero every time. The rollup prices a day's
+ * tokens per model in one go — see `usage-rollup.service.js`.
+ */
+async function writeMeteredCall(event) {
+  const occurredAt = new Date();
+  const base = {
+    tenantId: event.tenantId,
+    model: event.model ?? null,
+    occurredAt,
+    periodDate: startOfMonth(occurredAt),
+    costMinor: 0,
+  };
+
+  const rows =
+    event.kind === 'embedding'
+      ? [{ ...base, metric: 'EMBEDDINGS', quantity: Math.round(event.tokens ?? 0), unit: 'tokens' }]
+      : [
+          { ...base, metric: 'TOKENS_IN', quantity: Math.round(event.tokensIn ?? 0), unit: 'tokens' },
+          { ...base, metric: 'TOKENS_OUT', quantity: Math.round(event.tokensOut ?? 0), unit: 'tokens' },
+        ];
+
+  const data = rows.filter((row) => row.quantity > 0);
+  if (data.length === 0) return;
+
+  await runAsSystem('record model usage', () => prisma.usageRecord.createMany({ data }));
+}
+
+setMeterSink(writeMeteredCall);
+
+// =============================================================================
+//  The message allowance (quota `monthlyMessageQuota`, enforced in Phase 29)
+// =============================================================================
+
+/**
+ * Stop answering once a plan's messages are used up — but only on a plan that
+ * does not price overage.
+ *
+ * A plan with an overage rate has said what going over costs, so going over is
+ * allowed and billed (Phase 8). A plan without one has a ceiling, and the
+ * quota warning email says so in as many words: "the limit simply applies".
+ * Billing a customer for usage they never agreed a price for is the one thing
+ * this must not do.
+ *
+ * Counted live from the usage records of the current billing period, not from
+ * the rollups: an hourly rollup would let a busy widget run an hour past the
+ * limit. The count is one indexed query on `(tenant_id, occurred_at)`.
+ *
+ * Playground conversations are never blocked and never counted: they are the
+ * customer testing their own agent, not serving their customers.
+ *
+ * @param {string} tenantId
+ * @param {{ now?: Date }} [options]
+ */
+export async function assertMessageAllowance(tenantId, { now = new Date() } = {}) {
+  const plan = await resolvePlanForTenant(tenantId);
+  if (!plan) return;
+
+  const included = plan.quotas?.monthlyMessageQuota ?? 0;
+  if (included <= 0 || (plan.pricing?.overagePer1kMessagesMinor ?? 0) > 0) return;
+
+  const since = plan.period?.start ?? startOfMonth(now);
+  const used = await messagesSince(tenantId, since);
+
+  if (used >= included) throw new QuotaExceededError('monthlyMessageQuota', included, used);
+}
+
+/** @param {string} tenantId @param {Date} since */
+export async function messagesSince(tenantId, since) {
+  const result = await runAsSystem('count messages this period', () =>
+    prisma.usageRecord.aggregate({
+      where: { tenantId, metric: 'MESSAGES', occurredAt: { gte: since } },
+      _sum: { quantity: true },
+    }),
+  );
+  return result._sum.quantity ?? 0;
 }

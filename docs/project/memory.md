@@ -215,6 +215,11 @@ Nothing above blocks Phase 3.
    signed-upload? _Assumed for now:_ generate-PDF + upload, with a `SignatureProvider` seam.
 3. **Telephony provider** (Phase 21) — Twilio vs Plivo vs Exotel (India numbers). Undecided.
 4. **Data residency** — any tenant contract requiring India-only storage? Affects Neon region choice.
+5. **Replacement LLM chain** (found in Phase 28). The NVIDIA endpoint lists 83 models; the Phase 28
+   planner was verified against `nvidia/nemotron-3.5-lightning-30b-a3b` with
+   `mistralai/mistral-large-4-1t-a52b` as fallback, by overriding the env for one run only. Which
+   models to put in `.env` (and re-testing chat/RAG quality on them) is the owner's call.
+   The embedding model should be checked at the same time.
 
 ---
 
@@ -244,10 +249,22 @@ Nothing above blocks Phase 3.
 - **Phase 17 — RAG Core: chunking, embeddings & vector database:** ✅ complete. See
   `phase-17-rag-core.md` and `docs/rag-architecture.md`. The ingestion pipeline now runs to
   `INDEXED`; there are no unregistered stages left.
-- **Phase 18 — RAG Core: LangChain / LangGraph orchestration:** ⬜ next. `retrieve()` in
-  `src/services/retrieval.service.js` is what it builds a prompt from, and `citationFor()` is the
-  string the model's citation and the screen's citation must both use.
-- Test suite: **721 backend + 36 frontend**, all green. Lint clean both sides. Frontend builds.
+- **Phases 18–27** (orchestration, persona, chat, voice, WhatsApp, email channel, database
+  connector, widget, public API + SDKs, docs portal): ✅ complete — see the git history of both
+  repos. Phase docs were written for 18–20 only; 21–27 have none (catch-up item). Two open ends:
+  26.08 (publishing the SDKs) is blocked on registry accounts and the real API host; 27.08 (running
+  doc samples against staging) is partial until a staging deployment exists.
+- **Phase 28 — Reports Generator:** ✅ complete (2026-11-15). See `phase-28-reports.md` and
+  `docs/reports.md`.
+- **Phase 29 — Usage metering & AI cost monitoring:** ✅ complete (2026-11-15). See
+  `phase-29-usage-cost.md` and `docs/cost-model.md`.
+- **Phase 30 — Security hardening & compliance:** ⬜ next.
+- Test suite (2026-11-15): **1,380 backend + 239 frontend**, all green. Two known timing flakes under
+  full-suite load: the digest test in `notifications.test.js` and the search-latency test in
+  `retrieval.test.js` (both pass alone, both pre-date Phases 28–29). Frontend builds.
+- ⚠️ **The configured LLM chain is dead** (found 2026-11-15): all four `LLM_n_MODEL` values in
+  `backend/.env` are retired (410) or not available to the account (404). Chat, RAG, voice and
+  reports all fail until it is replaced — see open question 5.
 - Two independent git repos: `backend/` and `frontend/`. Nothing deployed.
 
 ### Gotchas to remember
@@ -375,7 +392,7 @@ in the context, and the agent will quote it as if it were sourced.
 
 **The bag-of-words embedding fake has no semantics.** Tests using it must word questions from the
 passages' own vocabulary; a correct paraphrase scores zero and looks like a retrieval bug. Retrieval
-*quality* is measured against the live model and recorded in `docs/rag-architecture.md`.
+_quality_ is measured against the live model and recorded in `docs/rag-architecture.md`.
 
 **Express 4 has no `req.signal`** — that is Express 5. Passing it reads as wired-up cancellation
 while always being `undefined`.
@@ -387,7 +404,7 @@ depending on whose machine ran it.
 **Immutable versions plus a live pointer, never "the latest row".** `agent.livePromptConfigId` is
 the record of which persona answers, the same shape as `agent.embeddingVersion`. Reading "the newest
 published version" instead makes rollback a lie: the UI shows v1 live, the history looks right, and
-the agent keeps answering as v2. Test it by asserting on what the agent *says*, not on the pointer.
+the agent keeps answering as v2. Test it by asserting on what the agent _says_, not on the pointer.
 
 **Validate the merged document, not the patch.** An editor that PATCHes single fields as somebody
 types sends `{ personaName }` with no prompt in it — validating the patch rejects every partial save
@@ -417,7 +434,7 @@ coupling any global-metric assertion to junk. Worth clearing periodically with
 **Streaming plus guardrails: hold back, never retract.** Release nothing until it has been checked as
 part of a longer buffer, holding back as many characters as the longest restricted topic. A
 "discard that" event means the restricted text was already displayed and relies on the client
-honouring a retraction. Assert on the concatenation of deltas *sent*, not on the final answer — a
+honouring a retraction. Assert on the concatenation of deltas _sent_, not on the final answer — a
 broken hold-back still produces a correct final result.
 
 **Failover must stop once a token has been sent.** Splicing a second model's answer onto a
@@ -432,7 +449,7 @@ server and the browser side.
 a load balancer closes a connection with no bytes on it.
 
 **Once a 200 has been sent there is no status code left.** Anything that should be a 404 has to be
-resolved *before* the stream opens, or the client gets a successful response carrying an error event.
+resolved _before_ the stream opens, or the client gets a successful response carrying an error event.
 
 **JSON-encode SSE data.** A raw newline inside a `data:` line ends the event early and splits one
 message into two malformed ones.
@@ -452,7 +469,7 @@ and every query inside runs unscoped. Iterate inside the context.
 webviews, and an auto-scroll that throws takes the whole component down.
 
 **Clean up in `afterEach` before asserting in it.** An assertion that throws first skips the cleanup
-below it, and the *next* test fails on stale data instead of on its own behaviour.
+below it, and the _next_ test fails on stale data instead of on its own behaviour.
 
 **`z.coerce.boolean()` must never touch a query string.** It is `Boolean(value)`, and
 `Boolean('false')` is **true** — so `?immediate=false` cancels a subscription immediately. Three of
@@ -464,7 +481,7 @@ these were live before Phase 21 found them. Use `queryBoolean()` from `src/schem
 itself.
 
 **A regex that cannot match at a position skips forward and loses text.** `[^.!?]+([.!?]+(?=\s|$))`
-fails on "₹1.50" and silently matches from *after* the stop — "The fee is ₹1" disappears. Scan
+fails on "₹1.50" and silently matches from _after_ the stop — "The fee is ₹1" disappears. Scan
 character by character when nothing may be dropped.
 
 **Ask for consent before opening the microphone, not after.** "We started listening and will stop if
@@ -484,7 +501,7 @@ itself, transcribes itself, and answers its own answer until the call runs away.
 **Clean text before speaking it.** A voice reads `[1]` as "bracket one" and `**` as "asterisk
 asterisk". `toSpokenChunks` exists for this.
 
-**Render an error outside the state branch that caused it.** A call that failed to *open* never
+**Render an error outside the state branch that caused it.** A call that failed to _open_ never
 reaches the connected state, so an error rendered only there leaves a button that appears to do
 nothing.
 
@@ -513,7 +530,7 @@ arriving together both pass a check and both get answered.
 
 **`FIELD_ENCRYPTION_KEY` — AES-256-GCM, in `lib/field-crypto.js`.** Third-party credentials are
 encrypted per field, versioned as `v1.<iv>.<tag>.<ciphertext>`. GCM's tag matters: without
-authentication, an attacker who can write to the database can flip bits and get *different*
+authentication, an attacker who can write to the database can flip bits and get _different_
 plaintext out. Connecting is refused when the key is missing rather than falling back to plaintext.
 
 **A secret goes in and never comes back out.** Read paths report a field as set, nothing more —
@@ -534,7 +551,7 @@ customer's domain blocklisted, and it cannot be undone. Never reply when `Auto-S
 anything but `no`, when `Precedence` is bulk/list/junk, when `X-Auto-Response-Suppress` is set, when
 `List-Id`/`List-Unsubscribe` is present, when `Return-Path` is `<>`, when the local part is
 `no-reply`/`MAILER-DAEMON`/`postmaster`, or when the sender is the mailbox itself — plus a volume
-cap. And always set `Auto-Submitted: auto-replied` on outgoing, so the *other* side's guard works.
+cap. And always set `Auto-Submitted: auto-replied` on outgoing, so the _other_ side's guard works.
 
 **Match robot addresses on the whole local part.** `noreplyservices@agency.example` is a real
 company; substring matching never answers them.
@@ -549,7 +566,7 @@ sending it buries the question and makes retrieval match the quote rather than t
 thread; `In-Reply-To` changes with every reply and splits one conversation into many.
 
 **IMAP: use `\Seen`, not a remembered UID.** UIDs reset when a mailbox is migrated, and the
-connector then replays everything or skips everything. Mark read only *after* parsing, so an
+connector then replays everything or skips everything. Mark read only _after_ parsing, so an
 unparseable message is retried rather than dropped.
 
 **Poll mailboxes sequentially.** A burst of simultaneous IMAP connections from one IP is what gets a
@@ -568,7 +585,7 @@ first, and it is what lets a test scope to one of them.
 
 **A language model writing SQL against a customer's production database needs three independent
 layers, and none may be trusted alone.** (1) Parse and check the statement — one SELECT, allow-listed
-tables only. (2) A read-only transaction with a statement timeout, so the *server* refuses a write.
+tables only. (2) A read-only transaction with a statement timeout, so the _server_ refuses a write.
 (3) Verify the account is read-only rather than believing it. Test each with the others removed —
 a layer that only works when the others do is not a layer.
 
@@ -595,7 +612,7 @@ than guess which of a customer's tables to expose.
 
 **Never probe write access with `CREATE TEMP TABLE`.** `TEMP` is granted to `PUBLIC` by default, so
 a properly restricted account passes and the probe reports "writable" for everybody. Ask
-`has_table_privilege` — not `information_schema.table_privileges`, which lists only *direct* grants
+`has_table_privilege` — not `information_schema.table_privileges`, which lists only _direct_ grants
 and misses everything inherited through a role.
 
 **`node-sql-parser` is CommonJS.** `import { Parser }` throws under plain Node; Vitest's transform
@@ -628,7 +645,7 @@ this, and the failure is a 500 rather than anything that names the cause.
 
 **CORS is not an access control for an embed.** These routes answer `Access-Control-Allow-Origin: *`
 because the callers are customers' own websites and there is no list of those to configure. CORS
-stops a *page* reading a response, not a server making a request; `Origin` — which a browser sets
+stops a _page_ reading a response, not a server making a request; `Origin` — which a browser sets
 and a page cannot forge — is what the check is actually on, and a request with no `Origin` is
 refused.
 
@@ -641,7 +658,7 @@ list rather than on whatever happens to be on the page.
 one still naming a phase that has landed, reads as breakage.
 
 **A public API contract is frozen by a test, not by a document.** `public-api.test.js` asserts the
-exact *key set* of every response — a missing field fails and an unexpected one fails too. The
+exact _key set_ of every response — a missing field fails and an unexpected one fails too. The
 second half is that nothing in `public-api.service.js` returns a Prisma record; every response goes
 through a named presenter. Without both, the usual thing happens: somebody adds a column, a
 presenter grows a field, and an integration sees something nobody designed.
@@ -660,7 +677,7 @@ sends somebody hunting through their credentials for a routing mistake. `identif
 this codebase, not global — a new router that forgets it gets a 401 on a perfectly good key.
 
 **An SDK must not retry a network failure.** A 429 or a 5xx means the request was refused; a timeout
-or a dropped socket means it may have *arrived*. Retrying that could mean two answers and two
+or a dropped socket means it may have _arrived_. Retrying that could mean two answers and two
 charges for one question. All three SDKs retry the first and never the second.
 
 **Never let a plaintext key into the query cache.** It exists for one render. Cached data is
@@ -709,3 +726,26 @@ millisecond with no service to run and nothing that can go stale — which is th
 docs search, answering from the index of a version no longer deployed. The endpoint half of the
 corpus is built from the live OpenAPI document, so a new endpoint is searchable the moment it
 deploys.
+
+**A model must not write SQL against the platform's own database** (Phase 28). `$queryRaw` bypasses
+the tenant-isolation extension. Workspace reports have the model fill in a JSON plan over a fixed
+catalog, and `compilePlan` builds the SQL with the tenant filter inside every dataset's `FROM`.
+Anything new that reads platform data from model output should follow the same shape.
+
+**Do not let a model do date arithmetic.** Asked for "this quarter" on 15 November, a real model
+answered August–October. `referenceRanges()` in `report-planner.service.js` computes the named
+ranges and the prompt hands them over; the model only picks one.
+
+**Test prompts against a real model before calling them done.** Scripted replies prove the pipeline,
+not the prompt. The first live run of the report planner failed two of five reasonable questions;
+two rules (`normaliseDraft`) and three examples in the prompt took it to seven of seven.
+
+**Meter in the library, not in the feature** (Phase 29). Every model call goes through `lib/llm.js`
+and every embedding through `lib/embeddings.js`; that is where tokens are counted, through the
+`lib/metering.js` seam (a library must not import a service). A new feature that calls a model is
+metered without anyone remembering to. Work outside a request names its tenant with
+`withMeteringTenant`.
+
+**Never store a per-call cost in an integer column.** One call costs a fraction of a paisa. Raw usage
+records carry tokens and the model; the rollup prices a day per model and rounds once.
+

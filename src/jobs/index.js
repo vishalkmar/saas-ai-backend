@@ -24,6 +24,9 @@ import {
   runWinBackCampaign,
 } from '../services/subscription.service.js';
 import { runRetentionSweep } from '../services/tenant-provisioning.service.js';
+import { expireReports, runReportSweep } from '../services/report.service.js';
+import { getPlatformUsage } from '../services/usage-monitor.service.js';
+import { runMarginChecks, runQuotaChecks, runUsageRollup } from '../services/usage-rollup.service.js';
 
 /**
  * Everything that runs on a clock.
@@ -248,6 +251,58 @@ export function registerAllJobs() {
     schedule: '20 * * * *',
     description: 'Queue websites whose scheduled re-crawl is due',
     handler: () => runCrawlRefresh({}),
+  });
+
+  // --- usage & cost (Phase 29) -----------------------------------------------
+
+  registerJob({
+    name: 'usage:rollup',
+    /*
+     * Hourly, recomputing today and yesterday. The 00:05 run is the one that
+     * finalises yesterday — before `billing:overage` at 01:00 reads the
+     * rollups for a period that closed at midnight.
+     *
+     * Quota warnings run straight after, so a tenant crossing 80% hears about
+     * it within the hour rather than the next morning.
+     */
+    schedule: '5 * * * *',
+    description: 'Roll usage up into daily totals and costs, then check quotas',
+    lockTtlMs: 15 * 60_000,
+    handler: async () => {
+      const rollup = await runUsageRollup({});
+      const quotas = await runQuotaChecks({});
+      return { rollup, quotas };
+    },
+  });
+
+  registerJob({
+    name: 'usage:margin',
+    schedule: '30 9 * * *',
+    description: 'Alert the Admin team about tenants whose projected margin is below the threshold',
+    handler: () => runMarginChecks({ monitor: getPlatformUsage }),
+  });
+
+  // --- reports (Phase 28) ----------------------------------------------------
+
+  registerJob({
+    name: 'reports:sweep',
+    /*
+     * Every minute. A report normally starts the moment it is requested, in the
+     * process that accepted it; this is what finishes the ones that process did
+     * not — a deploy mid-run, a crash, or a retry after the model was briefly
+     * unavailable.
+     */
+    schedule: '* * * * *',
+    description: 'Generate reports that are waiting, and recover ones whose run died',
+    lockTtlMs: 5 * 60_000,
+    handler: () => runReportSweep({}),
+  });
+
+  registerJob({
+    name: 'reports:expire',
+    schedule: '30 6 * * *',
+    description: 'Delete generated report files past their retention period',
+    handler: () => expireReports({}),
   });
 
   // --- housekeeping ----------------------------------------------------------

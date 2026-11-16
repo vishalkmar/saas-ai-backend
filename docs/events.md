@@ -67,11 +67,14 @@ internal commentary in front of a customer.
 | `subscription.cancelled`    | ADMIN  | WARNING  | in-app, email          |   —    |
 | `usage.quota_warning`       | TENANT | WARNING  | in-app, webhook        |   —    |
 | `usage.quota_exceeded`      |  BOTH  | CRITICAL | in-app, webhook        |   —    |
+| `usage.margin_low`          | ADMIN  | WARNING  | in-app                 |   —    |
 | `support.ticket_raised`     | ADMIN  |   INFO   | in-app, email          |   —    |
 | `support.ticket_updated`    | TENANT |   INFO   | in-app, email          |   —    |
 | `agent.training_completed`  | TENANT | SUCCESS  | in-app, webhook        |   ✅   |
 | `agent.training_failed`     | TENANT | CRITICAL | in-app, email, webhook |   —    |
 | `voice.transfer_requested`  | TENANT | CRITICAL | in-app, email, webhook |   —    |
+| `report.completed`          | TENANT | SUCCESS  | in-app, webhook        |   ✅   |
+| `report.failed`             | TENANT | WARNING  | in-app                 |   —    |
 
 `voice.transfer_requested` is the one event here where a delay costs something
 irrecoverable: a caller is on the line *now*, and by the time a digest goes out

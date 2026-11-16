@@ -107,6 +107,17 @@ const schema = z.object({
   /// Lead time on the "your trial ends soon" email.
   TRIAL_REMINDER_DAYS: z.coerce.number().int().min(1).max(30).default(3),
 
+  // --- usage & cost (Phase 29) -----------------------------------------------
+  /// Percentage of a quota at which the customer is warned. See docs/cost-model.md.
+  QUOTA_WARNING_PCT: z.coerce.number().int().min(1).max(99).default(80),
+  /// A tenant whose projected monthly margin falls below this percentage raises
+  /// `usage.margin_low` for the Admin team, once per tenant per month.
+  MARGIN_ALERT_PCT: z.coerce.number().min(-100).max(100).default(30),
+  /// Optional JSON overriding the provider rates in src/config/cost-model.js,
+  /// e.g. {"models":{"nvidia/x":{"in":1200,"out":4800}},"CALL_MINUTES":150}.
+  /// Paise per 1M tokens for models and embeddings; paise per unit otherwise.
+  COST_RATES: z.string().optional(),
+
   // --- email: Brevo ----------------------------------------------------------
   // Used from Phase 2 (password reset); Phase 10 layers templates on top.
   BREVO_API_KEY: z.string().optional(),

@@ -1,6 +1,7 @@
 import { env } from '../config/env.js';
 import { UpstreamError } from './errors.js';
 import { createLogger } from './logger.js';
+import { meter } from './metering.js';
 
 const log = createLogger('llm');
 
@@ -127,6 +128,8 @@ export async function complete({ messages, temperature, maxTokens, startAt = 0, 
 
     try {
       const result = await callModel({ model, messages, temperature, maxTokens, signal });
+      // Metered here, once, for every caller (module 29.01).
+      await meter({ kind: 'llm', model, tokensIn: result.tokensIn, tokensOut: result.tokensOut });
       return { ...result, model, latencyMs: Date.now() - started, tried };
     } catch (error) {
       lastError = error;
@@ -308,6 +311,8 @@ export async function* completeStream({ messages, temperature, maxTokens, startA
     try {
       for await (const event of streamModel({ model, messages, temperature, maxTokens, signal })) {
         emitted = true;
+        // The final event carries the provider's usage; metered as it passes.
+        if (event.done) await meter({ kind: 'llm', model, tokensIn: event.tokensIn, tokensOut: event.tokensOut });
         yield { ...event, model, tried: [...tried] };
       }
       return;

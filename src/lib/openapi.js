@@ -389,6 +389,7 @@ function errors(...codes) {
     403: 'A valid key without the scope, or reaching outside what the key is bound to.',
     404: 'No such record — or one belonging to somebody else. The two are deliberately indistinguishable.',
     422: 'The body parsed but did not validate. `details` lists the fields.',
+    402: 'The plan’s message allowance for this period is used up (`QUOTA_EXCEEDED`). Only on plans without an overage price; it resets with the next billing period.',
     429: 'Rate limited. Honour `Retry-After`.',
   };
 
@@ -528,7 +529,7 @@ export function buildOpenApiDocument({ serverUrl = '/v1' } = {}) {
           requestBody: jsonBody(toJsonSchema(askSchema)),
           responses: {
             200: jsonResponse('Answer', 'The answer, whether or not the agent could give one.'),
-            ...errors(400, 401, 403, 404, 422, 429),
+            ...errors(400, 401, 402, 403, 404, 422, 429),
           },
         },
       },
@@ -550,7 +551,7 @@ export function buildOpenApiDocument({ serverUrl = '/v1' } = {}) {
               description: 'An event stream.',
               content: { 'text/event-stream': { schema: { type: 'string' } } },
             },
-            ...errors(400, 401, 403, 404, 422, 429),
+            ...errors(400, 401, 402, 403, 404, 422, 429),
           },
         },
       },

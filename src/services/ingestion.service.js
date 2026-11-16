@@ -3,12 +3,14 @@ import { randomUUID } from 'node:crypto';
 import { env } from '../config/env.js';
 import { NotFoundError } from '../lib/errors.js';
 import { createLogger } from '../lib/logger.js';
+import { withMeteringTenant } from '../lib/metering.js';
 import { prisma } from '../lib/prisma.js';
 import { enqueueIngestion, setIngestionHandler } from '../lib/queue.js';
 import { storage } from '../lib/storage.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
 import { scanBuffer } from '../lib/virus-scan.js';
 import { emitEvent } from './notification.service.js';
+import { recordUsage } from './usage.service.js';
 
 const log = createLogger('ingestion');
 
@@ -204,7 +206,9 @@ export async function runIngestionJob(jobId) {
   const startedAt = Date.now();
 
   try {
-    const reached = await walkStages(job);
+    // Embeddings, vision and transcription calls inside the stages are this
+    // tenant's cost, though the job runs outside any request (Phase 29).
+    const reached = await withMeteringTenant(job.tenantId, () => walkStages(job));
 
     await finish(jobId, {
       status: 'SUCCEEDED',
@@ -221,6 +225,15 @@ export async function runIngestionJob(jobId) {
      * without having to remember.
      */
     if (reached.stage === 'INDEXED') {
+      await recordUsage({
+        tenantId: job.tenantId,
+        agentId: job.agentId,
+        metric: 'DOCUMENTS_INGESTED',
+        quantity: 1,
+        unit: 'documents',
+        meta: { dataSourceId: job.dataSourceId, type: job.dataSource.type },
+      });
+
       await emitEvent(
         'agent.training_completed',
         {

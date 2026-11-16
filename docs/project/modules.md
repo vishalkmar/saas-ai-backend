@@ -430,27 +430,27 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done · `[!]` blocked (r
 
 ## Phase 28 — Reports Generator (Query → PDF/Excel/PPT)
 
-- [ ] 28.01 NL-to-data-query pipeline reusing Phase 18 orchestration
-- [ ] 28.02 PDF report generation
-- [ ] 28.03 Excel report generation (formatted, charted)
-- [ ] 28.04 PowerPoint report generation
-- [ ] 28.05 Reports Generator screen with format selector
-- [ ] 28.06 Report history + re-download
-- [ ] 28.07 Per-plan limits on generation frequency/complexity
-- [ ] 28.08 Tests for each output format
-- [ ] 28.09 `docs/reports.md`
+- [x] 28.01 NL-to-data-query pipeline reusing Phase 18 orchestration — a validated JSON plan over a fixed catalog for workspace data (`workspace-datasets.js`); Phase 24's `queryDatabase()` for a connected database
+- [x] 28.02 PDF report generation — `lib/reports/pdf-report.js`
+- [x] 28.03 Excel report generation (formatted, charted) — typed cells, native chart, `xlsx-report.js`
+- [x] 28.04 PowerPoint report generation — native chart with embedded workbook, `pptx-report.js`
+- [x] 28.05 Reports Generator screen with format selector — `ReportsPage.jsx`
+- [x] 28.06 Report history + re-download — plus re-run, delete, 90-day file retention
+- [x] 28.07 Per-plan limits on generation frequency/complexity — format flags, monthly quota from usage records, 2 in flight, row caps
+- [x] 28.08 Tests for each output format — read back with the Phase 14 parsers; 20 integration tests on two tenants
+- [x] 28.09 `docs/reports.md`
 
 ## Phase 29 — Usage Metering & AI Cost Monitoring
 
-- [ ] 29.01 UsageRecord capture on every chat/call/report/training event
-- [ ] 29.02 Per-tenant daily aggregation rollups
-- [ ] 29.03 Quota-vs-usage comparison feeding Quota Warning notification
-- [ ] 29.04 Model-cost calculation per tenant
-- [ ] 29.05 Admin 'Platform Usage & AI Cost Monitor' screen
-- [ ] 29.06 Tenant-facing usage screen (used/quota, overage so far)
-- [ ] 29.07 Margin-threshold alerting
-- [ ] 29.08 Tests for aggregation accuracy
-- [ ] 29.09 `docs/cost-model.md`
+- [x] 29.01 UsageRecord capture on every chat/call/report/training event — tokens and embeddings metered centrally in `lib/llm.js` / `lib/embeddings.js` via `lib/metering.js`; documents ingested; vision/STT on uploads not yet
+- [x] 29.02 Per-tenant daily aggregation rollups — hourly `usage:rollup`, recomputes today + yesterday
+- [x] 29.03 Quota-vs-usage comparison feeding Quota Warning notification — plus message-quota enforcement on plans without an overage price
+- [x] 29.04 Model-cost calculation per tenant — `config/cost-model.js`, overridable with `COST_RATES`
+- [x] 29.05 Admin 'Platform Usage & AI Cost Monitor' screen — `UsageCostMonitor.jsx`, Finance only
+- [x] 29.06 Tenant-facing usage screen (used/quota, overage so far) — `UsagePage.jsx`
+- [x] 29.07 Margin-threshold alerting — `usage.margin_low`, daily, projected margin < `MARGIN_ALERT_PCT`
+- [x] 29.08 Tests for aggregation accuracy — `usage.test.js`, `metering.test.js`, `cost-model.test.js`
+- [x] 29.09 `docs/cost-model.md`
 
 ## Phase 30 — Security Hardening & Compliance
 
