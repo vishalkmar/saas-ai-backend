@@ -511,11 +511,11 @@ with: every screen reviewed, and developer documentation in every mainstream lan
 
 ## Phase 34 — Design system and accessibility
 
-- [ ] 34.01 Shared components: PageHeader, Tabs, Table, Dialog, Toast, Select, Skeleton, EmptyState with an action, StatCard, Tooltip
-- [ ] 34.02 Dark mode toggle on every surface, remembered per user
-- [ ] 34.03 Accessibility audit (axe) of every page in tests; keyboard and focus order
-- [ ] 34.04 Responsive review at phone width for every layout
-- [ ] 34.05 Design system page documenting each component and token
+- [x] 34.01 Shared components: PageHeader, Tabs, Table, Dialog, Toast, Select, Skeleton, EmptyState with an action, StatCard, Tooltip
+- [x] 34.02 Dark mode toggle on every surface, remembered per user
+- [x] 34.03 Accessibility audit (axe) of every page in tests; keyboard and focus order
+- [x] 34.04 Responsive review at phone width for every layout
+- [x] 34.05 Design system page documenting each component and token
 
 ## Phase 35 — Customer dashboard UX, page by page
 
