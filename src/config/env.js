@@ -275,7 +275,11 @@ const schema = z.object({
   TTS_TIMEOUT_MS: z.coerce.number().int().positive().default(20_000),
 
   /** How long a voice session may sit idle before it is closed and billed. */
-  VOICE_SESSION_TTL_MS: z.coerce.number().int().positive().default(15 * 60_000),
+  VOICE_SESSION_TTL_MS: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(15 * 60_000),
 
   /**
    * Longest single utterance accepted, in seconds.
@@ -367,6 +371,46 @@ if (!parsed.success) {
 const llmModels = [1, 2, 3, 4, 5]
   .map((n) => parsed.data[`LLM_${n}_MODEL`])
   .filter((model) => typeof model === 'string' && model.length > 0);
+
+/**
+ * What production refuses to start without (module 30.06).
+ *
+ * Each of these has a development default that is fine on a laptop and a
+ * hole on the internet: credentials stored in the clear, a CORS list that
+ * trusts localhost, a rate limiter keyed on the proxy's address. Failing at
+ * boot puts the fix in front of whoever is deploying, before any customer data
+ * exists to be exposed.
+ */
+export function productionProblems(config) {
+  if (config.NODE_ENV !== 'production') return [];
+  const problems = [];
+
+  if (!config.FIELD_ENCRYPTION_KEY) {
+    problems.push(
+      'FIELD_ENCRYPTION_KEY is required: integration credentials and webhook secrets are encrypted with it.',
+    );
+  }
+  if ((config.CORS_ORIGINS ?? []).some((origin) => /localhost|127\.0\.0\.1/.test(origin))) {
+    problems.push('CORS_ORIGINS must not include localhost in production.');
+  }
+  if (!config.TRUST_PROXY) {
+    problems.push(
+      'TRUST_PROXY must be true behind Cloudflare, or every client shares one rate limit and HTTPS cannot be enforced.',
+    );
+  }
+  if (config.JWT_ACCESS_SECRET && config.JWT_ACCESS_SECRET === config.JWT_REFRESH_SECRET) {
+    problems.push('JWT_ACCESS_SECRET and JWT_REFRESH_SECRET must differ.');
+  }
+  return problems;
+}
+
+const productionIssues = productionProblems(parsed.data);
+if (productionIssues.length > 0) {
+  const list = productionIssues.map((p) => `  • ${p}`).join('\n');
+  // Deliberately not the logger, as above.
+  console.error(`\nRefusing to start in production:\n${list}\n`);
+  process.exit(1);
+}
 
 export const env = Object.freeze({ ...parsed.data, llmModels });
 

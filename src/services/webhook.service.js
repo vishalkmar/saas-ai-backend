@@ -2,6 +2,7 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
 import { webhookEventTypes } from '../config/events.js';
 import { ConflictError, NotFoundError, ValidationError } from '../lib/errors.js';
+import { decryptSecret, encryptionCapability, encryptSecret, isEncrypted } from '../lib/field-crypto.js';
 import { createLogger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
@@ -60,18 +61,16 @@ export async function createEndpoint(tenantId, payload) {
     throw new ConflictError('That URL is already registered for this workspace.');
   }
 
-  const endpoint = await runAsSystem('create a webhook endpoint', () =>
+  // 32 bytes. The receiver needs it to verify, so it is returned in full
+  // exactly once — on create — and never again.
+  const secret = newSecret();
+
+  const created = await runAsSystem('create a webhook endpoint', () =>
     prisma.webhookEndpoint.create({
-      data: {
-        tenantId,
-        url: payload.url,
-        // 32 bytes. The receiver needs it to verify, so it is returned in full
-        // exactly once — on create — and never again.
-        secret: `whsec_${randomBytes(32).toString('base64url')}`,
-        events: payload.events,
-      },
+      data: { tenantId, url: payload.url, secret: sealSecret(secret), events: payload.events },
     }),
   );
+  const endpoint = { ...created, secret };
 
   await recordAudit({
     action: 'webhook.endpoint_created',
@@ -95,7 +94,7 @@ export async function listEndpoints(tenantId) {
 
   // The secret is shown once, at creation. Anything that lists endpoints must
   // not hand it back — it is the credential the receiver verifies with.
-  return endpoints.map(({ secret, ...rest }) => ({ ...rest, secretHint: `${secret.slice(0, 12)}…` }));
+  return endpoints.map(({ secret, ...rest }) => ({ ...rest, secretHint: hintOf(secret) }));
 }
 
 export async function updateEndpoint(tenantId, id, patch) {
@@ -129,7 +128,7 @@ export async function updateEndpoint(tenantId, id, patch) {
   });
 
   const { secret, ...rest } = updated;
-  return { ...rest, secretHint: `${secret.slice(0, 12)}…` };
+  return { ...rest, secretHint: hintOf(secret) };
 }
 
 export async function deleteEndpoint(tenantId, id) {
@@ -149,12 +148,11 @@ export async function deleteEndpoint(tenantId, id) {
 export async function rotateSecret(tenantId, id) {
   await requireEndpoint(tenantId, id);
 
-  const updated = await runAsSystem('rotate a webhook secret', () =>
-    prisma.webhookEndpoint.update({
-      where: { id },
-      data: { secret: `whsec_${randomBytes(32).toString('base64url')}` },
-    }),
+  const secret = newSecret();
+  const rotated = await runAsSystem('rotate a webhook secret', () =>
+    prisma.webhookEndpoint.update({ where: { id }, data: { secret: sealSecret(secret) } }),
   );
+  const updated = { ...rotated, secret };
 
   await recordAudit({
     action: 'webhook.secret_rotated',
@@ -165,6 +163,40 @@ export async function rotateSecret(tenantId, id) {
 
   log.warn({ tenantId, endpointId: id }, 'Webhook secret rotated');
   return updated;
+}
+
+// =============================================================================
+//  The signing secret at rest (module 30.07)
+// =============================================================================
+
+/*
+ * Encrypted with the same key and scheme as integration credentials. Unlike a
+ * password it cannot be hashed — every delivery is signed with it — so the
+ * next best thing is that a copy of the database alone does not let anyone
+ * forge deliveries to a customer's endpoint.
+ *
+ * Rows written before Phase 30 hold the secret in the clear; `openSecret`
+ * reads both, and `scripts/encrypt-webhook-secrets.mjs` converts them.
+ * Production refuses to start without the key (src/config/env.js); in
+ * development without one, secrets are stored as before, and the log says so.
+ */
+
+function newSecret() {
+  return `whsec_${randomBytes(32).toString('base64url')}`;
+}
+
+export function sealSecret(secret) {
+  if (encryptionCapability().available) return encryptSecret(secret);
+  log.warn('FIELD_ENCRYPTION_KEY is not set — storing a webhook secret unencrypted');
+  return secret;
+}
+
+export function openSecret(stored) {
+  return isEncrypted(stored) ? decryptSecret(stored) : stored;
+}
+
+function hintOf(stored) {
+  return `${openSecret(stored).slice(0, 12)}…`;
 }
 
 async function requireEndpoint(tenantId, id) {
@@ -368,7 +400,7 @@ async function attemptDelivery(delivery) {
         'user-agent': 'AI-Agent-Platform-Webhooks/1',
         'x-event-type': delivery.eventType,
         'x-delivery-id': delivery.id,
-        'x-signature': `t=${timestamp},v1=${signPayload(delivery.endpoint.secret, rawBody, timestamp)}`,
+        'x-signature': `t=${timestamp},v1=${signPayload(openSecret(delivery.endpoint.secret), rawBody, timestamp)}`,
       },
       body: rawBody,
       // No redirects. A 302 to an internal address would walk straight around

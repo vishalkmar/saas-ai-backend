@@ -351,9 +351,11 @@ describe('chunks are scoped where retrieval will look', () => {
 
     const stolen = await as(theirs).get(`/v1/tenant/data-sources/${dataSourceId}/content`);
 
-    expect(stolen.status).toBe(200);
-    expect(stolen.body.data.chunks).toEqual([]);
-    expect(stolen.body.data.parsed).toBeNull();
+    // 404, like every other route asked for somebody else's record (Phase 30).
+    // It used to answer 200 with an empty document: nothing leaked, but it was
+    // the one route that answered differently.
+    expect(stolen.status).toBe(404);
+    expect(JSON.stringify(stolen.body)).not.toMatch(/eleven per cent/);
   });
 });
 

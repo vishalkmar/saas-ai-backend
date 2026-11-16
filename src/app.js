@@ -10,6 +10,7 @@ import { logger } from './lib/logger.js';
 import { errorHandler, notFoundHandler } from './middleware/error-handler.middleware.js';
 import { globalLimiter } from './middleware/rate-limit.middleware.js';
 import { requestContext } from './middleware/request-context.middleware.js';
+import { requireHttps } from './middleware/transport-security.middleware.js';
 import v1Routes from './routes/index.js';
 
 /**
@@ -26,6 +27,7 @@ export function createApp() {
   app.disable('x-powered-by');
 
   app.use(requestContext);
+  app.use(requireHttps);
 
   app.use(
     helmet({

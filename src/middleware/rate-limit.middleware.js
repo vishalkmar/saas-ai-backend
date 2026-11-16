@@ -1,4 +1,4 @@
-import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
+import rateLimit, { ipKeyGenerator, MemoryStore } from 'express-rate-limit';
 import { RedisStore } from 'rate-limit-redis';
 
 import { env, isTest } from '../config/env.js';
@@ -33,7 +33,80 @@ function createStore(prefix) {
     if (!isTest) log.warn({ prefix }, 'Rate limiting is in-memory — set REDIS_URL before scaling out');
     return undefined;
   }
-  return new RedisStore({ sendCommand: (...args) => redis.call(...args), prefix });
+  return new FailoverStore(new RedisStore({ sendCommand: (...args) => redis.call(...args), prefix }), prefix);
+}
+
+/**
+ * Redis when it answers, this process's memory when it does not (Phase 30).
+ *
+ * Before this, a Redis outage turned every request into a 500: the limiter is
+ * mounted in front of all of `/v1`, its store threw, and the error handler
+ * answered for it — health checks included. Failing **open** (no limit) would
+ * be the opposite mistake: the login limiter is the brute-force protection,
+ * and an attacker who can knock Redis over should not get unlimited guesses.
+ *
+ * So each call falls back to an in-memory count. During an outage limits are
+ * per-instance rather than shared — looser than intended across a fleet, never
+ * absent — and they return to Redis on the next call that succeeds.
+ */
+export class FailoverStore {
+  /** After a failure, how long to count in memory before trying Redis again. */
+  static RETRY_AFTER_MS = 30_000;
+
+  constructor(primary, prefix) {
+    this.primary = primary;
+    this.fallback = new MemoryStore();
+    this.prefix = prefix;
+    this.failing = false;
+    this.retryAt = 0;
+  }
+
+  init(options) {
+    /*
+     * The Redis store loads its Lua scripts here, asynchronously, and nothing
+     * awaits it. With Redis down at boot that rejection went unhandled and the
+     * process-level handler shut the API down. The scripts are reloaded on
+     * the first call that needs them, so a failure here is only worth a log.
+     */
+    Promise.resolve(this.primary.init?.(options)).catch((error) => {
+      // Not a reason to open the circuit: at boot the connection is often
+      // still being made. The first real call will find out either way.
+      log.warn({ err: error.message, prefix: this.prefix }, 'Rate limit store not ready at start');
+    });
+    this.fallback.init(options);
+  }
+
+  async run(method, key) {
+    // A circuit breaker: while Redis is known to be down, do not make every
+    // request wait to find that out again.
+    if (this.failing && Date.now() < this.retryAt) return this.fallback[method](key);
+
+    try {
+      const result = await this.primary[method](key);
+      if (this.failing) log.info({ prefix: this.prefix }, 'Rate limit store recovered');
+      this.failing = false;
+      return result;
+    } catch (error) {
+      if (!this.failing) {
+        log.error({ err: error, prefix: this.prefix }, 'Rate limit store failed — counting in memory');
+      }
+      this.failing = true;
+      this.retryAt = Date.now() + FailoverStore.RETRY_AFTER_MS;
+      return this.fallback[method](key);
+    }
+  }
+
+  increment(key) {
+    return this.run('increment', key);
+  }
+
+  decrement(key) {
+    return this.run('decrement', key);
+  }
+
+  resetKey(key) {
+    return this.run('resetKey', key);
+  }
 }
 
 /**
@@ -101,3 +174,33 @@ export const apiKeyLimiter = rateLimit({
   ...baseOptions({ windowMs: 60_000, limit: 60, prefix: 'rl:apikey:' }),
   limit: (req) => req.auth?.apiKey?.rateLimitPerMin ?? 60,
 });
+
+/**
+ * A limiter for one route group, on the shared store (Phase 30).
+ *
+ * The public signing page, the lead form and the widget used to build their
+ * own limiters with the library's default in-memory store — per instance, and
+ * forgotten by every restart. They go through here now, so they share Redis,
+ * the failover above and the platform's error envelope.
+ *
+ * @param {object} options
+ * @param {number} options.windowMs
+ * @param {number} options.limit
+ * @param {string} options.prefix
+ * @param {(req: import('express').Request) => string} [options.keyGenerator]
+ */
+export function createLimiter({ windowMs, limit, prefix, keyGenerator }) {
+  return rateLimit(baseOptions({ windowMs, limit, prefix, keyGenerator }));
+}
+
+/** Anonymous traffic, by address. */
+export const byIp = (req) => `ip:${ipKeyGenerator(req.ip ?? '')}`;
+
+/**
+ * Model-backed dashboard routes — chat, voice turns, the playground.
+ *
+ * Each call costs real money (Phase 29). The global ceiling is 300 a minute
+ * per user, which is a lot of model calls from one browser tab; a person
+ * typing does not send more than one every couple of seconds.
+ */
+export const chatLimiter = createLimiter({ windowMs: 60_000, limit: 30, prefix: 'rl:chat:' });

@@ -70,6 +70,11 @@ jobs:
 
       - run: npm test
 
-      - name: Audit dependencies
-        # Advisory until Phase 30 turns the security gate on for real.
-        run: npm audit --audit-level=high || true
+      # Phase 30 security gates. Both fail the build.
+      - name: No credentials in the repository
+        run: npm run security:secrets
+
+      - name: No unaccepted high/critical advisories in production dependencies
+        # Exceptions live in security/audit-allowlist.json, each with a reason
+        # and a review date after which this fails again.
+        run: npm run security:audit

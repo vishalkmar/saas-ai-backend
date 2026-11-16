@@ -3,7 +3,8 @@ import { Router } from 'express';
 import { asyncHandler } from '../../lib/async-handler.js';
 import { identify, requireAdmin } from '../../middleware/authenticate.middleware.js';
 import { requireAdminRole } from '../../middleware/authorize.middleware.js';
-import { validate } from '../../middleware/validate.middleware.js';
+import { auditAction, jobName } from '../../middleware/audit.middleware.js';
+import { noBody, validate } from '../../middleware/validate.middleware.js';
 import {
   cancelContractSchema,
   contractIdParam,
@@ -65,6 +66,8 @@ router.post(
 
 router.post(
   '/jobs/renewal-reminders',
+  auditAction('job.run_manually', { entityType: 'Job', entityId: jobName }),
+  validate({ body: noBody }),
   templatesOnly,
   asyncHandler(async (req, res) => {
     res.json(await runRenewalReminders());
@@ -73,6 +76,8 @@ router.post(
 
 router.post(
   '/jobs/expire-stale',
+  auditAction('job.run_manually', { entityType: 'Job', entityId: jobName }),
+  validate({ body: noBody }),
   templatesOnly,
   asyncHandler(async (req, res) => {
     res.json(await expireStaleContracts());

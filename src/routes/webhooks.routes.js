@@ -4,7 +4,7 @@ import { webhookEventTypes } from '../config/events.js';
 import { asyncHandler } from '../lib/async-handler.js';
 import { identify, requireTenantUser } from '../middleware/authenticate.middleware.js';
 import { requireTenantRole } from '../middleware/authorize.middleware.js';
-import { validate } from '../middleware/validate.middleware.js';
+import { noBody, validate } from '../middleware/validate.middleware.js';
 import {
   createEndpointSchema,
   endpointIdParam,
@@ -82,7 +82,7 @@ router.delete(
 
 router.post(
   '/:id/rotate-secret',
-  validate({ params: endpointIdParam }),
+  validate({ body: noBody, params: endpointIdParam }),
   asyncHandler(async (req, res) => {
     const endpoint = await rotateSecret(req.auth.tenantId, req.params.id);
     res.json({
@@ -100,7 +100,7 @@ router.post(
  */
 router.post(
   '/:id/test',
-  validate({ params: endpointIdParam }),
+  validate({ body: noBody, params: endpointIdParam }),
   asyncHandler(async (req, res) => {
     res.json({ data: await sendTestEvent(req.auth.tenantId, req.params.id) });
   }),

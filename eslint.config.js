@@ -62,7 +62,7 @@ export default [
   },
   js.configs.recommended,
   {
-    files: ['**/*.js'],
+    files: ['**/*.js', '**/*.mjs'],
     languageOptions: {
       ecmaVersion: 2023,
       sourceType: 'module',
@@ -78,7 +78,7 @@ export default [
   {
     // Bootstrap files run before the logger exists, and scripts are operator
     // tools whose output is meant for a human terminal.
-    files: ['src/config/env.js', 'prisma/seed.js', 'scripts/**/*.js'],
+    files: ['src/config/env.js', 'prisma/seed.js', 'scripts/**/*.js', 'scripts/**/*.mjs'],
     rules: { 'no-console': 'off' },
   },
   {

@@ -8,7 +8,8 @@ import { synthesise } from '../lib/media/tts.js';
 import { prisma } from '../lib/prisma.js';
 import { identify, requireTenantUser } from '../middleware/authenticate.middleware.js';
 import { requireTenantRole } from '../middleware/authorize.middleware.js';
-import { validate } from '../middleware/validate.middleware.js';
+import { chatLimiter } from '../middleware/rate-limit.middleware.js';
+import { noBody, validate } from '../middleware/validate.middleware.js';
 import { configureWidgetSchema } from '../schemas/widget.schemas.js';
 import { openEventStream, sendStreamError } from '../lib/sse.js';
 import {
@@ -310,7 +311,7 @@ router.patch(
 router.post(
   '/team/:id/resend-invite',
   ownerOnly,
-  validate({ params: memberIdParam }),
+  validate({ body: noBody, params: memberIdParam }),
   asyncHandler(async (req, res) => {
     res.json({ data: await resendInvite(req.auth.tenantId, req.params.id) });
   }),
@@ -391,7 +392,7 @@ router.post(
 /** Step 3: confirm with the provider, record the real size, queue it. */
 router.post(
   '/uploads/:id/complete',
-  validate({ params: dataSourceIdParam }),
+  validate({ body: noBody, params: dataSourceIdParam }),
   asyncHandler(async (req, res) => {
     const data = await completeUpload(req.auth.tenantId, req.params.id);
     res.json({ data });
@@ -461,7 +462,7 @@ router.delete(
 router.post(
   '/agents/:id/prompt/publish',
   ownerOnly,
-  validate({ params: promptAgentIdParam }),
+  validate({ body: noBody, params: promptAgentIdParam }),
   asyncHandler(async (req, res) => {
     res.json({ data: await publishDraft(req.auth.tenantId, req.params.id, req.auth) });
   }),
@@ -471,7 +472,7 @@ router.post(
 router.post(
   '/agents/:id/prompt/versions/:version/rollback',
   ownerOnly,
-  validate({ params: versionParam }),
+  validate({ body: noBody, params: versionParam }),
   asyncHandler(async (req, res) => {
     res.json({
       data: await rollbackTo(req.auth.tenantId, req.params.id, req.params.version, req.auth),
@@ -488,6 +489,7 @@ router.post(
  */
 router.post(
   '/agents/:id/prompt/preview',
+  chatLimiter,
   validate({ params: promptAgentIdParam, body: previewSchema }),
   asyncHandler(async (req, res) => {
     res.json({
@@ -558,7 +560,7 @@ router.post(
 /** Ask the other end whether it still works (module 22.06). */
 router.post(
   '/integrations/:id/check',
-  validate({ params: integrationIdParam }),
+  validate({ body: noBody, params: integrationIdParam }),
   asyncHandler(async (req, res) => {
     res.json({ data: await checkIntegration(req.auth.tenantId, req.params.id) });
   }),
@@ -703,6 +705,7 @@ router.get(
  */
 router.post(
   '/database/try',
+  chatLimiter,
   ownerOnly,
   validate({ body: tryQuestionSchema }),
   asyncHandler(async (req, res) => {
@@ -786,6 +789,7 @@ router.post(
 /** Read the mailbox now, rather than waiting for the next scheduled poll. */
 router.post(
   '/email/poll',
+  validate({ body: noBody }),
   ownerOnly,
   asyncHandler(async (req, res) => {
     const integration = await requireOwnMailbox(req.auth.tenantId);
@@ -843,6 +847,7 @@ router.post(
  */
 router.post(
   '/voice/calls/:id/utterance',
+  chatLimiter,
   validate({ params: callIdParam, query: utteranceQuerySchema }),
   express.raw({
     type: '*/*',
@@ -882,6 +887,7 @@ router.post(
 /** Speak a specific line — the greeting, or the consent announcement. */
 router.post(
   '/voice/speak',
+  chatLimiter,
   validate({ body: speakSchema }),
   asyncHandler(async (req, res) => {
     const capability = voiceCapability();
@@ -921,7 +927,7 @@ router.get(
 /** Hang up: store the recording, bill the minutes, close the conversation. */
 router.post(
   '/voice/calls/:id/hangup',
-  validate({ params: callIdParam }),
+  validate({ body: noBody, params: callIdParam }),
   asyncHandler(async (req, res) => {
     res.json({ data: await closeSession(req.params.id, { reason: 'hangup' }) });
   }),
@@ -945,6 +951,7 @@ router.post(
  */
 router.post(
   '/chat/stream',
+  chatLimiter,
   validate({ body: chatSchema }),
   asyncHandler(async (req, res) => {
     const { agentId, question, conversationId, useDraft, persist } = req.body;
@@ -985,6 +992,7 @@ router.post(
 /** The same turn, without streaming — for callers that just want the answer. */
 router.post(
   '/chat',
+  chatLimiter,
   validate({ body: chatSchema }),
   asyncHandler(async (req, res) => {
     const { agentId, question, conversationId, useDraft, persist } = req.body;
@@ -1026,7 +1034,7 @@ router.post(
 /** End a conversation, so its duration is a fact rather than "still open". */
 router.post(
   '/conversations/:id/close',
-  validate({ params: conversationIdParam }),
+  validate({ body: noBody, params: conversationIdParam }),
   asyncHandler(async (req, res) => {
     res.json({ data: await closeConversation(req.auth.tenantId, req.params.id) });
   }),
@@ -1043,6 +1051,7 @@ router.post(
  */
 router.post(
   '/ask',
+  chatLimiter,
   validate({ body: askSchema }),
   asyncHandler(async (req, res) => {
     const { agentId, question, conversationId, persist } = req.body;
@@ -1103,6 +1112,7 @@ router.get(
  */
 router.post(
   '/retrieve',
+  chatLimiter,
   validate({ body: retrieveSchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: await retrieve({ tenantId: req.auth.tenantId, ...req.body }) });
@@ -1127,7 +1137,7 @@ router.get(
 router.post(
   '/agents/:id/reindex',
   ownerOnly,
-  validate({ params: agentIdParam }),
+  validate({ body: noBody, params: agentIdParam }),
   asyncHandler(async (req, res) => {
     res.json({ data: await reembedAgent(req.auth.tenantId, req.params.id) });
   }),
@@ -1184,7 +1194,7 @@ router.post(
 /** Re-crawl now, or change how often it happens on its own. */
 router.post(
   '/data-sources/:id/recrawl',
-  validate({ params: dataSourceIdParam }),
+  validate({ body: noBody, params: dataSourceIdParam }),
   asyncHandler(async (req, res) => {
     res.json({ data: await recrawlNow(req.auth.tenantId, req.params.id) });
   }),
@@ -1223,6 +1233,18 @@ router.get(
   '/data-sources/:id/content',
   validate({ params: dataSourceIdParam }),
   asyncHandler(async (req, res) => {
+    /*
+     * 404 for a source that is not this workspace's, like every other route.
+     * Both reads below are tenant-filtered, so nothing leaked — but answering
+     * 200 with an empty document told a caller nothing, where a 404 is the
+     * honest answer (found by the Phase 30 isolation sweep).
+     */
+    const source = await prisma.dataSource.findFirst({
+      where: { id: req.params.id, tenantId: req.auth.tenantId, deletedAt: null },
+      select: { id: true },
+    });
+    if (!source) throw new NotFoundError('Data source');
+
     const [parsed, chunks] = await Promise.all([
       getParsedDocument(req.auth.tenantId, req.params.id),
       listChunks(req.auth.tenantId, req.params.id),
@@ -1280,7 +1302,7 @@ router.get(
 
 router.post(
   '/ingestion-jobs/:id/retry',
-  validate({ params: jobIdParam }),
+  validate({ body: noBody, params: jobIdParam }),
   asyncHandler(async (req, res) => {
     res.json({ data: await retryIngestion(req.auth.tenantId, req.params.id) });
   }),

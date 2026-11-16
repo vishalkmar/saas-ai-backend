@@ -5,7 +5,7 @@ import { ForbiddenError } from '../lib/errors.js';
 import { prisma } from '../lib/prisma.js';
 import { identify, requireTenantUser } from '../middleware/authenticate.middleware.js';
 import { requireTenantRole } from '../middleware/authorize.middleware.js';
-import { validate } from '../middleware/validate.middleware.js';
+import { noBody, validate } from '../middleware/validate.middleware.js';
 import { invoiceIdParam } from '../schemas/billing.schemas.js';
 import {
   cancelSubscriptionSchema,
@@ -101,7 +101,7 @@ router.get(
 
 router.post(
   '/invoices/:id/pay',
-  validate({ params: invoiceIdParam }),
+  validate({ body: noBody, params: invoiceIdParam }),
   asyncHandler(async (req, res) => {
     const invoice = await getInvoice(req.params.id);
     assertOwnInvoice(invoice, req.auth.tenantId);

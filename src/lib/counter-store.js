@@ -27,6 +27,14 @@ export function getRedis() {
   redis = new Redis(env.REDIS_URL, {
     maxRetriesPerRequest: 2,
     lazyConnect: false,
+    /*
+     * Fail fast while disconnected (Phase 30). With the offline queue on, a
+     * command issued during an outage waits through every reconnect attempt
+     * before failing — seconds per request, on a client that sits in front of
+     * every API call through the rate limiter. Every caller here already
+     * falls back to memory on an error; it should get that error at once.
+     */
+    enableOfflineQueue: false,
     // Never let a Redis outage take auth down: callers fall back to memory.
     retryStrategy: (times) => Math.min(times * 200, 3000),
   });

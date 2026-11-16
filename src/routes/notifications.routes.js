@@ -4,7 +4,7 @@ import { asyncHandler } from '../lib/async-handler.js';
 import { createLogger } from '../lib/logger.js';
 import { heartbeat, subscribe } from '../lib/notification-stream.js';
 import { identify, requireAnyUser } from '../middleware/authenticate.middleware.js';
-import { validate } from '../middleware/validate.middleware.js';
+import { noBody, validate } from '../middleware/validate.middleware.js';
 import {
   listNotificationsQuerySchema,
   markReadSchema,
@@ -58,6 +58,7 @@ router.post(
 
 router.post(
   '/read-all',
+  validate({ body: noBody }),
   asyncHandler(async (req, res) => {
     res.json({ data: await markAllRead(subjectOf(req)) });
   }),

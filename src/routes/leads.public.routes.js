@@ -1,9 +1,7 @@
 import { Router } from 'express';
-import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 
-import { isTest } from '../config/env.js';
 import { asyncHandler } from '../lib/async-handler.js';
-import { RateLimitError } from '../lib/errors.js';
+import { byIp, createLimiter } from '../middleware/rate-limit.middleware.js';
 import { validate } from '../middleware/validate.middleware.js';
 import { publicLeadSchema } from '../schemas/lead.schemas.js';
 import { captureLead } from '../services/lead.service.js';
@@ -24,15 +22,7 @@ const router = Router();
  * return the same body, so the endpoint cannot be used to test whether an
  * address is already in the pipeline.
  */
-const captureLimiter = rateLimit({
-  windowMs: 60 * 60_000,
-  limit: 5,
-  keyGenerator: (req) => ipKeyGenerator(req.ip ?? ''),
-  standardHeaders: 'draft-7',
-  legacyHeaders: false,
-  handler: (req, res, next) => next(new RateLimitError(3600)),
-  skip: () => isTest,
-});
+const captureLimiter = createLimiter({ windowMs: 60 * 60_000, limit: 5, prefix: 'rl:lead:', keyGenerator: byIp });
 
 router.post(
   '/',

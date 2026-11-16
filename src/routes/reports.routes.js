@@ -3,7 +3,7 @@ import { Router } from 'express';
 import { asyncHandler } from '../lib/async-handler.js';
 import { identify, requireTenantUser } from '../middleware/authenticate.middleware.js';
 import { requireTenantRole } from '../middleware/authorize.middleware.js';
-import { validate } from '../middleware/validate.middleware.js';
+import { noBody, validate } from '../middleware/validate.middleware.js';
 import { generateReportSchema, listReportsQuerySchema, reportIdParam } from '../schemas/report.schemas.js';
 import {
   deleteReport,
@@ -92,7 +92,7 @@ router.get(
 
 router.post(
   '/:id/rerun',
-  validate({ params: reportIdParam }),
+  validate({ body: noBody, params: reportIdParam }),
   asyncHandler(async (req, res) => {
     const report = await rerunReport(req.auth.tenantId, req.params.id, req.auth.userId);
     res.status(202).json({ data: report });

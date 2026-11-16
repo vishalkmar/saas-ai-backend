@@ -1,0 +1,17 @@
+{
+  "//": "Accepted advisories in production dependencies. Each entry needs a reason and a review date; past that date the gate fails again. See docs/security.md, 'Dependencies'.",
+  "entries": [
+    {
+      "advisory": "GHSA-mrhx-c7xc-m3w5",
+      "package": "zod",
+      "reason": "Memory exhaustion on oversized constrained collections. Bodies are capped at 1 MB by express.json, which bounds the input. The fix is Zod 4, a breaking migration of every schema; planned before launch.",
+      "reviewBy": "2027-01-31"
+    },
+    {
+      "advisory": "GHSA-ggr8-5vv4-36mx",
+      "package": "deepmerge-ts (via @prisma/config)",
+      "reason": "Stack exhaustion merging recursive object graphs. Only reached by the Prisma CLI merging its own configuration — never with request data. The fix needs Prisma 7, a planned major upgrade.",
+      "reviewBy": "2027-01-31"
+    }
+  ]
+}

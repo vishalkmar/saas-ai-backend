@@ -148,8 +148,9 @@ Two settings that must be deliberate in production:
 | 12–27 | Dashboard, training studio, RAG, chat, voice, channels, widget, API & SDKs, docs portal | ✅ done²       |
 | 28    | Reports generator                                                                       | ✅ done        |
 | 29    | Usage metering & AI cost monitoring                                                     | ✅ done        |
-| 30    | Security hardening & compliance                                                         | ⬜ next        |
-| 31–32 | See `docs/project/modules.md`                                                           | ⬜ not started |
+| 30    | Security hardening & compliance                                                         | ✅ done³       |
+| 31    | Support ticket system                                                                   | ⬜ next        |
+| 32    | QA, load testing & launch                                                               | ⬜ not started |
 
 ¹ Cloudinary (Phase 13) and Cloudflare (Phase 30) are still unprovisioned and marked `[!]` in
 `docs/project/modules.md`.
@@ -157,7 +158,10 @@ Two settings that must be deliberate in production:
 ² Except 26.08 (publishing the SDKs — blocked on registry accounts and the real API host) and
 27.08 (running doc samples against staging — partial until staging exists).
 
-Current test count: **1,380** backend, **239** frontend.
+³ Code complete. Cloudflare (30.01) is blocked on an account; scheduled off-site backups and the rest
+of the pre-launch checklist are in `docs/security.md` §12.
+
+Current test count: **1,401** backend, **239** frontend.
 
 ---
 
@@ -172,6 +176,7 @@ Current test count: **1,380** backend, **239** frontend.
 | `docs/feature-flags.md`      | Every plan feature-flag key and what it gates                                                                                          |
 | `docs/reports.md`            | Reports generator: how a question becomes a file, what can be asked, plan limits                                                       |
 | `docs/cost-model.md`         | What a tenant costs to serve: metering, rates and their assumptions, rollups, margin, quotas                                           |
+| `docs/security.md`           | Security posture and the pre-launch checklist                                                                                          |
 | `docs/coding-standards.md`   | Naming, layering, error handling, commit conventions                                                                                   |
 | `docs/project/memory.md`     | **Read this first in a new session** — decisions, trade-offs, open questions                                                           |
 | `docs/project/modules.md`    | The full 33-phase module checklist                                                                                                     |

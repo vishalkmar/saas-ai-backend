@@ -48,3 +48,6 @@ sdks/python/**/__pycache__/
 sdks/python/build/
 sdks/python/dist/
 sdks/python/*.egg-info/
+
+# Phase 30: database backups made by scripts/backup.mjs. Never committed.
+backups/

@@ -454,19 +454,19 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done · `[!]` blocked (r
 
 ## Phase 30 — Security Hardening & Compliance
 
-- [ ] 30.01 All public traffic behind Cloudflare (proxy, WAF, DDoS, origin hidden)
-- [ ] 30.02 HTTPS/TLS everywhere + HSTS
-- [ ] 30.03 Dependency vulnerability scanning in CI + fixes
-- [ ] 30.04 Review/harden every endpoint's input validation
-- [ ] 30.05 Rate limiting + brute-force protection across auth/chat/API-key
-- [ ] 30.06 Secrets management (environment-injected at deploy)
-- [ ] 30.07 Encryption at rest for sensitive fields
-- [ ] 30.08 Tenant-isolation penetration tests on every module
-- [ ] 30.09 CSRF protection + per-app CORS allow-lists
-- [ ] 30.10 Audit logging coverage review
-- [ ] 30.11 Automated backups + restore drill for NeonDB
-- [ ] 30.12 Full security review checklist before launch
-- [ ] 30.13 `docs/security.md`
+- [!] 30.01 All public traffic behind Cloudflare (proxy, WAF, DDoS, origin hidden) — **blocked**: no Cloudflare account. Code side ready (`TRUST_PROXY` enforced, `_headers`); runbook in `docs/security.md` §1
+- [x] 30.02 HTTPS/TLS everywhere + HSTS — `requireHttps`, helmet HSTS, web app `_headers`
+- [x] 30.03 Dependency vulnerability scanning in CI + fixes — `security:audit` gate with a reasoned allowlist; criticals fixed
+- [x] 30.04 Review/harden every endpoint's input validation — `validation-coverage.test.js` reads the router
+- [x] 30.05 Rate limiting + brute-force protection across auth/chat/API-key — plus the Redis-outage fix (`FailoverStore`)
+- [x] 30.06 Secrets management (environment-injected at deploy) — scanner in CI, production boot refusal. ⚠ Owner must rotate dev credentials
+- [x] 30.07 Encryption at rest for sensitive fields — webhook secrets now encrypted too
+- [x] 30.08 Tenant-isolation penetration tests on every module — `tenant-isolation-http.test.js`, 51 routes
+- [x] 30.09 CSRF protection + per-app CORS allow-lists — `requireTrustedOrigin` on the cookie routes
+- [x] 30.10 Audit logging coverage review — gaps closed with `auditAction`
+- [~] 30.11 Automated backups + restore drill for NeonDB — **partial**: `db:backup` + `db:restore-drill` built and drilled locally; scheduling and off-site storage are deployment work
+- [~] 30.12 Full security review checklist before launch — **partial**: checklist in `docs/security.md` §12; items 1, 4, 6, 13, 14 open
+- [x] 30.13 `docs/security.md`
 
 ## Phase 31 — Support Ticket System
 

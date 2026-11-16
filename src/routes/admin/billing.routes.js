@@ -4,7 +4,8 @@ import { asyncHandler } from '../../lib/async-handler.js';
 import { csvMoney, toCsv } from '../../lib/csv.js';
 import { identify, requireAdmin } from '../../middleware/authenticate.middleware.js';
 import { requireAdminRole } from '../../middleware/authorize.middleware.js';
-import { validate } from '../../middleware/validate.middleware.js';
+import { auditAction, jobName } from '../../middleware/audit.middleware.js';
+import { noBody, validate } from '../../middleware/validate.middleware.js';
 import {
   createInvoiceSchema,
   invoiceIdParam,
@@ -54,6 +55,8 @@ const canMoveMoney = requireAdminRole('FINANCE_ADMIN');
 
 router.post(
   '/jobs/recurring-billing',
+  auditAction('job.run_manually', { entityType: 'Job', entityId: jobName }),
+  validate({ body: noBody }),
   canMoveMoney,
   asyncHandler(async (req, res) => {
     res.json(await runRecurringBilling({ dryRun: req.query.dryRun !== 'false' }));
@@ -62,6 +65,8 @@ router.post(
 
 router.post(
   '/jobs/dunning-sweep',
+  auditAction('job.run_manually', { entityType: 'Job', entityId: jobName }),
+  validate({ body: noBody }),
   canMoveMoney,
   asyncHandler(async (req, res) => {
     res.json(await runDunningSweep({ dryRun: req.query.dryRun !== 'false' }));
@@ -70,6 +75,8 @@ router.post(
 
 router.post(
   '/jobs/reconciliation',
+  auditAction('job.run_manually', { entityType: 'Job', entityId: jobName }),
+  validate({ body: noBody }),
   canMoveMoney,
   asyncHandler(async (req, res) => {
     res.json(
@@ -83,6 +90,8 @@ router.post(
 
 router.post(
   '/jobs/mark-overdue',
+  auditAction('job.run_manually', { entityType: 'Job', entityId: jobName }),
+  validate({ body: noBody }),
   canMoveMoney,
   asyncHandler(async (req, res) => {
     res.json(await markOverdueInvoices());
@@ -182,7 +191,7 @@ router.get(
 router.post(
   '/invoices/:id/payment-link',
   canMoveMoney,
-  validate({ params: invoiceIdParam }),
+  validate({ body: noBody, params: invoiceIdParam }),
   asyncHandler(async (req, res) => {
     // A hosted-checkout link. No card details ever reach this platform.
     res.json({ data: await issuePaymentLink(req.params.id) });

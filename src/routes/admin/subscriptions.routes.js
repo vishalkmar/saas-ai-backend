@@ -4,6 +4,7 @@ import { asyncHandler } from '../../lib/async-handler.js';
 import { ForbiddenError } from '../../lib/errors.js';
 import { getJobHistory, listJobs, runJob } from '../../lib/scheduler.js';
 import { identify, requireAdmin } from '../../middleware/authenticate.middleware.js';
+import { auditAction, jobName } from '../../middleware/audit.middleware.js';
 import { validate } from '../../middleware/validate.middleware.js';
 import {
   adminCancelSubscriptionSchema,
@@ -80,6 +81,7 @@ router.get(
  */
 router.post(
   '/jobs/:name/run',
+  auditAction('job.run_manually', { entityType: 'Job', entityId: jobName }),
   validate({ params: jobNameParam, body: runJobSchema }),
   asyncHandler(async (req, res) => {
     if (req.auth.role !== 'SUPER_ADMIN') {

@@ -3,7 +3,8 @@ import { Router } from 'express';
 import { asyncHandler } from '../../lib/async-handler.js';
 import { identify, requireAdmin } from '../../middleware/authenticate.middleware.js';
 import { requireAdminRole } from '../../middleware/authorize.middleware.js';
-import { validate } from '../../middleware/validate.middleware.js';
+import { auditAction } from '../../middleware/audit.middleware.js';
+import { noBody, validate } from '../../middleware/validate.middleware.js';
 import {
   adminSuppressionSchema,
   emailHealthQuerySchema,
@@ -70,6 +71,8 @@ router.get(
  */
 router.post(
   '/retry',
+  auditAction('job.run_manually', { entityType: 'Job', entityId: () => 'email-retry' }),
+  validate({ body: noBody }),
   canEdit,
   asyncHandler(async (req, res) => {
     res.json({ data: await runEmailRetries({ dryRun: req.query.dryRun !== 'false' }) });
@@ -96,6 +99,7 @@ router.get(
  */
 router.post(
   '/suppressions',
+  auditAction('email.suppression_added', { entityType: 'EmailSuppression', entityId: (req) => req.body.email, after: (req) => req.body }),
   canEdit,
   validate({ body: adminSuppressionSchema }),
   asyncHandler(async (req, res) => {
@@ -107,6 +111,7 @@ router.post(
 
 router.delete(
   '/suppressions',
+  auditAction('email.suppression_removed', { entityType: 'EmailSuppression', entityId: (req) => req.body.email, after: (req) => req.body }),
   canEdit,
   validate({ body: adminSuppressionSchema.pick({ email: true, category: true }) }),
   asyncHandler(async (req, res) => {

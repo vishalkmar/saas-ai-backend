@@ -1,9 +1,7 @@
 import { Router } from 'express';
-import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 
-import { isTest } from '../config/env.js';
 import { asyncHandler } from '../lib/async-handler.js';
-import { RateLimitError } from '../lib/errors.js';
+import { byIp, createLimiter } from '../middleware/rate-limit.middleware.js';
 import { validate } from '../middleware/validate.middleware.js';
 import { signContractSchema, signingTokenParam } from '../schemas/contract.schemas.js';
 import { getContractByToken, signContract } from '../services/contract.service.js';
@@ -23,15 +21,7 @@ const router = Router();
  * enough that a customer re-reading the agreement several times is never
  * blocked.
  */
-const signingLimiter = rateLimit({
-  windowMs: 15 * 60_000,
-  limit: 30,
-  keyGenerator: (req) => ipKeyGenerator(req.ip ?? ''),
-  standardHeaders: 'draft-7',
-  legacyHeaders: false,
-  handler: (req, res, next) => next(new RateLimitError(900)),
-  skip: () => isTest,
-});
+const signingLimiter = createLimiter({ windowMs: 15 * 60_000, limit: 30, prefix: 'rl:sign:', keyGenerator: byIp });
 
 router.use(signingLimiter);
 

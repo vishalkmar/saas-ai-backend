@@ -1,0 +1,359 @@
+/* eslint-disable require-atomic-updates -- the fixtures are filled in once, in order, in beforeAll; nothing runs concurrently with them. */
+import request from 'supertest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { hashPassword } from '../../src/lib/crypto.js';
+import { prisma } from '../../src/lib/prisma.js';
+import { runWithContext } from '../../src/lib/request-context.js';
+import { runAsSystem } from '../../src/lib/tenant-scope.js';
+import { routeTable } from '../helpers/route-table.js';
+
+/**
+ * Phase 30, module 30.08 — a penetration sweep of every tenant-facing route.
+ *
+ * `tenant-isolation.test.js` proves the data layer refuses cross-tenant
+ * queries. This proves it from the outside, the way an attacker would try:
+ * tenant B, fully authenticated as its Owner (and with its own API key), calls
+ * **every** route that takes an id — read off the live router — with the real
+ * ids of tenant A's records, using a body that passes validation so the request
+ * reaches the ownership check rather than bouncing off a 422.
+ *
+ * The rules:
+ *
+ * 1. No such request may succeed (no 2xx).
+ * 2. Afterwards, every one of A's records is still there and unchanged.
+ * 3. A route with an id this file does not know how to fill fails the test —
+ *    so a module added later cannot quietly sit outside the sweep.
+ */
+
+const { createApp } = await import('../../src/app.js');
+const { issueApiKey } = await import('../../src/services/api-key.service.js');
+
+const app = createApp();
+const suffix = String(Date.now()).slice(-9);
+const PASSWORD = 'correct-horse-battery-staple';
+
+const cleanup = { tenants: [], plans: [] };
+const A = {};
+const B = {};
+
+/** What to put in each `:param`, by the path segment in front of it. */
+function idFor(path, param) {
+  if (param === 'version') return '1';
+  if (param === 'token') return null;
+
+  const segment = path
+    .split('/')
+    .filter(Boolean)
+    .at(path.split('/').filter(Boolean).indexOf(`:${param}`) - 1);
+  return {
+    sessions: A.sessionId,
+    'api-keys': A.apiKeyId,
+    invoices: A.invoiceId,
+    team: A.editorId,
+    uploads: A.dataSourceId,
+    'data-sources': A.dataSourceId,
+    documents: A.dataSourceId,
+    agents: A.agentId,
+    integrations: A.integrationId,
+    drafts: A.messageId,
+    messages: A.messageId,
+    calls: A.conversationId,
+    conversations: A.conversationId,
+    'ingestion-jobs': A.jobId,
+    webhooks: A.webhookId,
+    reports: A.reportId,
+  }[segment];
+}
+
+/** A body each route accepts, so the request gets past validation. */
+const BODIES = {
+  'PATCH /v1/tenant/team/:id/role': { role: 'DEVELOPER' },
+  'PUT /v1/tenant/agents/:id/prompt/draft': { personaName: 'Hijacked' },
+  'POST /v1/tenant/agents/:id/prompt/preview': { question: 'hi', run: false },
+  'POST /v1/tenant/voice/calls/:id/consent': { consented: true },
+  'POST /v1/tenant/messages/:id/feedback': { feedback: 'NEGATIVE' },
+  'POST /v1/tenant/conversations/:id/rating': { rating: 1 },
+  'PATCH /v1/tenant/data-sources/:id/refresh': { refreshInterval: 'daily' },
+  'PATCH /v1/tenant/data-sources/:id/transcript': { text: 'Replaced by another tenant.' },
+  'POST /v1/tenant/email/drafts/:id/send': {},
+  'PATCH /v1/webhooks/:id': { isActive: false },
+};
+
+/** Raw-body routes. */
+const RAW = new Set(['POST /v1/tenant/uploads/:id/content', 'POST /v1/tenant/voice/calls/:id/utterance']);
+
+/** Routes whose path parameter is not a tenant record. */
+const NOT_TENANT_SCOPED = new Set([
+  // The signing token is the credential for a prospect who has no account.
+  'GET /v1/contracts/sign/:token',
+  'POST /v1/contracts/sign/:token',
+]);
+
+async function snapshot() {
+  return runAsSystem('snapshot tenant A', async () => ({
+    agent: await prisma.agent.findUnique({ where: { id: A.agentId } }),
+    dataSource: await prisma.dataSource.findUnique({ where: { id: A.dataSourceId } }),
+    conversation: await prisma.conversation.findUnique({ where: { id: A.conversationId } }),
+    message: await prisma.message.findUnique({ where: { id: A.messageId } }),
+    integration: await prisma.integration.findUnique({ where: { id: A.integrationId } }),
+    webhook: await prisma.webhookEndpoint.findUnique({ where: { id: A.webhookId } }),
+    report: await prisma.report.findUnique({ where: { id: A.reportId } }),
+    editor: await prisma.tenantUser.findUnique({ where: { id: A.editorId } }),
+    apiKey: await prisma.apiKey.findUnique({ where: { id: A.apiKeyId } }),
+    session: await prisma.session.findUnique({ where: { id: A.sessionId } }),
+    invoice: await prisma.invoice.findUnique({ where: { id: A.invoiceId } }),
+    job: await prisma.ingestionJob.findUnique({ where: { id: A.jobId } }),
+  }));
+}
+
+beforeAll(async () => {
+  const passwordHash = await hashPassword(PASSWORD);
+
+  await runAsSystem('isolation fixtures', async () => {
+    const plan = await prisma.plan.create({ data: { key: `iso-${suffix}`, name: 'Iso', currency: 'INR' } });
+    cleanup.plans.push(plan.id);
+    // Every feature on, so no request is stopped by a plan check before it
+    // reaches the ownership check this test is about.
+    const features = Object.fromEntries(
+      [
+        'website_widget',
+        'whatsapp',
+        'email_channel',
+        'voice_calls',
+        'api_access',
+        'custom_database',
+        'hybrid_search',
+        'reports_pdf',
+        'reports_excel',
+        'reports_ppt',
+        'custom_branding',
+        'priority_model',
+      ].map((k) => [k, true]),
+    );
+    const version = await prisma.planVersion.create({
+      data: { planId: plan.id, version: 1, isCurrent: true, monthlyPriceMinor: 100_000, features },
+    });
+
+    for (const [key, side] of [
+      ['a', A],
+      ['b', B],
+    ]) {
+      const tenant = await prisma.tenant.create({
+        data: {
+          slug: `iso-${key}-${suffix}`,
+          name: `Iso ${key}`,
+          status: 'ACTIVE',
+          contactEmail: `iso-${key}-${suffix}@test.dev`,
+        },
+      });
+      cleanup.tenants.push(tenant.id);
+      side.tenantId = tenant.id;
+
+      await prisma.subscription.create({
+        data: {
+          tenantId: tenant.id,
+          planId: plan.id,
+          planVersionId: version.id,
+          status: 'ACTIVE',
+          amountMinor: 100_000,
+          currentPeriodStart: new Date(),
+          currentPeriodEnd: new Date(Date.now() + 30 * 86_400_000),
+        },
+      });
+
+      side.ownerEmail = `iso-${key}-owner-${suffix}@test.dev`;
+      await prisma.tenantUser.create({
+        data: {
+          tenantId: tenant.id,
+          email: side.ownerEmail,
+          passwordHash,
+          firstName: 'O',
+          lastName: key,
+          role: 'OWNER',
+          status: 'ACTIVE',
+        },
+      });
+    }
+
+    const agent = await prisma.agent.create({ data: { tenantId: A.tenantId, name: 'A agent', slug: 'a' } });
+    A.agentId = agent.id;
+
+    A.editorId = (
+      await prisma.tenantUser.create({
+        data: {
+          tenantId: A.tenantId,
+          email: `iso-a-editor-${suffix}@test.dev`,
+          passwordHash,
+          firstName: 'E',
+          lastName: 'A',
+          role: 'EDITOR',
+          status: 'ACTIVE',
+        },
+      })
+    ).id;
+
+    A.dataSourceId = (
+      await prisma.dataSource.create({
+        data: {
+          tenantId: A.tenantId,
+          agentId: agent.id,
+          type: 'AUDIO',
+          name: 'a.mp3',
+          status: 'INDEXED',
+          metadata: { transcript: 'original' },
+        },
+      })
+    ).id;
+
+    A.jobId = (
+      await prisma.ingestionJob.create({
+        data: { tenantId: A.tenantId, agentId: agent.id, dataSourceId: A.dataSourceId, status: 'FAILED' },
+      })
+    ).id;
+
+    const conversation = await prisma.conversation.create({
+      data: { tenantId: A.tenantId, agentId: agent.id, channel: 'EMAIL', messageCount: 1 },
+    });
+    A.conversationId = conversation.id;
+    A.messageId = (
+      await prisma.message.create({
+        data: {
+          tenantId: A.tenantId,
+          conversationId: conversation.id,
+          role: 'ASSISTANT',
+          content: 'A secret answer',
+          meta: { draft: true },
+        },
+      })
+    ).id;
+
+    A.integrationId = (
+      await prisma.integration.create({
+        data: {
+          tenantId: A.tenantId,
+          agentId: agent.id,
+          type: 'EMAIL',
+          name: 'A mailbox',
+          status: 'CONNECTED',
+        },
+      })
+    ).id;
+
+    A.webhookId = (
+      await prisma.webhookEndpoint.create({
+        data: {
+          tenantId: A.tenantId,
+          url: 'https://a.example.com/hook',
+          secret: 'whsec_a',
+          events: ['report.completed'],
+        },
+      })
+    ).id;
+
+    A.reportId = (
+      await prisma.report.create({
+        data: {
+          tenantId: A.tenantId,
+          title: 'A report',
+          query: 'q',
+          format: 'PDF',
+          status: 'COMPLETED',
+          fileKey: 'reports/a.pdf',
+        },
+      })
+    ).id;
+
+    A.invoiceId = (
+      await prisma.invoice.create({
+        data: {
+          tenantId: A.tenantId,
+          number: `ISO-${suffix}`,
+          status: 'OPEN',
+          totalMinor: 1000,
+          subtotalMinor: 1000,
+        },
+      })
+    ).id;
+  });
+
+  const issue = (tenantId, name) =>
+    runWithContext({ tenantId, requestId: 'fixture' }, () =>
+      issueApiKey({ tenantId, name, type: 'LIVE', scopes: ['chat', 'read', 'train'] }),
+    );
+  A.apiKeyId = (await issue(A.tenantId, 'A key')).id;
+  const bKey = await issue(B.tenantId, 'B key');
+  B.apiKey = bKey.key;
+
+  // A real session for A, so B can try to revoke it.
+  const loginA = await request(app).post('/v1/auth/login').send({ email: A.ownerEmail, password: PASSWORD });
+  expect(loginA.status).toBe(200);
+  A.sessionId = (
+    await runAsSystem('find A session', () =>
+      prisma.session.findFirst({
+        where: { revokedAt: null },
+        orderBy: { createdAt: 'desc' },
+        select: { id: true },
+      }),
+    )
+  ).id;
+
+  const loginB = await request(app).post('/v1/auth/login').send({ email: B.ownerEmail, password: PASSWORD });
+  expect(loginB.status).toBe(200);
+  B.token = loginB.body.accessToken;
+}, 120_000);
+
+afterAll(async () => {
+  await runAsSystem('isolation teardown', async () => {
+    await prisma.tenant.deleteMany({ where: { id: { in: cleanup.tenants } } });
+    await prisma.planVersion.deleteMany({ where: { planId: { in: cleanup.plans } } });
+    await prisma.plan.deleteMany({ where: { id: { in: cleanup.plans } } });
+  });
+}, 120_000);
+
+// =============================================================================
+
+describe('tenant B attacking tenant A’s records over HTTP', () => {
+  const routes = routeTable(app).filter((r) => r.path.includes(':') && !r.path.startsWith('/v1/admin'));
+
+  it('covers every parameterised tenant-facing route', () => {
+    expect(routes.length).toBeGreaterThan(40);
+
+    const unmapped = routes
+      .filter((r) => !NOT_TENANT_SCOPED.has(`${r.method} ${r.path}`))
+      .filter((r) => [...r.path.matchAll(/:(\w+)/g)].some(([, param]) => !idFor(r.path, param)))
+      .map((r) => `${r.method} ${r.path}`);
+
+    expect(unmapped, 'teach idFor() which of tenant A’s records this route takes').toEqual([]);
+  });
+
+  it('gets nothing back from any of them, and changes nothing', async () => {
+    const before = await snapshot();
+    const breaches = [];
+
+    for (const route of routes) {
+      const key = `${route.method} ${route.path}`;
+      if (NOT_TENANT_SCOPED.has(key)) continue;
+
+      const path = route.path.replace(/:(\w+)/g, (_, param) => idFor(route.path, param));
+      const usesApiKey = route.path.startsWith('/v1/conversations') || route.path.startsWith('/v1/documents');
+
+      const agent = request(app);
+      const call = agent[route.method.toLowerCase()].bind(agent);
+      let req = call(path).set('Authorization', `Bearer ${usesApiKey ? B.apiKey : B.token}`);
+
+      if (RAW.has(key)) {
+        req = req.set('content-type', 'application/octet-stream').send(Buffer.from('payload'));
+      } else if (['POST', 'PUT', 'PATCH'].includes(route.method)) req = req.send(BODIES[key] ?? {});
+
+      const res = await req;
+      if (res.status >= 200 && res.status < 300) breaches.push(`${key} → ${res.status}`);
+      // A 422 would mean the body never reached the ownership check, so the
+      // route would not really have been tested.
+      if (res.status === 422) breaches.push(`${key} → 422 (fix its entry in BODIES)`);
+    }
+
+    expect(breaches).toEqual([]);
+    expect(await snapshot()).toEqual(before);
+  }, 120_000);
+});

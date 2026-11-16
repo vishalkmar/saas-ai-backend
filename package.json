@@ -17,6 +17,8 @@
     "lint:fix": "eslint . --fix",
     "format": "prettier --write \"**/*.{js,json,md}\"",
     "format:check": "prettier --check \"**/*.{js,json,md}\"",
+    "security:secrets": "node scripts/check-secrets.mjs",
+    "security:audit": "node scripts/audit-gate.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
@@ -26,7 +28,9 @@
     "db:migrate:deploy": "prisma migrate deploy",
     "db:studio": "prisma studio",
     "db:seed": "node prisma/seed.js",
-    "db:reset": "prisma migrate reset --force"
+    "db:reset": "prisma migrate reset --force",
+    "db:backup": "node scripts/backup.mjs",
+    "db:restore-drill": "node scripts/restore-drill.mjs"
   },
   "prisma": {
     "seed": "node prisma/seed.js"
@@ -40,7 +44,7 @@
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
-    "express": "^4.21.2",
+    "express": "^4.22.3",
     "express-rate-limit": "^8.6.1",
     "fflate": "^0.8.3",
     "handlebars": "^4.7.9",
@@ -48,12 +52,12 @@
     "imapflow": "^1.7.8",
     "ioredis": "^6.0.0",
     "jsonwebtoken": "^9.0.3",
-    "mailparser": "^3.9.20",
+    "mailparser": "^3.14.4",
     "mammoth": "^1.12.1",
     "mysql2": "^3.24.3",
     "node-cron": "^4.6.0",
     "node-sql-parser": "^5.4.0",
-    "nodemailer": "^9.1.1",
+    "nodemailer": "^10.6.0",
     "pdfkit": "^0.19.1",
     "pg": "^8.23.0",
     "pino": "^9.6.0",
@@ -73,5 +77,9 @@
     "prisma": "^6.2.1",
     "supertest": "^7.0.0",
     "vitest": "^2.1.8"
-  }
+  },
+  "overrides": {
+    "qs": "^6.17.1"
+  },
+  "//overrides": "Phase 30: qs is what parses every query string, and express 4 pins a range with a published DoS (GHSA-4mjr-xmp4-gh2g). 6.17 is a minor release of the same API. Remove once express ships it."
 }

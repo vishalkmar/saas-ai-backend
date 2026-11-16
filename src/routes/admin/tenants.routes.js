@@ -3,7 +3,8 @@ import { Router } from 'express';
 import { asyncHandler } from '../../lib/async-handler.js';
 import { identify, requireAdmin } from '../../middleware/authenticate.middleware.js';
 import { requireAdminRole } from '../../middleware/authorize.middleware.js';
-import { validate } from '../../middleware/validate.middleware.js';
+import { auditAction, jobName } from '../../middleware/audit.middleware.js';
+import { noBody, validate } from '../../middleware/validate.middleware.js';
 import { impersonateSchema } from '../../schemas/auth.schemas.js';
 import {
   activateTenantSchema,
@@ -50,6 +51,8 @@ const canProvision = requireAdminRole(); // Super Admin only
 
 router.post(
   '/jobs/retention-sweep',
+  auditAction('job.run_manually', { entityType: 'Job', entityId: jobName }),
+  validate({ body: noBody }),
   canProvision,
   asyncHandler(async (req, res) => {
     // `dryRun` first is the point: the destructive version should be something
@@ -177,7 +180,7 @@ router.post(
 
 router.post(
   '/:id/impersonate/end',
-  validate({ params: tenantIdParam }),
+  validate({ body: noBody, params: tenantIdParam }),
   asyncHandler(async (req, res) => {
     res.json(
       await endImpersonation({

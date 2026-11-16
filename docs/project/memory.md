@@ -258,8 +258,11 @@ Nothing above blocks Phase 3.
   `docs/reports.md`.
 - **Phase 29 — Usage metering & AI cost monitoring:** ✅ complete (2026-11-15). See
   `phase-29-usage-cost.md` and `docs/cost-model.md`.
-- **Phase 30 — Security hardening & compliance:** ⬜ next.
-- Test suite (2026-11-15): **1,380 backend + 239 frontend**, all green. Two known timing flakes under
+- **Phase 30 — Security hardening & compliance:** ✅ code complete (2026-11-16), with 30.01
+  (Cloudflare) blocked on an account and 30.11/30.12 partly operational. See `phase-30-security.md`
+  and `docs/security.md` §12 for the pre-launch checklist.
+- **Phase 31 — Support ticket system:** ⬜ next.
+- Test suite (2026-11-16): **1,401 backend + 239 frontend**, all green. Two known timing flakes under
   full-suite load: the digest test in `notifications.test.js` and the search-latency test in
   `retrieval.test.js` (both pass alone, both pre-date Phases 28–29). Frontend builds.
 - ⚠️ **The configured LLM chain is dead** (found 2026-11-15): all four `LLM_n_MODEL` values in
@@ -748,4 +751,16 @@ metered without anyone remembering to. Work outside a request names its tenant w
 
 **Never store a per-call cost in an integer column.** One call costs a fraction of a paisa. Raw usage
 records carry tokens and the model; the rollup prices a day per model and rounds once.
+
+**A dependency in front of every request must fail soft** (Phase 30). The Redis-backed rate limiter
+sat in front of all of `/v1`; when Redis went away every request became a 500 and an unhandled
+rejection stopped the process. Anything shared that every request touches needs a degraded mode and
+a test that runs it with the dependency down.
+
+**Do not run `npm audit fix` blind.** It "fixed" an advisory by downgrading the Prisma CLI below the
+client. Upgrade package by package and read the lockfile diff.
+
+**New routes are covered automatically or not at all.** Validation coverage and the HTTP isolation
+sweep read the live router (`tests/helpers/route-table.js`); a route added without a schema, or with
+an id the sweep cannot fill, fails the build.
 

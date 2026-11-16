@@ -5,7 +5,8 @@ import { asyncHandler } from '../lib/async-handler.js';
 import { UnauthorizedError } from '../lib/errors.js';
 import { identify, requireAuth } from '../middleware/authenticate.middleware.js';
 import { authLimiter, passwordResetLimiter } from '../middleware/rate-limit.middleware.js';
-import { validate } from '../middleware/validate.middleware.js';
+import { requireTrustedOrigin } from '../middleware/transport-security.middleware.js';
+import { noBody, validate } from '../middleware/validate.middleware.js';
 import {
   forgotPasswordSchema,
   loginSchema,
@@ -109,6 +110,7 @@ router.post(
 router.post(
   '/refresh',
   authLimiter,
+  requireTrustedOrigin(REFRESH_COOKIE),
   validate({ body: refreshSchema }),
   asyncHandler(async (req, res) => {
     // Cookie first; the body is the fallback for non-browser clients.
@@ -136,6 +138,8 @@ router.post(
 
 router.post(
   '/logout',
+  requireTrustedOrigin(REFRESH_COOKIE),
+  validate({ body: noBody }),
   identify,
   asyncHandler(async (req, res) => {
     if (req.auth?.kind === 'user' && req.auth.sessionId) {
@@ -149,6 +153,8 @@ router.post(
 
 router.post(
   '/logout-all',
+  requireTrustedOrigin(REFRESH_COOKIE),
+  validate({ body: noBody }),
   identify,
   requireAuth,
   asyncHandler(async (req, res) => {

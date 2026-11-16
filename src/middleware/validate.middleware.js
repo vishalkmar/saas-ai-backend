@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { ValidationError } from '../lib/errors.js';
 
 /**
@@ -9,8 +10,17 @@ import { ValidationError } from '../lib/errors.js';
  *
  * @param {{body?: import('zod').ZodTypeAny, query?: import('zod').ZodTypeAny, params?: import('zod').ZodTypeAny}} schemas
  */
+/**
+ * The body of an action endpoint that takes none — `publish`, `close`, `retry`.
+ *
+ * An empty object, strictly. Not "anything": an action that silently ignores
+ * the fields a client sent is one where a client believes it passed an option
+ * that nothing read (module 30.04).
+ */
+export const noBody = z.object({}).strict();
+
 export function validate(schemas) {
-  return (req, _res, next) => {
+  const middleware = (req, _res, next) => {
     const issues = [];
 
     for (const source of /** @type {const} */ (['params', 'query', 'body'])) {
@@ -40,4 +50,12 @@ export function validate(schemas) {
     if (issues.length > 0) return next(new ValidationError(issues));
     return next();
   };
+
+  /*
+   * Marked, so `tests/integration/validation-coverage.test.js` can walk the
+   * router and find every route that takes input without validating it
+   * (module 30.04). Which sources are covered travels with the mark.
+   */
+  middleware.validates = Object.keys(schemas).filter((key) => schemas[key]);
+  return middleware;
 }

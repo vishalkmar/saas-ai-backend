@@ -7,7 +7,8 @@ import { prisma } from '../../lib/prisma.js';
 import { runAsSystem } from '../../lib/tenant-scope.js';
 import { identify, requireAdmin } from '../../middleware/authenticate.middleware.js';
 import { requireAdminRole } from '../../middleware/authorize.middleware.js';
-import { validate } from '../../middleware/validate.middleware.js';
+import { auditAction, jobName } from '../../middleware/audit.middleware.js';
+import { noBody, validate } from '../../middleware/validate.middleware.js';
 import { setPreferenceSchema } from '../../schemas/notification.schemas.js';
 import { runNotificationDigest } from '../../services/notification-digest.service.js';
 import { getPreferenceMatrix, setPreference } from '../../services/notification.service.js';
@@ -40,6 +41,7 @@ router.get(
 
 router.put(
   '/config',
+  auditAction('notification.config_updated', { entityType: 'NotificationConfig', after: (req) => req.body }),
   canConfigure,
   validate({ body: setPreferenceSchema }),
   asyncHandler(async (req, res) => {
@@ -107,6 +109,8 @@ router.get(
 
 router.post(
   '/jobs/webhook-deliveries',
+  auditAction('job.run_manually', { entityType: 'Job', entityId: jobName }),
+  validate({ body: noBody }),
   canConfigure,
   asyncHandler(async (req, res) => {
     res.json({ data: await runWebhookDeliveries({ dryRun: req.query.dryRun !== 'false' }) });
@@ -115,6 +119,8 @@ router.post(
 
 router.post(
   '/jobs/digest',
+  auditAction('job.run_manually', { entityType: 'Job', entityId: jobName }),
+  validate({ body: noBody }),
   canConfigure,
   asyncHandler(async (req, res) => {
     res.json({ data: await runNotificationDigest({ dryRun: req.query.dryRun !== 'false' }) });
@@ -123,6 +129,8 @@ router.post(
 
 router.post(
   '/jobs/disable-failing-endpoints',
+  auditAction('job.run_manually', { entityType: 'Job', entityId: jobName }),
+  validate({ body: noBody }),
   canConfigure,
   asyncHandler(async (req, res) => {
     res.json({ data: await disableFailingEndpoints({ dryRun: req.query.dryRun !== 'false' }) });

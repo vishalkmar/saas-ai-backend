@@ -3,10 +3,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { Router } from 'express';
-import rateLimit from 'express-rate-limit';
 
 import { asyncHandler } from '../lib/async-handler.js';
 import { createLogger } from '../lib/logger.js';
+import { byIp, createLimiter } from '../middleware/rate-limit.middleware.js';
 import { validate } from '../middleware/validate.middleware.js';
 import { widgetAskSchema, widgetConfigQuerySchema } from '../schemas/widget.schemas.js';
 import { widgetAsk, widgetBootstrap } from '../services/widget.service.js';
@@ -46,15 +46,7 @@ const SCRIPT_PATH = path.resolve(here, '../widget/widget.source.js');
  * pointed at somebody's widget key costs them a handful of answers rather than
  * a month of quota.
  */
-const visitorLimiter = rateLimit({
-  windowMs: 60_000,
-  max: 20,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: {
-    error: { code: 'RATE_LIMITED', message: 'Too many messages. Please wait a moment.' },
-  },
-});
+const visitorLimiter = createLimiter({ windowMs: 60_000, limit: 20, prefix: 'rl:widget:', keyGenerator: byIp });
 
 /**
  * Any origin, and no credentials.
