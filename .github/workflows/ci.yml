@@ -78,3 +78,43 @@ jobs:
         # Exceptions live in security/audit-allowlist.json, each with a reason
         # and a review date after which this fails again.
         run: npm run security:audit
+
+  # Phase 32: the load suite (tests/load). On master only, and advisory — a
+  # shared runner's p95 is not this API's p95, so a slow runner must not block
+  # a deploy. A correctness failure here (a payment settled twice, a job
+  # claimed by two workers) is still a bug: read the job before shipping.
+  load:
+    name: Load (advisory)
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: saas_system_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/saas_system_test?schema=public
+      DIRECT_URL: postgresql://postgres:postgres@localhost:5432/saas_system_test?schema=public
+      TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/saas_system_test?schema=public
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20.x'
+          cache: npm
+      - run: npm ci
+      - run: npx prisma migrate deploy
+      - run: npm run test:load

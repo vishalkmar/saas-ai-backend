@@ -1,6 +1,7 @@
 import pino from 'pino';
 
 import { env, isDevelopment, isTest } from '../config/env.js';
+import { getContext } from './request-context.js';
 
 /**
  * Keys that must never reach a log line, at any depth. Pino redacts these
@@ -29,14 +30,36 @@ const redactPaths = [
   '*.credentials',
 ];
 
-export const logger = pino({
+/**
+ * Everything but the destination, exported so a test can build a logger with
+ * exactly these rules writing somewhere it can read.
+ */
+export const loggerOptions = {
   level: isTest ? 'silent' : env.LOG_LEVEL,
-  base: { service: 'api', env: env.NODE_ENV },
+  base: { service: 'api', env: env.NODE_ENV, ...(env.RELEASE ? { release: env.RELEASE } : {}) },
+  /*
+   * Every line written while a request is in flight carries its request id and
+   * tenant (Phase 32, module 32.06). That is what makes aggregated logs usable:
+   * one search for a request id returns the HTTP line, the service lines, the
+   * job it queued and the error — across instances, without anyone having
+   * remembered to pass the id along.
+   */
+  mixin() {
+    const context = getContext();
+    if (!context) return {};
+    return context.tenantId
+      ? { requestId: context.requestId, tenantId: context.tenantId }
+      : { requestId: context.requestId };
+  },
   redact: { paths: redactPaths, censor: '[redacted]' },
   timestamp: pino.stdTimeFunctions.isoTime,
   formatters: {
     level: (label) => ({ level: label }),
   },
+};
+
+export const logger = pino({
+  ...loggerOptions,
   ...(isDevelopment
     ? {
         transport: {

@@ -163,13 +163,25 @@ export async function searchVectors({
           AND c.agent_id = ${agentId}::uuid
           AND d.deleted_at IS NULL
           ${sourceFilter}
-          AND 1 - (e.embedding::halfvec(2048) ${Prisma.raw(DISTANCE)} ${literal}::halfvec(2048)) >= ${minScore}
         ORDER BY e.embedding::halfvec(2048) ${Prisma.raw(DISTANCE)} ${literal}::halfvec(2048)
         LIMIT ${limit}
       `,
     ]);
 
-    return rows;
+    /*
+     * The score threshold is applied here, not in the WHERE clause (Phase 32).
+     *
+     * Same result: rows arrive nearest-first, so the ones at or above the
+     * threshold are always a prefix of them, and cutting after LIMIT keeps
+     * exactly what cutting before it would. Not the same cost. In SQL the
+     * distance sat in a filter the planner was free to put on the inner side
+     * of a nested loop — and with stale statistics (a workspace that has just
+     * ingested a few hundred chunks) it did, recomputing a 2048-dimension
+     * distance for every embedding once per chunk: 306 ms a query instead of
+     * 5, and the database's CPU gone under fifteen concurrent chats. Found by
+     * the chat load test; see docs/load-testing.md.
+     */
+    return rows.filter((row) => row.score >= minScore);
   });
 }
 

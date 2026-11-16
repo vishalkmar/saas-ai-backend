@@ -8,6 +8,7 @@ import pinoHttp from 'pino-http';
 import { env, isTest } from './config/env.js';
 import { logger } from './lib/logger.js';
 import { errorHandler, notFoundHandler } from './middleware/error-handler.middleware.js';
+import { metricsMiddleware } from './middleware/metrics.middleware.js';
 import { globalLimiter } from './middleware/rate-limit.middleware.js';
 import { requestContext } from './middleware/request-context.middleware.js';
 import { requireHttps } from './middleware/transport-security.middleware.js';
@@ -27,6 +28,9 @@ export function createApp() {
   app.disable('x-powered-by');
 
   app.use(requestContext);
+  // Before everything that can answer, so a request refused by HTTPS
+  // enforcement or the rate limiter is still counted.
+  app.use(metricsMiddleware);
   app.use(requireHttps);
 
   app.use(
@@ -78,7 +82,7 @@ export function createApp() {
         logger,
         genReqId: (req) => req.id,
         autoLogging: {
-          ignore: (req) => req.url === '/v1/health' || req.url === '/v1/health/ready',
+          ignore: (req) => req.url.startsWith('/v1/health'),
         },
         customLogLevel(_req, res, err) {
           if (err || res.statusCode >= 500) return 'error';

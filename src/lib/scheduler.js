@@ -5,6 +5,7 @@ import cron from 'node-cron';
 import { env, isProduction, isTest } from '../config/env.js';
 import { getRedis } from './counter-store.js';
 import { createLogger } from './logger.js';
+import { incCounter, setGauge } from './metrics.js';
 import { captureException } from './observability.js';
 
 const log = createLogger('scheduler');
@@ -118,6 +119,15 @@ export async function runJob(name, { force = false } = {}) {
     };
 
     record(entry);
+    countRun(name, 'ok');
+    // Alert on this going stale, not only on failure: a job that silently
+    // stopped running (scheduler off, lock stuck) never fails.
+    setGauge(
+      'scheduled_job_last_success_timestamp_seconds',
+      'Unix time of the last successful run of each scheduled job on this instance.',
+      { job: name },
+      Math.floor(Date.now() / 1000),
+    );
     log.info({ job: name, durationMs: entry.durationMs, result }, 'Scheduled job finished');
     return entry;
   } catch (error) {
@@ -130,6 +140,7 @@ export async function runJob(name, { force = false } = {}) {
     };
 
     record(entry);
+    countRun(name, 'failed');
     // A failing billing job is not a background curiosity — it means invoices
     // are not going out, so it is reported the same way a request error is.
     log.error({ err: error, job: name }, 'Scheduled job failed');
@@ -138,6 +149,10 @@ export async function runJob(name, { force = false } = {}) {
   } finally {
     if (!force) await releaseLock(name, token);
   }
+}
+
+function countRun(job, status) {
+  incCounter('scheduled_job_runs_total', 'Scheduled job runs on this instance, by outcome.', { job, status });
 }
 
 function record(entry) {

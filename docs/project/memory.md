@@ -263,8 +263,11 @@ Nothing above blocks Phase 3.
   and `docs/security.md` §12 for the pre-launch checklist.
 - **Phase 31 — Support ticket system:** ✅ complete (2026-11-16). See `phase-31-support.md` and
   `docs/support-sla.md`.
-- **Phase 32 — QA, load testing, deployment & launch readiness:** ⬜ next — the last phase.
-- Test suite (2026-11-16): **1,424 backend + 247 frontend**, all green. The digest flake in
+- **Phase 32 — QA, load testing, deployment & launch readiness:** ✅ code complete (2026-11-16).
+  See `phase-32-launch.md`, `launch-readiness.md`, `docs/load-testing.md`, `docs/operations.md`.
+  **All 33 phases are built; nothing is deployed.** What remains is the owner's list in
+  `launch-readiness.md` §5 (host, LLM chain, credential rotation, accounts, decisions).
+- Test suite (2026-11-16): **1,433 backend + 247 frontend**, plus the load suite (`npm run test:load`), all green. The digest flake in
   `notifications.test.js` was fixed in Phase 31 (DB/app clock skew). The search-latency test in
   `retrieval.test.js` can still fail under full-suite load and passes alone. Frontend builds.
 - ⚠️ **The configured LLM chain is dead** (found 2026-11-15): all four `LLM_n_MODEL` values in
@@ -770,4 +773,14 @@ an id the sweep cannot fill, fails the build.
 by Postgres `now()` and a filter built from `new Date()` disagree by the skew between two machines —
 5 ms against the local container, more against a managed database. That was the notifications
 digest flake for several phases. Either stamp the time in the app, or allow tolerance.
+
+**Sequential tests cannot see concurrency bugs** (Phase 32). 1,424 green tests missed four
+defects that the first load run found in minutes: duplicate webhooks each sending a receipt, a
+wrong field name that made Prisma drop a filter (`id: undefined` matches any row), a query plan
+that only goes quadratic on stale statistics, and a rate limit keyed differently than documented.
+Any new write path that a client or a gateway can call twice at once needs a concurrent test.
+
+**Prisma treats `undefined` in `where` as "no filter".** A typo in a field name does not fail; it
+widens the query. Guard ids with `requireId()` (`src/lib/errors.js`) on any path that looks a row
+up by an id handed over from another function.
 

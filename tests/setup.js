@@ -73,6 +73,8 @@ process.env.JWT_ACCESS_SECRET ||= 'test-access-secret-value-that-is-long-enough-
 process.env.JWT_REFRESH_SECRET ||= 'test-refresh-secret-value-that-is-long-enough-32';
 process.env.API_KEY_PEPPER ||= 'test-api-key-pepper-long-enough';
 process.env.CASHFREE_WEBHOOK_SECRET ||= 'test-webhook-secret';
+// Phase 32: lets tests reach the metrics endpoint, which is a 404 without it.
+process.env.METRICS_TOKEN ||= 'test-metrics-token-long-enough-for-zod';
 
 /**
  * Every third party is switched **off** for the whole suite.
@@ -96,6 +98,8 @@ process.env.CLOUDINARY_API_SECRET = '';
 process.env.LLM_API_KEY = '';
 process.env.EMBED_API_KEY = '';
 process.env.SENTRY_DSN = '';
+// Phase 32: an alert is an HTTP call to a chat webhook — never from a test run.
+process.env.ALERT_WEBHOOK_URL = '';
 
 /*
  * ClamAV is a TCP connection to a daemon that may or may not be on the machine

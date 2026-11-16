@@ -82,7 +82,7 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done · `[!]` blocked (r
 - [x] 4.03 E-signature integration (embedded provider or PDF + signed-upload)
 - [x] 4.04 Contract status tracking (Draft/Sent/Viewed/Signed/Expired)
 - [x] 4.05 Auto-send 'Contract Sent' + 'Contract Signed' emails
-- [~] 4.06 Renewal reminder logic (T-30 / T-7) — _job written, idempotent and tested; scheduling lands with Phase 8_
+- [x] 4.06 Renewal reminder logic (T-30 / T-7) — _job written, idempotent and tested; scheduling lands with Phase 8_ — **closed — scheduled as `contracts:renewal-reminders` (verified 32.09)**
 - [x] 4.07 Contract document storage with versioning
 - [x] 4.08 Admin UI: contracts list, filters, detail/download
 - [x] 4.09 Signed contract enables the 'Activate Tenant' action
@@ -139,7 +139,7 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done · `[!]` blocked (r
 - [x] 8.03 Trial handling + trial-to-paid conversion
 - [x] 8.04 Grace period + auto-suspend on repeated failure
 - [x] 8.05 Cancellation flow with confirmation + win-back email
-- [~] 8.06 Usage-overage calculation job feeding next invoice — _calculation, pricing, invoicing and tests are complete; reads zero until Phase 29 writes `UsageRollup`_
+- [x] 8.06 Usage-overage calculation job feeding next invoice — _calculation, pricing, invoicing and tests are complete; reads zero until Phase 29 writes `UsageRollup`_ — **closed — reads Phase 29 rollups (verified 32.09)**
 - [x] 8.07 'Renewal Reminder (T-7)' + 'Subscription Expired' triggers
 - [x] 8.08 Admin visibility into subscription health across tenants
 - [x] 8.09 Tests for every subscription state transition
@@ -154,7 +154,7 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done · `[!]` blocked (r
 - [x] 9.05 Churn rate calculation service
 - [x] 9.06 Plan-mix + cohort revenue breakdown
 - [x] 9.07 Revenue Dashboard charts (trend, plan mix, churn)
-- [~] 9.08 Cost-vs-revenue margin view (ties to Phase 29) — _built and wired; reports costDataAvailable:false until Phase 29 writes UsageRecord.costMinor_
+- [x] 9.08 Cost-vs-revenue margin view (ties to Phase 29) — _built and wired; reports costDataAvailable:false until Phase 29 writes UsageRecord.costMinor_ — **closed — Phase 29 writes `costMinor` (verified 32.09)**
 - [x] 9.09 Tests for revenue calculation accuracy on seeded data
 - [x] 9.10 Metric definitions in `docs/metrics.md`
 
@@ -166,7 +166,7 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done · `[!]` blocked (r
 - [x] 10.04 Welcome/Account Created, Contract Sent, Contract Signed
 - [x] 10.05 Account Activated, Payment Receipt, Payment Failed/Retry
 - [x] 10.06 Plan Upgraded/Downgraded, Renewal Reminder (T-7), Subscription Expired
-- [~] 10.07 Usage Quota Warning, Password Reset, Support Ticket Update — _password reset is live; quota warning and ticket update are written and wired but fired by Phases 29 and 31_
+- [x] 10.07 Usage Quota Warning, Password Reset, Support Ticket Update — _password reset is live; quota warning and ticket update are written and wired but fired by Phases 29 and 31_ — **closed — quota warnings emitted by Phase 29, ticket update by Phase 31 (verified 32.09)**
 - [x] 10.08 EmailLog persistence (sent/opened/bounced/failed)
 - [x] 10.09 Retry-on-failure queue for transient SMTP errors
 - [x] 10.10 Unsubscribe/preference handling for non-critical categories
@@ -181,7 +181,7 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done · `[!]` blocked (r
 - [x] 11.04 Real-time delivery (SSE/WebSocket)
 - [x] 11.05 Admin 'Notification Center' config UI (event → channel matrix)
 - [x] 11.06 Tenant-facing Notifications screen
-- [~] 11.07 Events: lead submitted, contract signed, payment success/failure, plan expiring, quota 90%, ticket raised — _all 17 catalogued and routed; quota and ticket events are fired by Phases 29 and 31, agent events by Phase 13_
+- [x] 11.07 Events: lead submitted, contract signed, payment success/failure, plan expiring, quota 90%, ticket raised — _all 17 catalogued and routed; quota and ticket events are fired by Phases 29 and 31, agent events by Phase 13_ — **closed — as 10.07 (verified 32.09)**
 - [x] 11.08 Webhook signing + delivery + retry for tenant webhooks
 - [x] 11.09 Notification digesting (batch low-priority events)
 - [x] 11.10 Tests for event fan-out correctness
@@ -482,13 +482,13 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done · `[!]` blocked (r
 
 ## Phase 32 — QA, Load Testing, Deployment & Launch Readiness
 
-- [ ] 32.01 Full regression suite (unit + integration + E2E)
-- [ ] 32.02 Load tests on chat, ingestion, payment webhooks
-- [ ] 32.03 Multi-tenant isolation stress test
-- [ ] 32.04 Finalise CI/CD pipelines per environment
-- [ ] 32.05 Production monitoring/alerting
-- [ ] 32.06 Log aggregation across services
-- [ ] 32.07 Staged rollout plan (internal → beta → GA)
-- [ ] 32.08 Roll `phase-N.md` files into `launch-readiness.md`
-- [ ] 32.09 Go-live checklist review against every phase's DoD
-- [ ] 32.10 Rollback plan for critical production issues
+- [x] 32.01 Full regression suite (unit + integration + E2E) — 1,433 + 247 + load suite; E2E is API-level, browser E2E open (launch-readiness §2)
+- [x] 32.02 Load tests on chat, ingestion, payment webhooks — `tests/load`, `scripts/load-chat.mjs`; found 4 defects (`docs/load-testing.md`)
+- [x] 32.03 Multi-tenant isolation stress test — `tenant-isolation-stress.test.js`
+- [x] 32.04 Finalise CI/CD pipelines per environment — `deploy.yml`, `rollback.yml`, smoke tests; host still to choose
+- [x] 32.05 Production monitoring/alerting — metrics endpoint, alerts, rules in `docs/operations.md` §3
+- [x] 32.06 Log aggregation across services — request/tenant/release on every line; `docs/operations.md` §4
+- [x] 32.07 Staged rollout plan (internal → beta → GA) — `launch-readiness.md` §3
+- [x] 32.08 Roll `phase-N.md` files into `launch-readiness.md` — §1
+- [x] 32.09 Go-live checklist review against every phase's DoD — §2, §4
+- [x] 32.10 Rollback plan for critical production issues — `docs/operations.md` §6

@@ -150,7 +150,7 @@ Two settings that must be deliberate in production:
 | 29    | Usage metering & AI cost monitoring                                                     | ✅ done  |
 | 30    | Security hardening & compliance                                                         | ✅ done³ |
 | 31    | Support ticket system                                                                   | ✅ done  |
-| 32    | QA, load testing & launch                                                               | ⬜ next  |
+| 32    | QA, load testing & launch                                                               | ✅ done  |
 
 ¹ Cloudinary (Phase 13) and Cloudflare (Phase 30) are still unprovisioned and marked `[!]` in
 `docs/project/modules.md`.
@@ -161,27 +161,30 @@ Two settings that must be deliberate in production:
 ³ Code complete. Cloudflare (30.01) is blocked on an account; scheduled off-site backups and the rest
 of the pre-launch checklist are in `docs/security.md` §12.
 
-Current test count: **1,424** backend, **247** frontend.
+Current test count: **1,433** backend, **247** frontend, plus the load suite (`npm run test:load`).
 
 ---
 
 ## Documentation
 
-| Document                     | Contents                                                                                                                               |
-| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `docs/schema.md`             | Every table, why it exists, and the isolation rules                                                                                    |
-| `docs/auth.md`               | Token model, realms, API keys, impersonation, rate limits                                                                              |
-| `docs/contracts.md`          | Contract lifecycle, e-signature evidence, templates, PDF/storage                                                                       |
-| `docs/billing.md`            | Invoices, webhooks, dunning, refunds, reconciliation, the subscription state machine, proration, credit ledger, overage, the scheduler |
-| `docs/feature-flags.md`      | Every plan feature-flag key and what it gates                                                                                          |
-| `docs/reports.md`            | Reports generator: how a question becomes a file, what can be asked, plan limits                                                       |
-| `docs/cost-model.md`         | What a tenant costs to serve: metering, rates and their assumptions, rollups, margin, quotas                                           |
-| `docs/security.md`           | Security posture and the pre-launch checklist                                                                                          |
-| `docs/support-sla.md`        | Support SLA: targets by tier and priority, how the clocks run, notifications                                                           |
-| `docs/coding-standards.md`   | Naming, layering, error handling, commit conventions                                                                                   |
-| `docs/project/memory.md`     | **Read this first in a new session** — decisions, trade-offs, open questions                                                           |
-| `docs/project/modules.md`    | The full 33-phase module checklist                                                                                                     |
-| `docs/project/phase-NN-*.md` | Written at the end of each phase                                                                                                       |
+| Document                           | Contents                                                                                                                               |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `docs/schema.md`                   | Every table, why it exists, and the isolation rules                                                                                    |
+| `docs/auth.md`                     | Token model, realms, API keys, impersonation, rate limits                                                                              |
+| `docs/contracts.md`                | Contract lifecycle, e-signature evidence, templates, PDF/storage                                                                       |
+| `docs/billing.md`                  | Invoices, webhooks, dunning, refunds, reconciliation, the subscription state machine, proration, credit ledger, overage, the scheduler |
+| `docs/feature-flags.md`            | Every plan feature-flag key and what it gates                                                                                          |
+| `docs/reports.md`                  | Reports generator: how a question becomes a file, what can be asked, plan limits                                                       |
+| `docs/cost-model.md`               | What a tenant costs to serve: metering, rates and their assumptions, rollups, margin, quotas                                           |
+| `docs/security.md`                 | Security posture and the pre-launch checklist                                                                                          |
+| `docs/support-sla.md`              | Support SLA: targets by tier and priority, how the clocks run, notifications                                                           |
+| `docs/operations.md`               | Health, metrics, alerts, logs, deploying and the rollback runbook                                                                      |
+| `docs/load-testing.md`             | Load SLOs, measured results, what load testing found                                                                                   |
+| `docs/project/launch-readiness.md` | Phase roll-up, staged rollout, go-live checklist, owner blockers                                                                       |
+| `docs/coding-standards.md`         | Naming, layering, error handling, commit conventions                                                                                   |
+| `docs/project/memory.md`           | **Read this first in a new session** — decisions, trade-offs, open questions                                                           |
+| `docs/project/modules.md`          | The full 33-phase module checklist                                                                                                     |
+| `docs/project/phase-NN-*.md`       | Written at the end of each phase                                                                                                       |
 
 `docs/project/` is the system of record for the whole product, including the phases that build the
 web app. The frontend repo carries its own conventions but not this history.

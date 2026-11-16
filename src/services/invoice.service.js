@@ -1,3 +1,5 @@
+import { Prisma } from '@prisma/client';
+
 import { company, missingInvoiceFields } from '../config/company.js';
 import { ConflictError, InvalidStateError, NotFoundError } from '../lib/errors.js';
 import { classifySupply, splitTax } from '../lib/gst.js';
@@ -308,56 +310,82 @@ export async function settleInvoice({ invoiceNumber, gatewayPaymentId, amountMin
     return { invoice, duplicate: true };
   }
 
-  const settled = await runAsSystem('apply a payment', () =>
-    prisma.$transaction(async (tx) => {
-      const payment = await tx.payment.upsert({
-        where: { gatewayPaymentId },
-        create: {
-          tenantId: invoice.tenantId,
-          invoiceId: invoice.id,
-          status: 'SUCCESS',
-          currency: invoice.currency,
-          amountMinor,
-          gateway: 'cashfree',
-          method,
-          gatewayOrderId: invoiceNumber,
-          gatewayPaymentId,
-          rawPayload,
-          processedAt: new Date(),
-        },
-        update: {
-          status: 'SUCCESS',
-          amountMinor,
-          method,
-          rawPayload,
-          processedAt: new Date(),
-        },
-      });
+  /*
+   * Claimed atomically (Phase 32). The check above handles a redelivery that
+   * arrives after the first one finished; it cannot handle copies arriving
+   * together, which is what a gateway under load does — every copy passed the
+   * check, the upsert let all of them through, and each one wrote an audit
+   * record, sent a receipt and emitted an event. Found by the webhook load
+   * test (tests/load/webhooks.load.js).
+   *
+   * Two locks close it. The invoice row is locked first, so settlements of one
+   * invoice run one at a time and the total below is computed from committed
+   * payments only. Then the payment is claimed: a row not yet SUCCESS is
+   * flipped by `updateMany` (row-locked, so only one caller sees count 1), and
+   * a missing row is created — where the unique index on `gatewayPaymentId`
+   * turns every copy but the first into a P2002, which means "duplicate".
+   */
+  let settled;
+  try {
+    settled = await runAsSystem('apply a payment', () =>
+      prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM invoices WHERE id = ${invoice.id}::uuid FOR UPDATE`;
 
-      // Recomputed from the payment rows rather than incremented, so a
-      // out-of-order or replayed webhook converges on the right total instead
-      // of accumulating.
-      const successful = await tx.payment.findMany({
-        where: { invoiceId: invoice.id, status: 'SUCCESS' },
-        select: { amountMinor: true },
-      });
-      const paidMinor = successful.reduce((sum, p) => sum + p.amountMinor, 0);
+        const claimed = await tx.payment.updateMany({
+          where: { gatewayPaymentId, status: { not: 'SUCCESS' } },
+          data: { status: 'SUCCESS', amountMinor, method, rawPayload, processedAt: new Date() },
+        });
 
-      const status = settlementStatus(paidMinor, invoice);
+        const payment =
+          claimed.count === 1
+            ? await tx.payment.findUnique({ where: { gatewayPaymentId } })
+            : await tx.payment.create({
+                data: {
+                  tenantId: invoice.tenantId,
+                  invoiceId: invoice.id,
+                  status: 'SUCCESS',
+                  currency: invoice.currency,
+                  amountMinor,
+                  gateway: 'cashfree',
+                  method,
+                  gatewayOrderId: invoiceNumber,
+                  gatewayPaymentId,
+                  rawPayload,
+                  processedAt: new Date(),
+                },
+              });
 
-      const updated = await tx.invoice.update({
-        where: { id: invoice.id },
-        data: {
-          amountPaidMinor: paidMinor,
-          status,
-          paidAt: status === 'PAID' ? new Date() : null,
-        },
-        include: INVOICE_INCLUDE,
-      });
+        // Recomputed from the payment rows rather than incremented, so a
+        // out-of-order or replayed webhook converges on the right total instead
+        // of accumulating.
+        const successful = await tx.payment.findMany({
+          where: { invoiceId: invoice.id, status: 'SUCCESS' },
+          select: { amountMinor: true },
+        });
+        const paidMinor = successful.reduce((sum, p) => sum + p.amountMinor, 0);
 
-      return { invoice: updated, payment, paidMinor };
-    }),
-  );
+        const status = settlementStatus(paidMinor, invoice);
+
+        const updated = await tx.invoice.update({
+          where: { id: invoice.id },
+          data: {
+            amountPaidMinor: paidMinor,
+            status,
+            paidAt: status === 'PAID' ? new Date() : null,
+          },
+          include: INVOICE_INCLUDE,
+        });
+
+        return { invoice: updated, payment, paidMinor };
+      }),
+    );
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      log.info({ gatewayPaymentId, invoiceNumber }, 'Concurrent duplicate payment webhook ignored');
+      return { invoice, duplicate: true };
+    }
+    throw error;
+  }
 
   await recordAudit({
     action: 'invoice.payment_received',

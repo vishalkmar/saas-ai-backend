@@ -144,3 +144,20 @@ export class TenantIsolationError extends AppError {
     this.expected = false;
   }
 }
+
+/**
+ * Refuse a missing id before it reaches a query (Phase 32).
+ *
+ * Prisma treats `where: { id: undefined }` as no filter at all, so a lookup
+ * meant for one row quietly matches the first row of the table — or of the
+ * tenant, with isolation on. That is how a public-API upload once wrote one
+ * document over another under concurrency. A missing id is a bug in the
+ * caller, so it is a loud 500, not a 404 that would hide it.
+ *
+ * @param {unknown} id
+ * @param {string} what  for the message, e.g. 'Upload'
+ */
+export function requireId(id, what) {
+  if (typeof id === 'string' && id.length > 0) return;
+  throw new InternalError(new Error(`${what} id is missing (got ${id === null ? 'null' : typeof id})`));
+}

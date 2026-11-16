@@ -1,0 +1,82 @@
+# Roll the API back to a known-good commit (Phase 32, module 32.10).
+#
+# Redeploys an earlier commit through the same deploy hook and proves it is
+# serving. It does **not** roll the database back: migrations are forward-only
+# and every migration must be safe for the previous release to run against
+# (expand, then contract — docs/operations.md §6). If a migration broke that
+# rule, rolling the code back is not enough; the runbook covers that case.
+
+name: Rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Which environment
+        type: choice
+        options: [production, staging]
+        default: production
+      ref:
+        description: Known-good commit sha (the last green deploy — see the Deploy workflow's history)
+        required: true
+      reason:
+        description: One line for the incident log
+        required: true
+
+concurrency:
+  group: deploy-${{ github.event.inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  rollback:
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ github.event.inputs.environment }}
+      url: ${{ vars.API_URL }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.ref }}
+
+      # A short sha from the history page becomes the full one the build
+      # reports as RELEASE, so the smoke test can recognise it.
+      - name: Resolve the commit
+        id: release
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20.x'
+
+      - name: Redeploy the known-good commit
+        env:
+          DEPLOY_HOOK_URL: ${{ secrets.DEPLOY_HOOK_URL }}
+          SHA: ${{ steps.release.outputs.sha }}
+        run: |
+          curl --fail --silent --show-error -X POST "${DEPLOY_HOOK_URL}$( [[ "$DEPLOY_HOOK_URL" == *\?* ]] && echo '&' || echo '?' )ref=${SHA}" > /dev/null
+
+      - name: Smoke test the rolled-back build
+        env:
+          EXPECT_RELEASE: ${{ steps.release.outputs.sha }}
+          SMOKE_API_KEY: ${{ secrets.SMOKE_API_KEY }}
+          SMOKE_WARMUP_SECONDS: '600'
+          API_URL: ${{ vars.API_URL }}
+        run: node scripts/smoke.mjs "$API_URL"
+
+      # Inputs reach the shell through env, never by `${{ }}` inside the
+      # script — a reason containing `$(...)` must stay text.
+      - name: Record it
+        if: always()
+        env:
+          TARGET_ENV: ${{ github.event.inputs.environment }}
+          REF: ${{ steps.release.outputs.sha }}
+          REASON: ${{ github.event.inputs.reason }}
+          ACTOR: ${{ github.actor }}
+          STATUS: ${{ job.status }}
+        run: |
+          {
+            echo "### Rollback of API $TARGET_ENV — $STATUS"
+            echo "To \`$REF\` by $ACTOR"
+            echo "Reason: $REASON"
+          } >> "$GITHUB_STEP_SUMMARY"

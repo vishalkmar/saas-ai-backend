@@ -8,7 +8,13 @@ import {
   fetchResource,
   isCloudinaryConfigured,
 } from '../lib/cloudinary.js';
-import { ConflictError, NotFoundError, QuotaExceededError, ValidationError } from '../lib/errors.js';
+import {
+  ConflictError,
+  NotFoundError,
+  QuotaExceededError,
+  requireId,
+  ValidationError,
+} from '../lib/errors.js';
 import { createLogger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
 import { storage } from '../lib/storage.js';
@@ -259,6 +265,7 @@ export async function prepareUpload(tenantId, { agentId, filename, sizeBytes, mi
  * @param {string} dataSourceId
  */
 export async function completeUpload(tenantId, dataSourceId) {
+  requireId(dataSourceId, 'Upload');
   const dataSource = await prisma.dataSource.findFirst({
     where: { id: dataSourceId, tenantId, deletedAt: null },
   });
@@ -343,6 +350,7 @@ export async function completeUpload(tenantId, dataSourceId) {
  * @param {Buffer} buffer
  */
 export async function receiveDirectUpload(tenantId, dataSourceId, buffer) {
+  requireId(dataSourceId, 'Upload');
   const dataSource = await prisma.dataSource.findFirst({
     where: { id: dataSourceId, tenantId, deletedAt: null, status: 'UPLOADED', sizeBytes: null },
   });

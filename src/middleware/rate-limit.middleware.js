@@ -119,6 +119,8 @@ function keyByCredential(req) {
   return `ip:${ipKeyGenerator(req.ip ?? '')}`;
 }
 
+const enforceInTests = process.env.RATE_LIMITS_IN_TESTS === 'true';
+
 function baseOptions({ windowMs, limit, prefix, keyGenerator = keyByCredential }) {
   return {
     windowMs,
@@ -132,8 +134,10 @@ function baseOptions({ windowMs, limit, prefix, keyGenerator = keyByCredential }
     handler: (req, res, next, options) => {
       next(new RateLimitError(Math.ceil(options.windowMs / 1000)));
     },
-    // Tests assert on behaviour, not on how many requests a suite happens to make.
-    skip: () => isTest,
+    // Tests assert on behaviour, not on how many requests a suite happens to
+    // make. The load suite turns limits back on (tests/load/setup.js): holding
+    // a budget under contention is one of the things it is there to prove.
+    skip: () => isTest && !enforceInTests,
   };
 }
 

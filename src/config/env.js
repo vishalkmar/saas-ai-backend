@@ -69,6 +69,17 @@ const schema = z.object({
   // --- observability ---------------------------------------------------------
   SENTRY_DSN: z.string().url().optional(),
   SENTRY_TRACES_SAMPLE_RATE: z.coerce.number().min(0).max(1).default(0.1),
+  /// Phase 32. Any endpoint taking `{"text": "..."}` (Slack, Google Chat, a
+  /// pager bridge). Unset, alerts are logged only — see docs/operations.md.
+  ALERT_WEBHOOK_URL: z.string().url().optional(),
+  /// The same problem is alerted on at most once per this many minutes.
+  ALERT_THROTTLE_MINUTES: z.coerce.number().int().min(1).max(1440).default(15),
+  /// Bearer token for `GET /v1/health/metrics`. Unset, the endpoint is a 404:
+  /// route names and error rates are not for the public internet.
+  METRICS_TOKEN: z.string().min(24, 'METRICS_TOKEN must be at least 24 characters').optional(),
+  /// The deployed build (a git sha or tag), stamped on every log line and
+  /// alert so "which version did this?" has an answer. Set by the deploy.
+  RELEASE: z.string().max(64).optional(),
   TRUST_PROXY: bool('false'),
 
   // --- Phase 2: auth (required from Phase 2 onwards) -------------------------
@@ -350,6 +361,24 @@ const schema = z.object({
 const rawEnv = Object.fromEntries(
   Object.entries(process.env).filter(([, value]) => value !== undefined && value !== ''),
 );
+
+/*
+ * RELEASE from the platform when the deploy did not set it (Phase 32). Every
+ * common host exposes the commit it built from under its own name; reading
+ * them means the build is identified on whichever host is chosen, with nothing
+ * to remember to configure.
+ */
+rawEnv.RELEASE ??= [
+  'RENDER_GIT_COMMIT',
+  'RAILWAY_GIT_COMMIT_SHA',
+  'SOURCE_VERSION', // Heroku
+  'FLY_IMAGE_REF',
+  'K_REVISION', // Cloud Run
+  'GIT_COMMIT',
+]
+  .map((name) => rawEnv[name])
+  .find(Boolean)
+  ?.slice(0, 64);
 
 const parsed = schema.safeParse(rawEnv);
 

@@ -670,6 +670,30 @@ describe('documents', () => {
     expect(res.body.data.type).toBe('RAW_TEXT');
   });
 
+  it('stores each of several documents added at once under its own name (Phase 32 regression)', async () => {
+    /*
+     * This read `prepared.id` where the field is `dataSourceId`. Undefined, so
+     * every lookup matched whichever pending upload came first: one at a time
+     * that was the right one, five at once it was not — text written under
+     * the wrong document, and the wrong document returned.
+     */
+    const titles = ['Concurrent one', 'Concurrent two', 'Concurrent three', 'Concurrent four', 'Concurrent five'];
+    const responses = await Promise.all(
+      titles.map((title) =>
+        withKey(keys.full)
+          .post('/v1/documents')
+          .send({ title, content: `This document is called ${title} and nothing else.` }),
+      ),
+    );
+
+    expect(responses.map((res) => res.status)).toEqual(titles.map(() => 202));
+    expect(new Set(responses.map((res) => res.body.data.id)).size).toBe(titles.length);
+    responses.forEach((res, index) => {
+      expect(res.body.data.name).toBe(`${titles[index].toLowerCase().replace(/ /g, '-')}.md`);
+      expect(res.body.data.sizeBytes).toBe(Buffer.byteLength(`This document is called ${titles[index]} and nothing else.`));
+    });
+  });
+
   it('lists them', async () => {
     const res = await withKey(keys.full).get('/v1/documents?limit=10');
 

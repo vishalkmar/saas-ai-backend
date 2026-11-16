@@ -1,0 +1,109 @@
+# Deploy the API (Phase 32, module 32.04).
+#
+#   staging     automatically, when CI passes on master
+#   production  by hand (Actions → Deploy → Run workflow), from a commit that is
+#               already running on staging, behind the `production` environment's
+#               required reviewers
+#
+# The hosting platform is not chosen yet, so the deploy itself is one call to a
+# deploy hook (Render, Railway and most PaaS hosts provide one). The hook must
+# deploy the commit given as `ref`. Everything a deploy needs to be safe is here
+# instead of in the host: the commit is tested before it ships, migrations run
+# at boot (src/index.js), and the smoke test proves the new build is the one
+# answering — not the old one still running after a failed start.
+#
+# Per environment, in Settings → Environments:
+#   secret  DEPLOY_HOOK_URL   the host's deploy hook
+#   var     API_URL           https://api.<env>.example.com
+#   secret  SMOKE_API_KEY     optional, a test-mode key for the smoke test
+#
+# Rolling back is rollback.yml, and docs/operations.md §6.
+
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [master, main]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Where to deploy
+        type: choice
+        options: [staging, production]
+        default: staging
+      ref:
+        description: Commit sha to deploy (default — the branch head)
+        required: false
+
+# One deploy per environment at a time, and never cancel one half-way.
+concurrency:
+  group: deploy-${{ github.event.inputs.environment || 'staging' }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    # From CI only when CI passed; by hand always.
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ github.event.inputs.environment || 'staging' }}
+      url: ${{ vars.API_URL }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.ref || github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+
+      - name: Resolve the commit
+        id: release
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      # Production ships only what staging already ran: the CI run for this
+      # exact commit must have passed.
+      - name: Production gate — CI passed for this commit
+        if: github.event.inputs.environment == 'production'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.release.outputs.sha }}
+        run: |
+          conclusion=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SHA&status=success" --jq '.total_count')
+          if [ "$conclusion" = "0" ]; then
+            echo "::error::CI has not passed for $SHA. Production deploys tested commits only."
+            exit 1
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20.x'
+
+      - name: Trigger the deploy
+        env:
+          DEPLOY_HOOK_URL: ${{ secrets.DEPLOY_HOOK_URL }}
+          SHA: ${{ steps.release.outputs.sha }}
+        run: |
+          if [ -z "$DEPLOY_HOOK_URL" ]; then
+            echo "::error::DEPLOY_HOOK_URL is not set for this environment."
+            exit 1
+          fi
+          curl --fail --silent --show-error -X POST "${DEPLOY_HOOK_URL}$( [[ "$DEPLOY_HOOK_URL" == *\?* ]] && echo '&' || echo '?' )ref=${SHA}" > /dev/null
+          echo "Deploy of ${SHA} requested."
+
+      # Waits for the new build to answer with RELEASE = this sha (the host
+      # sets it, or src/config/env.js reads the host's own commit variable).
+      - name: Smoke test
+        env:
+          EXPECT_RELEASE: ${{ steps.release.outputs.sha }}
+          SMOKE_API_KEY: ${{ secrets.SMOKE_API_KEY }}
+          SMOKE_WARMUP_SECONDS: '600'
+          API_URL: ${{ vars.API_URL }}
+        run: node scripts/smoke.mjs "$API_URL"
+
+      - name: Summary
+        if: always()
+        run: |
+          echo "### API ${{ github.event.inputs.environment || 'staging' }} — ${{ job.status }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Commit \`${{ steps.release.outputs.sha }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "If this failed after the deploy step, follow docs/operations.md §6 (rollback)." >> "$GITHUB_STEP_SUMMARY"

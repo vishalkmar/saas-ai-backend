@@ -1,4 +1,4 @@
-import { ForbiddenError, NotFoundError, ValidationError } from '../lib/errors.js';
+import { ForbiddenError, NotFoundError, requireId, ValidationError } from '../lib/errors.js';
 import { createLogger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
 import { API_SCOPES } from './api-key.service.js';
@@ -318,7 +318,16 @@ export async function addPublicDocument(apiKey, { agentId, title, content }) {
     mimeType: 'text/markdown',
   });
 
-  await receiveDirectUpload(apiKey.tenantId, prepared.id, buffer);
+  /*
+   * `dataSourceId`, not `id` (Phase 32). `prepareUpload` has always returned
+   * `dataSourceId`; this read `prepared.id`, which is undefined — and Prisma
+   * drops an undefined filter rather than rejecting it, so the lookups below
+   * matched *any* pending upload in the workspace. One request at a time that
+   * was the right row by luck; two at once wrote one document's text over
+   * another's and returned the wrong document. Found by the ingestion load
+   * test (tests/load/ingestion.load.js).
+   */
+  await receiveDirectUpload(apiKey.tenantId, prepared.dataSourceId, buffer);
 
   log.info(
     { tenantId: apiKey.tenantId, agentId: resolvedAgentId, apiKeyId: apiKey.id, bytes: buffer.length },
@@ -328,10 +337,11 @@ export async function addPublicDocument(apiKey, { agentId, title, content }) {
   // Re-read rather than merging what those two returned. `completeUpload`
   // answers `{ dataSource, alreadyComplete }` for its own callers, and
   // spreading that produced a response with half its fields missing.
-  return presentDocument(await readDocument(apiKey.tenantId, prepared.id));
+  return presentDocument(await readDocument(apiKey.tenantId, prepared.dataSourceId));
 }
 
 async function readDocument(tenantId, id) {
+  requireId(id, 'Document');
   const source = await prisma.dataSource.findFirst({
     where: { id, tenantId, deletedAt: null },
     select: DOCUMENT_COLUMNS,
