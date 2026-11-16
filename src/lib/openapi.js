@@ -541,9 +541,11 @@ export function buildOpenApiDocument({ serverUrl = '/v1' } = {}) {
           description: [
             SCOPE_NOTE('chat'),
             '',
-            'Server-sent events. Each event is a JSON object with a `type`: `conversation` first,',
-            'then `token` repeatedly, then `done`. A failure part-way through arrives as an `error`',
-            'event, because the 200 has already been sent.',
+            'Server-sent events. Each event is a JSON object with a `type`: `conversation` first',
+            '(the thread id), then `meta` (which agent), then `delta` repeatedly (each carries the',
+            'next piece of the answer in `text`), then `done` (the full answer, as `POST /chat`',
+            'returns it) and `saved` (the stored message id). A failure part-way through arrives as',
+            'an `error` event, because the 200 has already been sent.',
           ].join('\n'),
           requestBody: jsonBody(toJsonSchema(askSchema)),
           responses: {

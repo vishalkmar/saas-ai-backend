@@ -91,12 +91,12 @@ export class AgentClient {
    * Ask, and receive the answer in pieces.
    *
    * An async iterable, so it reads as a `for await` loop rather than as three
-   * callbacks. Each yielded value is one event; `event.type === 'token'`
+   * callbacks. Each yielded value is one event; `event.type === 'delta'`
    * carries a fragment of the answer.
    *
    * ```js
    * for await (const event of client.stream('Do you deliver on Sundays?')) {
-   *   if (event.type === 'token') process.stdout.write(event.text);
+   *   if (event.type === 'delta') process.stdout.write(event.text);
    * }
    * ```
    */
@@ -265,7 +265,10 @@ function backoffMs(attempt, retryAfter) {
   return Math.min(2 ** attempt * 500, 8000) + Math.random() * 250;
 }
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const sleep = (ms) =>
+  new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
 
 /**
  * Parse a `text/event-stream` body.

@@ -212,7 +212,7 @@ class Streaming(unittest.TestCase):
                 "event: conversation\n",
                 'data: {"conversationId":"c1"}\n',
                 "\n",
-                "event: token\n",
+                "event: delta\n",
                 'data: {"text":"Hello"}\n',
                 "\n",
             ),
@@ -222,13 +222,13 @@ class Streaming(unittest.TestCase):
             list(_parse_event_stream(body)),
             [
                 {"type": "conversation", "conversationId": "c1"},
-                {"type": "token", "text": "Hello"},
+                {"type": "delta", "text": "Hello"},
             ],
         )
 
     def test_ignores_keep_alive_comments(self):
-        body = FakeResponse(None, self.lines(": keep-alive\n", "\n", "event: token\n", 'data: {"text":"x"}\n', "\n"))
-        self.assertEqual(list(_parse_event_stream(body)), [{"type": "token", "text": "x"}])
+        body = FakeResponse(None, self.lines(": keep-alive\n", "\n", "event: delta\n", 'data: {"text":"x"}\n', "\n"))
+        self.assertEqual(list(_parse_event_stream(body)), [{"type": "delta", "text": "x"}])
 
     def test_yields_a_final_event_without_its_blank_line(self):
         body = FakeResponse(None, self.lines("event: done\n", 'data: {"answered":true}\n'))
@@ -239,7 +239,7 @@ class Streaming(unittest.TestCase):
         body = FakeResponse(
             None,
             self.lines(
-                "event: token\n",
+                "event: delta\n",
                 'data: {"text":"partial"}\n',
                 "\n",
                 "event: error\n",

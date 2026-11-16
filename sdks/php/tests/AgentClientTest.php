@@ -233,8 +233,8 @@ final class AgentClientTest extends TestCase
     public function testParsesOneEventPerBlock(): void
     {
         self::assertSame(
-            ['type' => 'token', 'text' => 'Hello'],
-            AgentClient::parseEvent("event: token\ndata: {\"text\":\"Hello\"}")
+            ['type' => 'delta', 'text' => 'Hello'],
+            AgentClient::parseEvent("event: delta\ndata: {\"text\":\"Hello\"}")
         );
     }
 
@@ -250,7 +250,7 @@ final class AgentClientTest extends TestCase
                 'status' => 200,
                 'chunks' => [
                     "event: conversation\ndata: {\"conversationId\":\"c1\"}\n\n",
-                    "event: token\ndata: {\"text\":\"Hel",
+                    "event: delta\ndata: {\"text\":\"Hel",
                     "lo\"}\n\n",
                 ],
             ],
@@ -265,7 +265,7 @@ final class AgentClientTest extends TestCase
         self::assertSame(
             [
                 ['type' => 'conversation', 'conversationId' => 'c1'],
-                ['type' => 'token', 'text' => 'Hello'],
+                ['type' => 'delta', 'text' => 'Hello'],
             ],
             $seen
         );
@@ -294,7 +294,7 @@ final class AgentClientTest extends TestCase
             [
                 'status' => 200,
                 'chunks' => [
-                    "event: token\ndata: {\"text\":\"partial\"}\n\n",
+                    "event: delta\ndata: {\"text\":\"partial\"}\n\n",
                     "event: error\ndata: {\"code\":\"LLM_UNAVAILABLE\",\"message\":\"The model is unavailable.\"}\n\n",
                 ],
             ],

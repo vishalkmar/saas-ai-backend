@@ -19,7 +19,7 @@
   },
   "autoload-dev": {
     "psr-4": {
-      "AgentSaas\Tests\\": "tests/"
+      "AgentSaas\\Tests\\": "tests/"
     }
   },
   "scripts": {

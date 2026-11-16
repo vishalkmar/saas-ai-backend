@@ -254,7 +254,7 @@ describe('streaming', () => {
     for await (const event of parseEventStream(
       chunks(
         'event: conversation\ndata: {"conversationId":"c1"}\n\n',
-        'event: token\ndata: {"text":"Hello"}\n\n',
+        'event: delta\ndata: {"text":"Hello"}\n\n',
         'event: done\ndata: {"answered":true}\n\n',
       ),
     )) {
@@ -263,7 +263,7 @@ describe('streaming', () => {
 
     assert.deepEqual(events, [
       { type: 'conversation', conversationId: 'c1' },
-      { type: 'token', text: 'Hello' },
+      { type: 'delta', text: 'Hello' },
       { type: 'done', answered: true },
     ]);
   });
@@ -274,18 +274,18 @@ describe('streaming', () => {
     const events = [];
 
     for await (const event of parseEventStream(
-      chunks('event: token\ndata: {"te', 'xt":"split"}\n\n'),
+      chunks('event: delta\ndata: {"te', 'xt":"split"}\n\n'),
     )) {
       events.push(event);
     }
 
-    assert.deepEqual(events, [{ type: 'token', text: 'split' }]);
+    assert.deepEqual(events, [{ type: 'delta', text: 'split' }]);
   });
 
   it('ignores keep-alive comments', async () => {
     const events = [];
 
-    for await (const event of parseEventStream(chunks(': keep-alive\n\n', 'event: token\ndata: {"text":"x"}\n\n'))) {
+    for await (const event of parseEventStream(chunks(': keep-alive\n\n', 'event: delta\ndata: {"text":"x"}\n\n'))) {
       events.push(event);
     }
 
@@ -312,7 +312,7 @@ describe('streaming', () => {
       {
         status: 200,
         stream: chunks(
-          'event: token\ndata: {"text":"partial"}\n\n',
+          'event: delta\ndata: {"text":"partial"}\n\n',
           'event: error\ndata: {"code":"LLM_UNAVAILABLE","message":"The model is unavailable."}\n\n',
         ),
       },

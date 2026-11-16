@@ -113,11 +113,11 @@ class AgentClient:
     def stream(self, question: str, **options: Any) -> Iterator[dict]:
         """Ask, and yield the answer in pieces.
 
-        Each yielded dict is one event; ``event["type"] == "token"`` carries a
+        Each yielded dict is one event; ``event["type"] == "delta"`` carries a
         fragment of the answer::
 
             for event in client.stream("Do you deliver on Sundays?"):
-                if event["type"] == "token":
+                if event["type"] == "delta":
                     print(event["text"], end="", flush=True)
         """
         response = self._send(

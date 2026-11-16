@@ -492,3 +492,46 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done · `[!]` blocked (r
 - [x] 32.08 Roll `phase-N.md` files into `launch-readiness.md` — §1
 - [x] 32.09 Go-live checklist review against every phase's DoD — §2, §4
 - [x] 32.10 Rollback plan for critical production issues — `docs/operations.md` §6
+
+---
+
+# Post-launch-readiness phases (added 2026-11-16, at the owner's request)
+
+The spec ended at Phase 32. These phases make the product easier to understand and to integrate
+with: every screen reviewed, and developer documentation in every mainstream language.
+
+## Phase 33 — Developer docs in every language
+
+- [x] 33.01 Request samples for every endpoint, generated from the OpenAPI document, in curl, Node.js, Python, PHP, Java, Go, C# and Ruby — all 96 compiled with each language’s own toolchain
+- [x] 33.02 Realistic example responses for every endpoint (success and error), from the schemas
+- [x] 33.03 Hand-written guides (quickstart, streaming, conversations, training, errors) in all eight languages
+- [x] 33.04 Webhook signature verification in all eight languages
+- [x] 33.05 One language choice, remembered across every page and every sample
+- [x] 33.06 Tests: every sample names the right method, path and auth; every guide covers every language
+
+## Phase 34 — Design system and accessibility
+
+- [ ] 34.01 Shared components: PageHeader, Tabs, Table, Dialog, Toast, Select, Skeleton, EmptyState with an action, StatCard, Tooltip
+- [ ] 34.02 Dark mode toggle on every surface, remembered per user
+- [ ] 34.03 Accessibility audit (axe) of every page in tests; keyboard and focus order
+- [ ] 34.04 Responsive review at phone width for every layout
+- [ ] 34.05 Design system page documenting each component and token
+
+## Phase 35 — Customer dashboard UX, page by page
+
+- [ ] 35.01 Onboarding checklist on the overview (train, persona, test, go live)
+- [ ] 35.02 Every page: one-line purpose, consistent header, empty state that says what to do next
+- [ ] 35.03 Inline help for every non-obvious setting
+- [ ] 35.04 Loading skeletons and error recovery on every page
+
+## Phase 36 — Admin console UX, page by page
+
+- [ ] 36.01 Every page: purpose, header, empty and error states, as 35.02
+- [ ] 36.02 Overview as a real operations home (queues, alerts, what needs a person today)
+- [ ] 36.03 Tables: sort, filter and search consistent across every list
+
+## Phase 37 — Marketing site and visual QA
+
+- [ ] 37.01 Landing, pricing and contact pages rewritten for clarity
+- [ ] 37.02 Visual review of every route at desktop and phone width
+- [ ] 37.03 Performance budget (bundle size, first load) checked in CI

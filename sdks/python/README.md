@@ -41,7 +41,7 @@ ignore the one thing it should be reading.
 
 ```python
 for event in client.stream("Do you deliver on Sundays?"):
-    if event["type"] == "token":
+    if event["type"] == "delta":
         print(event["text"], end="", flush=True)
 ```
 

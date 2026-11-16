@@ -85,7 +85,7 @@ final class AgentClient
      *
      * ```php
      * $client->stream('Do you deliver on Sundays?', function (array $event) {
-     *     if ($event['type'] === 'token') {
+     *     if ($event['type'] === 'delta') {
      *         echo $event['text'];
      *     }
      * });

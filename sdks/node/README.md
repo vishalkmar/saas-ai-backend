@@ -40,7 +40,7 @@ ignore the one thing it should be reading.
 
 ```js
 for await (const event of client.stream('Do you deliver on Sundays?')) {
-  if (event.type === 'token') process.stdout.write(event.text);
+  if (event.type === 'delta') process.stdout.write(event.text);
 }
 ```
 

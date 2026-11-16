@@ -88,6 +88,15 @@ vi.mock('../../src/lib/llm.js', async (importOriginal) => {
         finishReason: 'stop',
       };
     }),
+    completeStream: vi.fn(async function* stream({ messages }) {
+      llm.calls.push({ messages, streamed: true });
+      const next = llm.script.shift();
+      if (next === undefined) throw new Error('the test script ran out of replies');
+      for (let i = 0; i < next.length; i += 8) {
+        yield { delta: next.slice(i, i + 8), model: 'scripted/a', tried: ['scripted/a'] };
+      }
+      yield { done: true, tokensIn: 70, tokensOut: 14, model: 'scripted/a', tried: ['scripted/a'] };
+    }),
   };
 });
 
@@ -350,6 +359,56 @@ describe('GET /v1/me', () => {
     const res = await withKey(keys.full).get('/v1/me');
 
     expect(JSON.stringify(res.body)).not.toContain(keys.full);
+  });
+});
+
+describe('POST /v1/chat/stream (Phase 33)', () => {
+  /*
+   * The event names are the contract the SDK docs teach. They said `token`
+   * for three phases while the server sent `delta`, and nothing failed,
+   * because no test read this endpoint — so a developer who followed the docs
+   * printed nothing at all. This pins the names, and the order.
+   */
+  it('sends conversation, meta, delta…, done, saved — with the answer in the deltas', async () => {
+    llm.script = ['Refunds go back to the original payment method. [1]'];
+
+    const res = await withKey(keys.full)
+      .post('/v1/chat/stream')
+      .send({ question: REFUND_Q })
+      .buffer(true)
+      .parse((response, done) => {
+        let text = '';
+        response.setEncoding('utf8');
+        response.on('data', (chunk) => {
+          text += chunk;
+        });
+        response.on('end', () => done(null, text));
+      });
+
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toContain('text/event-stream');
+
+    const events = res.body
+      .split('\n\n')
+      .map((block) => block.trim())
+      .filter((block) => block && !block.startsWith(':'))
+      .map((block) => ({
+        type: block.match(/^event: (.+)$/m)?.[1],
+        data: JSON.parse(block.match(/^data: (.+)$/m)?.[1] ?? 'null'),
+      }));
+    const types = events.map((event) => event.type);
+
+    expect(types[0]).toBe('conversation');
+    expect(types).toContain('meta');
+    expect(types).not.toContain('token');
+    expect(types.filter((type) => type === 'delta').length).toBeGreaterThan(0);
+    expect(types.slice(-2)).toEqual(['done', 'saved']);
+
+    const streamed = events
+      .filter((event) => event.type === 'delta')
+      .map((event) => event.data.text)
+      .join('');
+    expect(streamed).toContain('original payment method');
   });
 });
 
