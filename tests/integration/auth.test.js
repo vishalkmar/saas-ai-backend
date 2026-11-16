@@ -425,6 +425,53 @@ describe('password reset', () => {
     expect(res.status).toBe(422);
   });
 
+  /*
+   * Phase 36. A reset used to set the account ACTIVE whatever it was, so a
+   * disabled staff member could request one and switch themselves back on.
+   */
+  it('sends a disabled account no link, and the same answer as any other', async () => {
+    await runAsSystem('disable', () =>
+      prisma.adminStaff.update({ where: { id: adminStaff.id }, data: { status: 'DISABLED' } }),
+    );
+    try {
+      sentMailbox.length = 0;
+      const res = await request(app).post('/v1/auth/admin/forgot-password').send({ email: adminEmail });
+      expect(res.status).toBe(200);
+      expect(res.body.message).toMatch(/If that address has an account/);
+      expect(sentMailbox).toHaveLength(0);
+    } finally {
+      await runAsSystem('re-enable', () =>
+        prisma.adminStaff.update({ where: { id: adminStaff.id }, data: { status: 'ACTIVE' } }),
+      );
+    }
+  });
+
+  it('will not spend a link issued before the account was disabled', async () => {
+    sentMailbox.length = 0;
+    await request(app).post('/v1/auth/admin/forgot-password').send({ email: adminEmail });
+    const token = decodeURIComponent(/token=([^"&\s]+)/.exec(sentMailbox[0].html)?.[1] ?? '');
+    expect(token).toBeTruthy();
+
+    await runAsSystem('disable', () =>
+      prisma.adminStaff.update({ where: { id: adminStaff.id }, data: { status: 'DISABLED' } }),
+    );
+    try {
+      const res = await request(app)
+        .post('/v1/auth/reset-password')
+        .send({ token, password: 'trying-to-get-back-in-1' });
+      expect(res.status).toBe(422);
+
+      const after = await runAsSystem('read', () =>
+        prisma.adminStaff.findUnique({ where: { id: adminStaff.id }, select: { status: true } }),
+      );
+      expect(after.status).toBe('DISABLED');
+    } finally {
+      await runAsSystem('re-enable', () =>
+        prisma.adminStaff.update({ where: { id: adminStaff.id }, data: { status: 'ACTIVE' } }),
+      );
+    }
+  });
+
   it('rejects an unknown reset token', async () => {
     const res = await request(app)
       .post('/v1/auth/reset-password')

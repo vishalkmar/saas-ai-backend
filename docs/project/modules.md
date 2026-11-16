@@ -526,9 +526,9 @@ with: every screen reviewed, and developer documentation in every mainstream lan
 
 ## Phase 36 — Admin console UX, page by page
 
-- [ ] 36.01 Every page: purpose, header, empty and error states, as 35.02
-- [ ] 36.02 Overview as a real operations home (queues, alerts, what needs a person today)
-- [ ] 36.03 Tables: sort, filter and search consistent across every list
+- [x] 36.01 Every page: purpose, header, empty and error states, as 35.02
+- [x] 36.02 Overview as a real operations home (queues, alerts, what needs a person today)
+- [~] 36.03 Tables: sort, filter and search consistent across every list — **partial**: new screens and the Customer Directory on `DataTable`; Contracts, Payments, Email Templates, Revenue and Usage still hand-built (see phase-36-admin-ux.md)
 
 ## Phase 37 — Marketing site and visual QA
 

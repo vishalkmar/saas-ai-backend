@@ -62,7 +62,8 @@ export function registerAllJobs() {
     name: 'billing:overage',
     schedule: '0 1 * * *',
     description: 'Invoice usage above plan quota for periods that have closed',
-    handler: () => runOverageBilling({}),
+    supportsDryRun: true,
+    handler: (options) => runOverageBilling({ ...options }),
   });
 
   registerJob({
@@ -73,7 +74,8 @@ export function registerAllJobs() {
     // with its own gateway order. Given room so the lock is never the reason
     // a run is cut short.
     lockTtlMs: 30 * 60_000,
-    handler: () => runRecurringBilling({}),
+    supportsDryRun: true,
+    handler: (options) => runRecurringBilling({ ...options }),
   });
 
   registerJob({
@@ -82,28 +84,32 @@ export function registerAllJobs() {
     // free hours because the daily run is at midnight.
     schedule: '5 * * * *',
     description: 'Convert trials that have ended into paying subscriptions',
-    handler: () => runTrialExpiry({}),
+    supportsDryRun: true,
+    handler: (options) => runTrialExpiry({ ...options }),
   });
 
   registerJob({
     name: 'subscriptions:cancellations',
     schedule: '30 3 * * *',
     description: 'End subscriptions whose cancellation date has arrived',
-    handler: () => runCancellationSweep({}),
+    supportsDryRun: true,
+    handler: (options) => runCancellationSweep({ ...options }),
   });
 
   registerJob({
     name: 'billing:dunning',
     schedule: '0 4 * * *',
     description: 'Suspend workspaces whose grace period has run out',
-    handler: () => runDunningSweep({}),
+    supportsDryRun: true,
+    handler: (options) => runDunningSweep({ ...options }),
   });
 
   registerJob({
     name: 'billing:reconciliation',
     schedule: '0 5 * * *',
     description: 'Ask the gateway what it actually collected, and fix what we missed',
-    handler: () => runReconciliation({}),
+    supportsDryRun: true,
+    handler: (options) => runReconciliation({ ...options }),
   });
 
   registerJob({
@@ -131,7 +137,8 @@ export function registerAllJobs() {
     // who has already left.
     schedule: '0 11 * * 2',
     description: 'One email to customers who left a few weeks ago',
-    handler: () => runWinBackCampaign({}),
+    supportsDryRun: true,
+    handler: (options) => runWinBackCampaign({ ...options }),
   });
 
   registerJob({
@@ -160,7 +167,8 @@ export function registerAllJobs() {
      */
     schedule: '*/10 * * * *',
     description: 'Re-send emails that failed for a transient reason',
-    handler: () => runEmailRetries({}),
+    supportsDryRun: true,
+    handler: (options) => runEmailRetries({ ...options }),
   });
 
   // --- notifications (Phase 11) ----------------------------------------------
@@ -179,7 +187,8 @@ export function registerAllJobs() {
     schedule: '* * * * *',
     description: 'POST queued webhook deliveries to tenant endpoints',
     lockTtlMs: 5 * 60_000,
-    handler: () => runWebhookDeliveries({}),
+    supportsDryRun: true,
+    handler: (options) => runWebhookDeliveries({ ...options }),
   });
 
   registerJob({
@@ -188,14 +197,16 @@ export function registerAllJobs() {
     // exists precisely so these do not interrupt.
     schedule: '0 8 * * *',
     description: 'Email a batch of low-priority notifications nobody has read yet',
-    handler: () => runNotificationDigest({}),
+    supportsDryRun: true,
+    handler: (options) => runNotificationDigest({ ...options }),
   });
 
   registerJob({
     name: 'webhooks:disable-failing',
     schedule: '0 4 * * *',
     description: 'Disable endpoints that have failed continuously',
-    handler: () => disableFailingEndpoints({}),
+    supportsDryRun: true,
+    handler: (options) => disableFailingEndpoints({ ...options }),
   });
 
   // --- ingestion -------------------------------------------------------------
@@ -328,6 +339,7 @@ export function registerAllJobs() {
     description: 'Delete data for churned tenants whose retention window has passed',
     // Irreversible. Given a long lock so a slow run cannot be started twice.
     lockTtlMs: 30 * 60_000,
-    handler: () => runRetentionSweep({}),
+    supportsDryRun: true,
+    handler: (options) => runRetentionSweep({ ...options }),
   });
 }

@@ -30,6 +30,9 @@ const log = createLogger('password-reset');
  * @param {string} params.email
  * @param {'ADMIN_STAFF'|'TENANT_USER'} params.realm
  */
+/** Account states a password reset must never undo. */
+const SHUT_OFF = new Set(['DISABLED', 'SUSPENDED']);
+
 export async function requestPasswordReset({ email, realm }) {
   const subject = await findSubject(realm, email);
 
@@ -115,9 +118,28 @@ export async function confirmPasswordReset({ token, password }) {
     throw new ValidationError(null, 'This reset link is invalid or has expired. Request a new one.');
   }
 
-  const passwordHash = await hashPassword(password);
   const isAdmin = record.subjectType === REALM.ADMIN;
   const subjectId = isAdmin ? record.adminStaffId : record.tenantUserId;
+
+  /*
+   * A reset is not a way back in (Phase 36). This used to set the account
+   * ACTIVE whatever it was, so somebody who had been disabled or suspended
+   * could request a reset and re-enable themselves. Now: an account that is
+   * shut off cannot spend a link — even one issued before it was shut off —
+   * and the only status a reset changes is INVITED → ACTIVE, which is what
+   * accepting an invitation is.
+   */
+  const subject = await runAsSystem('check the account a reset is for', () =>
+    isAdmin
+      ? prisma.adminStaff.findUnique({ where: { id: subjectId }, select: { status: true, deletedAt: true } })
+      : prisma.tenantUser.findUnique({ where: { id: subjectId }, select: { status: true, deletedAt: true } }),
+  );
+  if (!subject || subject.deletedAt || SHUT_OFF.has(subject.status)) {
+    throw new ValidationError(null, 'This reset link is invalid or has expired. Request a new one.');
+  }
+
+  const passwordHash = await hashPassword(password);
+  const accepting = subject.status === 'INVITED';
 
   await runAsSystem('apply password reset', async () => {
     // The token is burned in the same transaction as the password change, so a
@@ -130,11 +152,11 @@ export async function confirmPasswordReset({ token, password }) {
       isAdmin
         ? prisma.adminStaff.update({
             where: { id: subjectId },
-            data: { passwordHash, status: 'ACTIVE' },
+            data: { passwordHash, ...(accepting ? { status: 'ACTIVE' } : {}) },
           })
         : prisma.tenantUser.update({
             where: { id: subjectId },
-            data: { passwordHash, status: 'ACTIVE', acceptedAt: new Date() },
+            data: { passwordHash, ...(accepting ? { status: 'ACTIVE', acceptedAt: new Date() } : {}) },
           }),
     ]);
   });
@@ -155,9 +177,11 @@ export async function confirmPasswordReset({ token, password }) {
 
 async function findSubject(realm, email) {
   return runAsSystem('look up a subject by email before any tenant scope', async () => {
+    // A disabled or suspended account gets the same answer as an unknown
+    // address, and no link (Phase 36).
     if (realm === REALM.ADMIN) {
       const staff = await prisma.adminStaff.findUnique({ where: { email } });
-      return staff && !staff.deletedAt ? staff : null;
+      return staff && !staff.deletedAt && !SHUT_OFF.has(staff.status) ? staff : null;
     }
     const user = await prisma.tenantUser.findFirst({
       where: { email, deletedAt: null },
@@ -165,6 +189,7 @@ async function findSubject(realm, email) {
     });
     // A suspended workspace should not be able to reset its way back in.
     if (!user || user.tenant.deletedAt || user.tenant.status !== 'ACTIVE') return null;
+    if (SHUT_OFF.has(user.status)) return null;
     return user;
   });
 }

@@ -88,7 +88,7 @@ router.post(
       throw new ForbiddenError('Only a Super Admin can trigger a scheduled job.');
     }
 
-    res.json({ data: await runJob(req.params.name) });
+    res.json({ data: await runJob(req.params.name, { dryRun: req.body.dryRun }) });
   }),
 );
 

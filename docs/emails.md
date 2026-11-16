@@ -57,6 +57,7 @@ password.
 | ---------------------------- | ------------------------------------------------------- | :-----------: | ----------------------------- |
 | `account.welcome`            | `activateTenant` (Phase 6)                              | transactional | New workspace owner           |
 | `account.password_reset`     | `requestPasswordReset` (Phase 2)                        | transactional | Whoever asked                 |
+| `staff.invited`              | `inviteStaff` (Phase 36)                                | transactional | The new member of staff       |
 | `account.activated`          | reserved — activation currently sends `account.welcome` | transactional | Owner                         |
 | `account.activated_internal` | `activateTenant`                                        | transactional | Finance, Support, Super Admin |
 | `account.suspended`          | `suspendTenant` (Phase 6)                               | transactional | Owner                         |

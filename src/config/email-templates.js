@@ -68,6 +68,21 @@ export const EMAIL_TEMPLATES = {
     ].join('\n'),
   },
 
+  'staff.invited': {
+    name: 'Staff invitation',
+    category: 'transactional',
+    subject: 'You have been added to the admin console',
+    description: 'Sent when a Super Admin adds a member of staff (Phase 36).',
+    body: [
+      h1('Welcome to the team'),
+      p('Hi {{firstName}},'),
+      p('You have been given access to the admin console as <strong>{{roleLabel}}</strong>.'),
+      p('Choose a password to sign in. The link is valid for {{expiryHours}} hours.'),
+      button('{{inviteUrl}}', 'Choose a password'),
+      muted('If you were not expecting this, you can ignore it: nothing happens until a password is set.'),
+    ].join('\n'),
+  },
+
   'account.activated': {
     name: 'Account activated',
     category: 'transactional',

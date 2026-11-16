@@ -48,13 +48,20 @@ const HISTORY_LIMIT = 100;
  * @param {number} [params.lockTtlMs]  must exceed the job's worst-case runtime
  * @param {string} params.description
  */
-export function registerJob({ name, schedule, handler, lockTtlMs = 10 * 60_000, description }) {
+export function registerJob({
+  name,
+  schedule,
+  handler,
+  lockTtlMs = 10 * 60_000,
+  description,
+  supportsDryRun = false,
+}) {
   if (!cron.validate(schedule)) {
     throw new Error(`Job "${name}" has an invalid cron expression: ${schedule}`);
   }
   if (jobs.has(name)) throw new Error(`Job "${name}" is already registered`);
 
-  jobs.set(name, { schedule, handler, lockTtlMs, description });
+  jobs.set(name, { schedule, handler, lockTtlMs, description, supportsDryRun });
 }
 
 /**
@@ -94,10 +101,22 @@ async function releaseLock(name, token) {
   });
 }
 
-/** Run one job now, respecting the lock. Also the manual-trigger path. */
-export async function runJob(name, { force = false } = {}) {
+/**
+ * Run one job now, respecting the lock. Also the manual-trigger path.
+ *
+ * `dryRun` asks the job to report what it would do and change nothing
+ * (Phase 36). The admin endpoint always validated a `dryRun` flag that
+ * defaulted to true, and never passed it on — so "run" ran for real, billing
+ * jobs included. Now it reaches every job that supports it, and a job that
+ * does not is refused a dry run rather than quietly run for real.
+ */
+export async function runJob(name, { force = false, dryRun = false } = {}) {
   const job = jobs.get(name);
   if (!job) throw new Error(`Unknown job: ${name}`);
+
+  if (dryRun && !job.supportsDryRun) {
+    return { job: name, skipped: true, reason: 'dry_run_not_supported', dryRun: true };
+  }
 
   const token = force ? 'forced' : await acquireLock(name, job.lockTtlMs);
 
@@ -109,16 +128,21 @@ export async function runJob(name, { force = false } = {}) {
   const startedAt = Date.now();
 
   try {
-    const result = await job.handler();
+    const result = await job.handler(dryRun ? { dryRun: true } : {});
     const entry = {
       job: name,
       status: 'ok',
+      dryRun,
       durationMs: Date.now() - startedAt,
       result,
       ranAt: new Date().toISOString(),
     };
 
     record(entry);
+    if (dryRun) {
+      log.info({ job: name, result }, 'Scheduled job dry run finished');
+      return entry;
+    }
     countRun(name, 'ok');
     // Alert on this going stale, not only on failure: a job that silently
     // stopped running (scheduler off, lock stuck) never fails.
@@ -169,6 +193,7 @@ export function listJobs() {
     name,
     schedule: job.schedule,
     description: job.description,
+    supportsDryRun: job.supportsDryRun,
     lastRun: history.find((h) => h.job === name) ?? null,
   }));
 }

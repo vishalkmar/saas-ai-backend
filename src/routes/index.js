@@ -8,6 +8,8 @@ import adminNotificationRoutes from './admin/notifications.routes.js';
 import adminPlanRoutes from './admin/plans.routes.js';
 import adminRevenueRoutes from './admin/revenue.routes.js';
 import adminSubscriptionRoutes from './admin/subscriptions.routes.js';
+import adminConsoleRoutes from './admin/console.routes.js';
+import adminTodayRoutes from './admin/today.routes.js';
 import adminTicketRoutes from './admin/tickets.routes.js';
 import adminUsageRoutes from './admin/usage.routes.js';
 import adminTenantRoutes from './admin/tenants.routes.js';
@@ -135,6 +137,10 @@ router.use('/reports', reportRoutes);
 // (§6 "Support"), the queue under /admin.
 router.use('/tickets', ticketRoutes);
 router.use('/admin/tickets', adminTicketRoutes);
+
+// Phase 36: staff, the audit log and the system overview (Super Admin).
+router.use('/admin/console', adminConsoleRoutes);
+router.use('/admin/today', adminTodayRoutes);
 
 /*
  * Phase 26 — the frozen public API, mounted last and at the root.

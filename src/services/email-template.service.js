@@ -268,6 +268,7 @@ export function sampleData(key) {
     usageUrl: 'https://app.example.com/app/usage',
     payUrl: 'https://app.example.com/app/invoices?invoice=INV-2026-0042',
     inviteUrl: 'https://app.example.com/invite/sample-token',
+    roleLabel: 'Support agent',
     resetUrl: 'https://app.example.com/reset/sample-token',
     signUrl: 'https://app.example.com/contracts/sample-token',
     contractUrl: 'https://app.example.com/contracts/CTR-2026-0007',
