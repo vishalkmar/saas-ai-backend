@@ -35,42 +35,44 @@ const log = createLogger('tenant-overview');
 export async function getTenantOverview(tenantId, { days = 30, now = new Date() } = {}) {
   const since = new Date(now.getTime() - days * 86_400_000);
 
-  const [plan, subscription, agents, sources, team, conversations, messages] = await Promise.all([
-    resolvePlanForTenant(tenantId),
-    getLiveSubscription(tenantId, { required: false }),
-    runAsSystem('load agents for the overview', () =>
-      prisma.agent.findMany({
-        where: { tenantId, deletedAt: null },
-        select: {
-          id: true,
-          name: true,
-          slug: true,
-          status: true,
-          isDefault: true,
-          lastTrainedAt: true,
-        },
-        orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }],
-      }),
-    ),
-    runAsSystem('count data sources by status', () =>
-      prisma.dataSource.groupBy({
-        by: ['status'],
-        where: { tenantId, deletedAt: null },
-        _count: { _all: true },
-      }),
-    ),
-    runAsSystem('count the team', () => prisma.tenantUser.count({ where: { tenantId, deletedAt: null } })),
-    runAsSystem('count conversations', () =>
-      prisma.conversation.groupBy({
-        by: ['channel'],
-        where: { tenantId, startedAt: { gte: since } },
-        _count: { _all: true },
-      }),
-    ),
-    runAsSystem('count messages in the window', () =>
-      prisma.message.count({ where: { tenantId, createdAt: { gte: since } } }),
-    ),
-  ]);
+  const [plan, subscription, agents, sources, team, conversations, messages, setupSignals] =
+    await Promise.all([
+      resolvePlanForTenant(tenantId),
+      getLiveSubscription(tenantId, { required: false }),
+      runAsSystem('load agents for the overview', () =>
+        prisma.agent.findMany({
+          where: { tenantId, deletedAt: null },
+          select: {
+            id: true,
+            name: true,
+            slug: true,
+            status: true,
+            isDefault: true,
+            lastTrainedAt: true,
+          },
+          orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }],
+        }),
+      ),
+      runAsSystem('count data sources by status', () =>
+        prisma.dataSource.groupBy({
+          by: ['status'],
+          where: { tenantId, deletedAt: null },
+          _count: { _all: true },
+        }),
+      ),
+      runAsSystem('count the team', () => prisma.tenantUser.count({ where: { tenantId, deletedAt: null } })),
+      runAsSystem('count conversations', () =>
+        prisma.conversation.groupBy({
+          by: ['channel'],
+          where: { tenantId, startedAt: { gte: since } },
+          _count: { _all: true },
+        }),
+      ),
+      runAsSystem('count messages in the window', () =>
+        prisma.message.count({ where: { tenantId, createdAt: { gte: since } } }),
+      ),
+      loadSetupSignals(tenantId, now),
+    ]);
 
   const sourceCounts = Object.fromEntries(sources.map((r) => [r.status, r._count._all]));
   const totalSources = Object.values(sourceCounts).reduce((sum, n) => sum + n, 0);
@@ -142,6 +144,12 @@ export async function getTenantOverview(tenantId, { days = 30, now = new Date() 
       processing: totalSources - indexedSources - failedSources,
       byStatus: sourceCounts,
     },
+    setup: buildSetup({
+      indexedSources,
+      processingSources: totalSources - indexedSources - failedSources,
+      team,
+      ...setupSignals,
+    }),
     conversations: {
       total: conversations.reduce((sum, r) => sum + r._count._all, 0),
       byChannel: Object.fromEntries(conversations.map((r) => [r.channel, r._count._all])),
@@ -244,6 +252,72 @@ function buildQuotaUsage(quotas, usage) {
  */
 function escapeLike(value) {
   return value.replace(/[\\%_]/g, (char) => `\\${char}`);
+}
+
+/** Channels a customer's customers reach the agent through (not a knowledge source). */
+const CHANNEL_INTEGRATIONS = ['WEBSITE_WIDGET', 'WHATSAPP', 'EMAIL', 'VOICE', 'SLACK', 'CUSTOM_WEBHOOK'];
+
+/**
+ * What the setup checklist needs to know, counted rather than fetched
+ * (Phase 35, module 35.01). Not limited to the overview's window: having
+ * tested the agent once, ever, is what the step means.
+ */
+async function loadSetupSignals(tenantId, now) {
+  const [publishedPersonas, playgroundConversations, connectedChannels, liveKeys] = await runAsSystem(
+    'load setup checklist signals',
+    () =>
+      Promise.all([
+        prisma.systemPromptConfig.count({ where: { tenantId, isPublished: true } }),
+        prisma.conversation.count({ where: { tenantId, channel: 'PLAYGROUND' } }),
+        prisma.integration.count({
+          where: { tenantId, deletedAt: null, status: 'CONNECTED', type: { in: CHANNEL_INTEGRATIONS } },
+        }),
+        // A live or widget key that still works counts as connected: the API
+        // and the widget are channels too, configured on the keys page.
+        prisma.apiKey.count({
+          where: {
+            tenantId,
+            revokedAt: null,
+            type: { in: ['LIVE', 'PUBLIC_WIDGET'] },
+            OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+          },
+        }),
+      ]),
+  );
+  return { publishedPersonas, playgroundConversations, connectedChannels: connectedChannels + liveKeys };
+}
+
+/**
+ * The checklist a new workspace follows to go live (Phase 35, module 35.01).
+ *
+ * Decided here rather than on the screen, so "is this workspace set up?" has
+ * one answer wherever it is asked. The wording and links belong to the
+ * frontend; this says only which steps are done. `team` is optional — a
+ * workspace of one is a real workspace — so it never holds back `complete`.
+ */
+export function buildSetup({
+  indexedSources,
+  processingSources = 0,
+  publishedPersonas,
+  playgroundConversations,
+  connectedChannels,
+  team,
+}) {
+  const steps = [
+    { key: 'train', done: indexedSources > 0, inProgress: indexedSources === 0 && processingSources > 0 },
+    { key: 'persona', done: publishedPersonas > 0 },
+    { key: 'test', done: playgroundConversations > 0 },
+    { key: 'connect', done: connectedChannels > 0 },
+    { key: 'team', done: team > 1, optional: true },
+  ].map((step) => ({ inProgress: false, optional: false, ...step }));
+
+  const required = steps.filter((step) => !step.optional);
+  return {
+    steps,
+    completed: required.filter((step) => step.done).length,
+    total: required.length,
+    complete: required.every((step) => step.done),
+  };
 }
 
 export async function searchWorkspace(tenantId, query, { limit = 5 } = {}) {

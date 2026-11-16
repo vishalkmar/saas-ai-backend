@@ -519,10 +519,10 @@ with: every screen reviewed, and developer documentation in every mainstream lan
 
 ## Phase 35 — Customer dashboard UX, page by page
 
-- [ ] 35.01 Onboarding checklist on the overview (train, persona, test, go live)
-- [ ] 35.02 Every page: one-line purpose, consistent header, empty state that says what to do next
-- [ ] 35.03 Inline help for every non-obvious setting
-- [ ] 35.04 Loading skeletons and error recovery on every page
+- [x] 35.01 Onboarding checklist on the overview (train, persona, test, go live)
+- [x] 35.02 Every page: one-line purpose, consistent header, empty state that says what to do next
+- [x] 35.03 Inline help for every non-obvious setting
+- [x] 35.04 Loading skeletons and error recovery on every page
 
 ## Phase 36 — Admin console UX, page by page
 

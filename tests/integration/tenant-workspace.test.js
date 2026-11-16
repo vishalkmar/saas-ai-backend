@@ -428,3 +428,68 @@ describe('search behaves at the edges', () => {
     expect(res.body.data.results).toEqual([]);
   });
 });
+
+describe('the setup checklist (Phase 35)', () => {
+  const stepsOf = async (client) => {
+    const res = await client.get('/v1/tenant/overview');
+    expect(res.status).toBe(200);
+    return res.body.data.setup;
+  };
+
+  it('ticks each step off as the workspace really does it', async () => {
+    const client = as(await login(owner.email));
+
+    const before = await stepsOf(client);
+    expect(before.steps.map((step) => step.key)).toEqual(['train', 'persona', 'test', 'connect', 'team']);
+    expect(before.steps.find((s) => s.key === 'team')).toMatchObject({ optional: true });
+    // The fixture's one document is still processing: in progress, not done.
+    expect(before.steps.find((s) => s.key === 'train')).toMatchObject({ done: false, inProgress: true });
+
+    const made = {};
+    await runAsSystem('do the setup', async () => {
+      await prisma.dataSource.updateMany({ where: { tenantId: tenant.id }, data: { status: 'INDEXED' } });
+      made.persona = await prisma.systemPromptConfig.create({
+        data: {
+          tenantId: tenant.id,
+          agentId: agent.id,
+          version: 99,
+          isPublished: true,
+          personaName: 'Nina',
+          systemPrompt: 'You are Nina.',
+        },
+      });
+      made.conversation = await prisma.conversation.create({
+        data: { tenantId: tenant.id, agentId: agent.id, channel: 'PLAYGROUND' },
+      });
+      made.integration = await prisma.integration.create({
+        data: { tenantId: tenant.id, type: 'WHATSAPP', name: 'WhatsApp', status: 'CONNECTED' },
+      });
+    });
+
+    try {
+      const after = await stepsOf(client);
+      const done = Object.fromEntries(after.steps.map((step) => [step.key, step.done]));
+      expect(done).toMatchObject({ train: true, persona: true, test: true, connect: true });
+      expect(after).toMatchObject({ completed: 4, total: 4, complete: true });
+    } finally {
+      await runAsSystem('undo the setup', async () => {
+        await prisma.integration.delete({ where: { id: made.integration.id } });
+        await prisma.conversation.delete({ where: { id: made.conversation.id } });
+        await prisma.systemPromptConfig.delete({ where: { id: made.persona.id } });
+        await prisma.dataSource.updateMany({ where: { tenantId: tenant.id }, data: { status: 'UPLOADED' } });
+      });
+    }
+  });
+
+  it('counts only this workspace', async () => {
+    // The other tenant is fully live; this one must not borrow its progress.
+    await runAsSystem('other tenant goes live', () =>
+      prisma.integration.create({
+        data: { tenantId: otherTenant.id, type: 'EMAIL', name: 'Email', status: 'CONNECTED' },
+      }),
+    );
+    const setup = await stepsOf(as(await login(owner.email)));
+    expect(setup.steps.find((s) => s.key === 'connect').done).toBe(false);
+    expect(setup.complete).toBe(false);
+  });
+});
