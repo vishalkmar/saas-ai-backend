@@ -217,9 +217,33 @@ export const EVENTS = {
     level: 'INFO',
     channels: ['IN_APP', 'EMAIL'],
     digestible: false,
-    description: 'A customer opened a ticket. Phase 31 fires it.',
+    description: 'A customer opened a ticket.',
     title: (p) => `New ticket: ${p.subject}`,
     body: (p) => `${p.tenantName} · ${p.priority}`,
+    link: (p) => `/admin/tickets/${p.ticketId}`,
+  },
+
+  'support.ticket_customer_replied': {
+    scope: 'ADMIN',
+    level: 'INFO',
+    channels: ['IN_APP'],
+    digestible: false,
+    description: 'A customer replied on a ticket — or reopened a resolved one.',
+    title: (p) => `${p.reopened ? 'Reopened' : 'Reply'}: ${p.subject}`,
+    body: (p) =>
+      `${p.ticketNumber}${p.reopened ? ' was reopened by the customer' : ' has a new customer reply'}`,
+    link: (p) => `/admin/tickets/${p.ticketId}`,
+  },
+
+  'support.sla_breached': {
+    scope: 'ADMIN',
+    level: 'CRITICAL',
+    channels: ['IN_APP'],
+    digestible: false,
+    description: 'A ticket passed its first-response or resolution deadline. Once per ticket per clock.',
+    title: (p) => `SLA breached: ${p.ticketNumber}`,
+    body: (p) =>
+      `${p.tenantName} · ${p.priority} · ${p.phase === 'first_response' ? 'no first response' : 'not resolved'} in time`,
     link: (p) => `/admin/tickets/${p.ticketId}`,
   },
 
@@ -228,7 +252,7 @@ export const EVENTS = {
     level: 'INFO',
     channels: ['IN_APP', 'EMAIL'],
     digestible: false,
-    description: 'Support replied on a ticket. Phase 31 fires it.',
+    description: 'Support replied on a ticket.',
     title: (p) => `Re: ${p.subject}`,
     body: (p) => `${p.authorName} replied`,
     link: (p) => `/app/support/${p.ticketId}`,

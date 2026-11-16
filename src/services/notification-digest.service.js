@@ -36,6 +36,9 @@ const log = createLogger('notification-digest');
  * @param {Date} [options.now]
  * @param {boolean} [options.dryRun]
  */
+/** See the `createdAt` filter below. */
+const CLOCK_SKEW_TOLERANCE_MS = 60_000;
+
 export async function runNotificationDigest({ minItems = 1, now = new Date(), dryRun = false } = {}) {
   const pending = await runAsSystem('find notifications awaiting a digest', () =>
     prisma.notification.findMany({
@@ -44,7 +47,17 @@ export async function runNotificationDigest({ minItems = 1, now = new Date(), dr
         // Already read means already seen. Emailing it would be telling
         // somebody about something they dealt with an hour ago.
         readAt: null,
-        createdAt: { lte: now },
+        /*
+         * `createdAt` is stamped by the database's clock, `now` by this
+         * process's. They differ — by ~5 ms against the local container, by
+         * more against a managed database — and a notification created just
+         * before the run could land "after" it and wait a whole digest
+         * cycle. That was the intermittent failure in notifications.test.js
+         * for several phases. A minute of tolerance absorbs any sane skew;
+         * including something created during the run is harmless, because
+         * the idempotency key below is per last item.
+         */
+        createdAt: { lte: new Date(now.getTime() + CLOCK_SKEW_TOLERANCE_MS) },
       },
       orderBy: { createdAt: 'asc' },
       take: 5000,

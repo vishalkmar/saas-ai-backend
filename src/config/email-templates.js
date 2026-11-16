@@ -403,11 +403,24 @@ export const EMAIL_TEMPLATES = {
   },
 
   // ---------------------------------------------------------------- support
+  'support.ticket_raised_internal': {
+    name: 'New support ticket — internal',
+    category: 'transactional',
+    subject: '[{{priority}}] {{ticketNumber}}: {{ticketSubject}}',
+    description: 'Tells the support team a customer raised a ticket. Internal, not to a customer.',
+    body: [
+      h1('New support ticket'),
+      p('<strong>{{tenantName}}</strong> raised {{ticketNumber}} at {{priority}} priority.'),
+      `<blockquote style="margin:0 0 16px;padding:12px 16px;border-left:3px solid #d8dbe2;color:#4b5563">{{message}}</blockquote>`,
+      button('{{ticketUrl}}', 'Open the ticket'),
+    ].join('\n'),
+  },
+
   'support.ticket_update': {
     name: 'Support ticket updated',
     category: 'transactional',
     subject: 'Re: {{ticketSubject}} ({{ticketNumber}})',
-    description: 'Sent when support replies on a ticket. Phase 31 fires it.',
+    description: 'Sent when support replies publicly on a ticket. Internal notes never send it.',
     body: [
       h1('{{ticketSubject}}'),
       p('{{authorName}} replied to your ticket:'),

@@ -63,6 +63,7 @@ function idFor(path, param) {
     'ingestion-jobs': A.jobId,
     webhooks: A.webhookId,
     reports: A.reportId,
+    tickets: A.ticketId,
   }[segment];
 }
 
@@ -78,6 +79,7 @@ const BODIES = {
   'PATCH /v1/tenant/data-sources/:id/transcript': { text: 'Replaced by another tenant.' },
   'POST /v1/tenant/email/drafts/:id/send': {},
   'PATCH /v1/webhooks/:id': { isActive: false },
+  'POST /v1/tickets/:id/reply': { body: 'Written by another tenant.' },
 };
 
 /** Raw-body routes. */
@@ -104,6 +106,7 @@ async function snapshot() {
     session: await prisma.session.findUnique({ where: { id: A.sessionId } }),
     invoice: await prisma.invoice.findUnique({ where: { id: A.invoiceId } }),
     job: await prisma.ingestionJob.findUnique({ where: { id: A.jobId } }),
+    ticket: await prisma.supportTicket.findUnique({ where: { id: A.ticketId }, include: { messages: true } }),
   }));
 }
 
@@ -260,6 +263,17 @@ beforeAll(async () => {
           format: 'PDF',
           status: 'COMPLETED',
           fileKey: 'reports/a.pdf',
+        },
+      })
+    ).id;
+
+    A.ticketId = (
+      await prisma.supportTicket.create({
+        data: {
+          tenantId: A.tenantId,
+          number: `ISO-T-${suffix}`,
+          subject: 'A private ticket',
+          description: 'Only A should see this.',
         },
       })
     ).id;

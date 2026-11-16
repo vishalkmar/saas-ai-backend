@@ -226,6 +226,7 @@ async function fanOutEmail(event, definition, payload, tenantId) {
  */
 const EVENT_EMAIL_TEMPLATE = {
   'lead.submitted': 'lead.new_internal',
+  'support.ticket_raised': 'support.ticket_raised_internal',
   'support.ticket_updated': 'support.ticket_update',
   'usage.quota_warning': 'usage.quota_warning',
 };

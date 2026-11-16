@@ -93,10 +93,11 @@ password.
 
 ### Usage and support
 
-| Template key            | Fired by              |   Category    | To              |
-| ----------------------- | --------------------- | :-----------: | --------------- |
-| `usage.quota_warning`   | Phase 29 will fire it | **lifecycle** | Billing contact |
-| `support.ticket_update` | Phase 31 will fire it | transactional | Ticket reporter |
+| Template key                     | Fired by                              |   Category    | To                |
+| -------------------------------- | ------------------------------------- | :-----------: | ----------------- |
+| `usage.quota_warning`            | `usage:rollup` quota check (Phase 29) | **lifecycle** | Workspace members |
+| `support.ticket_update`          | a public staff reply (Phase 31)       | transactional | Workspace members |
+| `support.ticket_raised_internal` | a ticket raised (Phase 31)            | transactional | Staff             |
 
 ### Notifications
 
@@ -107,11 +108,9 @@ password.
 The digest only ever contains items the recipient has **not already read** — see
 `docs/events.md` for which events are batched rather than sent immediately.
 
-Four templates above are **defined but not yet fired** — `account.activated`,
-`lead.acknowledged`, `usage.quota_warning` and `support.ticket_update`. They
-exist so the copy can be written and reviewed before the phase that triggers
-them lands, and so the template manager shows the full picture rather than
-growing entries a release at a time.
+Two templates above are **defined but not yet fired** — `account.activated`
+and `lead.acknowledged`. They exist so the copy can be written and reviewed
+before anything triggers them.
 
 ---
 

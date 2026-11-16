@@ -470,15 +470,15 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done · `[!]` blocked (r
 
 ## Phase 31 — Support Ticket System
 
-- [ ] 31.01 SupportTicket CRUD API
-- [ ] 31.02 Ticket threading (tenant + agent replies)
-- [ ] 31.03 SLA timer logic per priority
-- [ ] 31.04 Admin Support Tickets queue screen
-- [ ] 31.05 Tenant 'raise a ticket' + history screen
-- [ ] 31.06 'Ticket raised' / 'Ticket Update' notifications + emails
-- [ ] 31.07 Internal ticket assignment/ownership
-- [ ] 31.08 Tests for ticket lifecycle
-- [ ] 31.09 `docs/support-sla.md`
+- [x] 31.01 SupportTicket CRUD API — `/v1/tickets` (spec §6 paths)
+- [x] 31.02 Ticket threading (tenant + agent replies) — plus internal notes, never sent to tenants
+- [x] 31.03 SLA timer logic per priority — two clocks, pause while waiting on the customer, `support:sla` job
+- [x] 31.04 Admin Support Tickets queue screen — `TicketQueue.jsx`, `TicketDetail.jsx`
+- [x] 31.05 Tenant 'raise a ticket' + history screen — `SupportPage.jsx`, `TicketPage.jsx`
+- [x] 31.06 'Ticket raised' / 'Ticket Update' notifications + emails — plus customer-replied and SLA-breached
+- [x] 31.07 Internal ticket assignment/ownership — support agents and super admins, audited
+- [x] 31.08 Tests for ticket lifecycle
+- [x] 31.09 `docs/support-sla.md`
 
 ## Phase 32 — QA, Load Testing, Deployment & Launch Readiness
 

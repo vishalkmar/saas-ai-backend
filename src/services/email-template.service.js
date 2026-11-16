@@ -279,6 +279,7 @@ export function sampleData(key) {
     ticketNumber: 'TCK-1042',
     ticketSubject: 'Widget not loading on our checkout page',
     ticketStatus: 'In progress',
+    priority: 'HIGH',
     authorName: 'Support',
     message: 'We have deployed a fix — could you confirm it is working for you now?',
     expiryHours: 48,

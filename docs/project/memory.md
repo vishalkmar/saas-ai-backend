@@ -261,10 +261,12 @@ Nothing above blocks Phase 3.
 - **Phase 30 — Security hardening & compliance:** ✅ code complete (2026-11-16), with 30.01
   (Cloudflare) blocked on an account and 30.11/30.12 partly operational. See `phase-30-security.md`
   and `docs/security.md` §12 for the pre-launch checklist.
-- **Phase 31 — Support ticket system:** ⬜ next.
-- Test suite (2026-11-16): **1,401 backend + 239 frontend**, all green. Two known timing flakes under
-  full-suite load: the digest test in `notifications.test.js` and the search-latency test in
-  `retrieval.test.js` (both pass alone, both pre-date Phases 28–29). Frontend builds.
+- **Phase 31 — Support ticket system:** ✅ complete (2026-11-16). See `phase-31-support.md` and
+  `docs/support-sla.md`.
+- **Phase 32 — QA, load testing, deployment & launch readiness:** ⬜ next — the last phase.
+- Test suite (2026-11-16): **1,424 backend + 247 frontend**, all green. The digest flake in
+  `notifications.test.js` was fixed in Phase 31 (DB/app clock skew). The search-latency test in
+  `retrieval.test.js` can still fail under full-suite load and passes alone. Frontend builds.
 - ⚠️ **The configured LLM chain is dead** (found 2026-11-15): all four `LLM_n_MODEL` values in
   `backend/.env` are retired (410) or not available to the account (404). Chat, RAG, voice and
   reports all fail until it is replaced — see open question 5.
@@ -763,4 +765,9 @@ client. Upgrade package by package and read the lockfile diff.
 **New routes are covered automatically or not at all.** Validation coverage and the HTTP isolation
 sweep read the live router (`tests/helpers/route-table.js`); a route added without a schema, or with
 an id the sweep cannot fill, fails the build.
+
+**Never compare a database timestamp with the app's clock without slack** (Phase 31). Rows stamped
+by Postgres `now()` and a filter built from `new Date()` disagree by the skew between two machines —
+5 ms against the local container, more against a managed database. That was the notifications
+digest flake for several phases. Either stamp the time in the app, or allow tolerance.
 

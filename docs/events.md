@@ -52,39 +52,39 @@ internal commentary in front of a customer.
 
 ## 3. The catalog
 
-| Event                       | Scope  |  Level   | Channels               | Digest |
-| --------------------------- | :----: | :------: | ---------------------- | :----: |
-| `lead.submitted`            | ADMIN  |   INFO   | in-app, email          |   —    |
-| `contract.sent`             | ADMIN  |   INFO   | in-app                 |   ✅   |
-| `contract.signed`           | ADMIN  | SUCCESS  | in-app, email          |   —    |
-| `tenant.activated`          |  BOTH  | SUCCESS  | in-app, webhook        |   —    |
-| `tenant.suspended`          |  BOTH  | CRITICAL | in-app, webhook        |   —    |
-| `billing.payment_succeeded` |  BOTH  | SUCCESS  | in-app, webhook        |   ✅   |
-| `billing.payment_failed`    |  BOTH  | WARNING  | in-app, webhook        |   —    |
-| `billing.invoice_overdue`   |  BOTH  | WARNING  | in-app                 |   ✅   |
-| `subscription.plan_changed` |  BOTH  |   INFO   | in-app, webhook        |   ✅   |
-| `subscription.expiring`     |  BOTH  | WARNING  | in-app                 |   ✅   |
-| `subscription.cancelled`    | ADMIN  | WARNING  | in-app, email          |   —    |
-| `usage.quota_warning`       | TENANT | WARNING  | in-app, webhook        |   —    |
-| `usage.quota_exceeded`      |  BOTH  | CRITICAL | in-app, webhook        |   —    |
-| `usage.margin_low`          | ADMIN  | WARNING  | in-app                 |   —    |
-| `support.ticket_raised`     | ADMIN  |   INFO   | in-app, email          |   —    |
-| `support.ticket_updated`    | TENANT |   INFO   | in-app, email          |   —    |
-| `agent.training_completed`  | TENANT | SUCCESS  | in-app, webhook        |   ✅   |
-| `agent.training_failed`     | TENANT | CRITICAL | in-app, email, webhook |   —    |
-| `voice.transfer_requested`  | TENANT | CRITICAL | in-app, email, webhook |   —    |
-| `report.completed`          | TENANT | SUCCESS  | in-app, webhook        |   ✅   |
-| `report.failed`             | TENANT | WARNING  | in-app                 |   —    |
+| Event                             | Scope  |  Level   | Channels               | Digest |
+| --------------------------------- | :----: | :------: | ---------------------- | :----: |
+| `lead.submitted`                  | ADMIN  |   INFO   | in-app, email          |   —    |
+| `contract.sent`                   | ADMIN  |   INFO   | in-app                 |   ✅   |
+| `contract.signed`                 | ADMIN  | SUCCESS  | in-app, email          |   —    |
+| `tenant.activated`                |  BOTH  | SUCCESS  | in-app, webhook        |   —    |
+| `tenant.suspended`                |  BOTH  | CRITICAL | in-app, webhook        |   —    |
+| `billing.payment_succeeded`       |  BOTH  | SUCCESS  | in-app, webhook        |   ✅   |
+| `billing.payment_failed`          |  BOTH  | WARNING  | in-app, webhook        |   —    |
+| `billing.invoice_overdue`         |  BOTH  | WARNING  | in-app                 |   ✅   |
+| `subscription.plan_changed`       |  BOTH  |   INFO   | in-app, webhook        |   ✅   |
+| `subscription.expiring`           |  BOTH  | WARNING  | in-app                 |   ✅   |
+| `subscription.cancelled`          | ADMIN  | WARNING  | in-app, email          |   —    |
+| `usage.quota_warning`             | TENANT | WARNING  | in-app, webhook        |   —    |
+| `usage.quota_exceeded`            |  BOTH  | CRITICAL | in-app, webhook        |   —    |
+| `usage.margin_low`                | ADMIN  | WARNING  | in-app                 |   —    |
+| `support.ticket_raised`           | ADMIN  |   INFO   | in-app, email          |   —    |
+| `support.ticket_updated`          | TENANT |   INFO   | in-app, email          |   —    |
+| `support.ticket_customer_replied` | ADMIN  |   INFO   | in-app                 |   —    |
+| `support.sla_breached`            | ADMIN  | CRITICAL | in-app                 |   —    |
+| `agent.training_completed`        | TENANT | SUCCESS  | in-app, webhook        |   ✅   |
+| `agent.training_failed`           | TENANT | CRITICAL | in-app, email, webhook |   —    |
+| `voice.transfer_requested`        | TENANT | CRITICAL | in-app, email, webhook |   —    |
+| `report.completed`                | TENANT | SUCCESS  | in-app, webhook        |   ✅   |
+| `report.failed`                   | TENANT | WARNING  | in-app                 |   —    |
 
 `voice.transfer_requested` is the one event here where a delay costs something
-irrecoverable: a caller is on the line *now*, and by the time a digest goes out
+irrecoverable: a caller is on the line _now_, and by the time a digest goes out
 they have hung up. That is why it is CRITICAL, emailed, and not digestible.
 
-Four events are **defined but not yet emitted**: `usage.quota_warning`,
-`usage.quota_exceeded` (Phase 29), `support.ticket_raised`,
-`support.ticket_updated` (Phase 31), `agent.training_completed` and
-`agent.training_failed` (Phase 13). They are catalogued now so the routing can
-be configured and reviewed before the phase that fires them lands.
+Every event above is emitted. Support events (Phase 31): a ticket raised goes to
+staff in-app and by email; a **public** staff reply goes to the customer — an
+internal note sends nothing; a breach is announced once per ticket per clock.
 
 ---
 

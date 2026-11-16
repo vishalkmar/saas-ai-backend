@@ -25,6 +25,7 @@ import {
 } from '../services/subscription.service.js';
 import { runRetentionSweep } from '../services/tenant-provisioning.service.js';
 import { expireReports, runReportSweep } from '../services/report.service.js';
+import { runSupportSweep } from '../services/support.service.js';
 import { getPlatformUsage } from '../services/usage-monitor.service.js';
 import { runMarginChecks, runQuotaChecks, runUsageRollup } from '../services/usage-rollup.service.js';
 
@@ -251,6 +252,20 @@ export function registerAllJobs() {
     schedule: '20 * * * *',
     description: 'Queue websites whose scheduled re-crawl is due',
     handler: () => runCrawlRefresh({}),
+  });
+
+  // --- support (Phase 31) ----------------------------------------------------
+
+  registerJob({
+    name: 'support:sla',
+    /*
+     * Every five minutes. The shortest promise is a one-hour first response on
+     * an URGENT priority-support ticket; an hourly check would announce that
+     * breach up to an hour late.
+     */
+    schedule: '*/5 * * * *',
+    description: 'Announce SLA breaches and close resolved tickets nobody reopened',
+    handler: () => runSupportSweep({}),
   });
 
   // --- usage & cost (Phase 29) -----------------------------------------------

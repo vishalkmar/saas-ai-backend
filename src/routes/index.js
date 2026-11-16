@@ -8,6 +8,7 @@ import adminNotificationRoutes from './admin/notifications.routes.js';
 import adminPlanRoutes from './admin/plans.routes.js';
 import adminRevenueRoutes from './admin/revenue.routes.js';
 import adminSubscriptionRoutes from './admin/subscriptions.routes.js';
+import adminTicketRoutes from './admin/tickets.routes.js';
 import adminUsageRoutes from './admin/usage.routes.js';
 import adminTenantRoutes from './admin/tenants.routes.js';
 import apiKeyRoutes from './api-keys.routes.js';
@@ -28,6 +29,7 @@ import publicApiRoutes from './public-api.routes.js';
 import reportRoutes from './reports.routes.js';
 import widgetPublicRoutes from './widget.public.routes.js';
 import tenantRoutes from './tenant.routes.js';
+import ticketRoutes from './tickets.routes.js';
 
 /**
  * The v1 route table.
@@ -128,6 +130,11 @@ router.use('/admin/emails', adminEmailRoutes);
 // Dashboard users only: a report is a file of the customer's data, generated
 // in the background, and not part of the frozen public API.
 router.use('/reports', reportRoutes);
+
+// Phase 31 — support tickets: the customer's side at the path the spec names
+// (§6 "Support"), the queue under /admin.
+router.use('/tickets', ticketRoutes);
+router.use('/admin/tickets', adminTicketRoutes);
 
 /*
  * Phase 26 — the frozen public API, mounted last and at the root.

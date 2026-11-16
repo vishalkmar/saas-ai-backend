@@ -1722,22 +1722,32 @@ model EmailLog {
 // =============================================================================
 
 model SupportTicket {
-  id              String         @id @default(uuid()) @db.Uuid
-  number          String         @unique
-  tenantId        String         @map("tenant_id") @db.Uuid
-  raisedByUserId  String?        @map("raised_by_user_id") @db.Uuid
-  assignedToId    String?        @map("assigned_to_id") @db.Uuid
-  subject         String
-  description     String
-  category        String?
-  priority        TicketPriority @default(NORMAL)
-  status          TicketStatus   @default(OPEN)
-  slaDueAt        DateTime?      @map("sla_due_at")
-  firstResponseAt DateTime?      @map("first_response_at")
-  resolvedAt      DateTime?      @map("resolved_at")
-  closedAt        DateTime?      @map("closed_at")
-  createdAt       DateTime       @default(now()) @map("created_at")
-  updatedAt       DateTime       @updatedAt @map("updated_at")
+  id                 String         @id @default(uuid()) @db.Uuid
+  number             String         @unique
+  tenantId           String         @map("tenant_id") @db.Uuid
+  raisedByUserId     String?        @map("raised_by_user_id") @db.Uuid
+  assignedToId       String?        @map("assigned_to_id") @db.Uuid
+  subject            String
+  description        String
+  category           String?
+  priority           TicketPriority @default(NORMAL)
+  status             TicketStatus   @default(OPEN)
+  slaDueAt           DateTime?      @map("sla_due_at")
+  /// Phase 31. The two SLA clocks, kept apart: `slaDueAt` is whichever is
+  /// running now (the queue sorts on it), these are the deadlines themselves.
+  firstResponseDueAt DateTime?      @map("first_response_due_at")
+  resolutionDueAt    DateTime?      @map("resolution_due_at")
+  /// Set while the ticket waits on the customer; the resolution clock does
+  /// not run, and is pushed back by the pause when the customer replies.
+  slaPausedAt        DateTime?      @map("sla_paused_at")
+  /// `standard` or `priority`, from the plan when the ticket was raised — a
+  /// plan change does not rewrite a promise already made.
+  slaTier            String         @default("standard") @map("sla_tier")
+  firstResponseAt    DateTime?      @map("first_response_at")
+  resolvedAt         DateTime?      @map("resolved_at")
+  closedAt           DateTime?      @map("closed_at")
+  createdAt          DateTime       @default(now()) @map("created_at")
+  updatedAt          DateTime       @updatedAt @map("updated_at")
 
   tenant     Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   raisedBy   TenantUser?            @relation("TicketRaiser", fields: [raisedByUserId], references: [id], onDelete: SetNull)
@@ -1747,6 +1757,7 @@ model SupportTicket {
   @@index([tenantId, status])
   @@index([status, priority])
   @@index([slaDueAt])
+  @@index([assignedToId, status])
   @@map("support_tickets")
 }
 
