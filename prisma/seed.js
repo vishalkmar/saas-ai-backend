@@ -43,80 +43,9 @@ const rupees = (amount) => Math.round(amount * 100);
 // Permissions & roles
 // -----------------------------------------------------------------------------
 
-const PERMISSIONS = [
-  ['leads.read', 'sales'],
-  ['leads.write', 'sales'],
-  ['contracts.read', 'sales'],
-  ['contracts.write', 'sales'],
-  ['tenants.read', 'customers'],
-  ['tenants.activate', 'customers'],
-  ['tenants.suspend', 'customers'],
-  ['plans.read', 'billing'],
-  ['plans.write', 'billing'],
-  ['invoices.read', 'billing'],
-  ['refunds.write', 'billing'],
-  ['revenue.read', 'billing'],
-  ['tickets.read', 'support'],
-  ['tickets.write', 'support'],
-  ['staff.manage', 'platform'],
-  ['settings.manage', 'platform'],
-  ['audit.read', 'platform'],
-  ['agents.read', 'tenant'],
-  ['agents.write', 'tenant'],
-  ['training.write', 'tenant'],
-  ['integrations.write', 'tenant'],
-  ['apikeys.manage', 'tenant'],
-  ['billing.manage', 'tenant'],
-  ['team.manage', 'tenant'],
-];
-
-const ROLES = [
-  { key: 'super_admin', name: 'Super Admin', side: 'ADMIN', permissions: '*' },
-  {
-    key: 'finance_admin',
-    name: 'Finance Admin',
-    side: 'ADMIN',
-    permissions: ['invoices.read', 'refunds.write', 'revenue.read', 'plans.read', 'tenants.read'],
-  },
-  {
-    key: 'support_agent',
-    name: 'Support Agent',
-    side: 'ADMIN',
-    permissions: ['tickets.read', 'tickets.write', 'tenants.read'],
-  },
-  {
-    key: 'sales',
-    name: 'Sales',
-    side: 'ADMIN',
-    permissions: ['leads.read', 'leads.write', 'contracts.read', 'contracts.write', 'plans.read'],
-  },
-  {
-    key: 'tenant_owner',
-    name: 'Tenant Owner',
-    side: 'TENANT',
-    permissions: [
-      'agents.read',
-      'agents.write',
-      'training.write',
-      'integrations.write',
-      'apikeys.manage',
-      'billing.manage',
-      'team.manage',
-    ],
-  },
-  {
-    key: 'tenant_editor',
-    name: 'Tenant Editor',
-    side: 'TENANT',
-    permissions: ['agents.read', 'agents.write', 'training.write'],
-  },
-  {
-    key: 'tenant_developer',
-    name: 'Tenant Developer',
-    side: 'TENANT',
-    permissions: ['agents.read', 'integrations.write', 'apikeys.manage'],
-  },
-];
+// Permissions and the built-in roles come from src/config/admin-access.js and
+// src/config/tenant-access.js (Phase 40.5), synced by the catalogue sync that
+// also runs at every boot.
 
 // -----------------------------------------------------------------------------
 // Plans — the feature-flag keys here must match docs/feature-flags.md
@@ -238,37 +167,11 @@ const PLANS = [
 // -----------------------------------------------------------------------------
 
 async function seedPermissionsAndRoles() {
-  for (const [key, group] of PERMISSIONS) {
-    await prisma.permission.upsert({
-      where: { key },
-      update: { group },
-      create: { key, group },
-    });
-  }
-
-  const allPermissions = await prisma.permission.findMany();
-  const byKey = new Map(allPermissions.map((p) => [p.key, p]));
-
-  for (const role of ROLES) {
-    const record = await prisma.role.upsert({
-      where: { side_key: { side: role.side, key: role.key } },
-      update: { name: role.name },
-      create: { key: role.key, name: role.name, side: role.side, isSystem: true },
-    });
-
-    const keys = role.permissions === '*' ? [...byKey.keys()] : role.permissions;
-    for (const permissionKey of keys) {
-      const permission = byKey.get(permissionKey);
-      if (!permission) continue;
-      await prisma.rolePermission.upsert({
-        where: { roleId_permissionId: { roleId: record.id, permissionId: permission.id } },
-        update: {},
-        create: { roleId: record.id, permissionId: permission.id },
-      });
-    }
-  }
-
-  console.log(`  ✓ ${PERMISSIONS.length} permissions, ${ROLES.length} roles`);
+  const { syncAdminCatalogue } = await import('../src/services/admin-access.service.js');
+  const { syncTenantCatalogue } = await import('../src/services/tenant-access.service.js');
+  await syncAdminCatalogue();
+  await syncTenantCatalogue();
+  console.log('  ✓ admin and workspace permission catalogues synced');
 }
 
 async function seedAdminStaff() {

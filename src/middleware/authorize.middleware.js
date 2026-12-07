@@ -1,7 +1,9 @@
-import { ForbiddenError, UnauthorizedError } from '../lib/errors.js';
+import { ForbiddenError, PasswordChangeRequiredError, UnauthorizedError } from '../lib/errors.js';
 import { createLogger } from '../lib/logger.js';
-import { prisma } from '../lib/prisma.js';
-import { runAsSystem } from '../lib/tenant-scope.js';
+import { isAdminPermission } from '../config/admin-access.js';
+import { isTenantPermission } from '../config/tenant-access.js';
+import { loadAdminAccess } from '../services/admin-access.service.js';
+import { loadTenantAccess } from '../services/tenant-access.service.js';
 import { hasScope } from '../services/api-key.service.js';
 
 const log = createLogger('authorize');
@@ -35,45 +37,74 @@ export function requireAdminRole(...roles) {
 }
 
 /**
- * Restrict to specific tenant roles.
- * @param {...('OWNER'|'EDITOR'|'DEVELOPER')} roles
+ * The signed-in workspace member's access, loaded once per request (Phase 40.5).
+ *
+ * Fresh from the database rather than from the token, as on the admin side:
+ * a member removed from the team, or given another role, is held to it on the
+ * next request. One who is no longer active is treated as signed out (401).
  */
-export function requireTenantRole(...roles) {
-  return (req, _res, next) => {
-    if (req.auth?.kind !== 'user' || req.auth.realm !== 'TENANT_USER') {
-      return next(new UnauthorizedError('Authentication is required.'));
-    }
-    if (req.auth.role === 'OWNER' || roles.includes(req.auth.role)) return next();
+export async function tenantAccessOf(req) {
+  if (req.auth?.kind !== 'user' || req.auth.realm !== 'TENANT_USER') {
+    throw new UnauthorizedError('Authentication is required.');
+  }
+  // Memoised: several guards on one route share one lookup.
+  req.tenantAccess ??= loadTenantAccess(req.auth.userId, req.auth.tenantId);
+  const access = await req.tenantAccess;
+  if (!access) throw new UnauthorizedError('Your account is no longer active in this workspace.');
+  return access;
+}
 
-    log.warn({ role: req.auth.role, path: req.originalUrl }, 'Tenant role check failed');
-    return next(new ForbiddenError('Your role does not allow this action.'));
-  };
+function assertKnownTenantPermissions(permissions) {
+  for (const key of permissions) {
+    if (!isTenantPermission(key)) throw new Error(`Unknown workspace permission "${key}"`);
+  }
+}
+
+function checkTenantPermissions(req, permissions) {
+  return tenantAccessOf(req).then((access) => {
+    const missing = permissions.filter((key) => !access.permissions.has(key));
+    if (missing.length === 0) return null;
+    log.warn({ missing, role: access.role, path: req.originalUrl }, 'Workspace permission check failed');
+    return new ForbiddenError('You do not have permission to do this.', { missing });
+  });
 }
 
 /**
- * Accept either a tenant user with one of `roles`, or an API key carrying
- * `scope`. Used by endpoints that serve both the dashboard and the public API.
+ * Allow a workspace member only if they hold **every** listed permission.
+ *
+ * Routes name permissions, never roles (see config/tenant-access.js). An
+ * unknown key fails at start-up, not at the first request to that route.
+ *
+ * @param {...string} permissions `resource:action` keys
+ */
+export function requireTenantPermission(...permissions) {
+  assertKnownTenantPermissions(permissions);
+  const guard = (req, _res, next) => {
+    checkTenantPermissions(req, permissions).then((error) => next(error ?? undefined), next);
+  };
+  // Read by tests/unit/tenant-access.test.js, which walks every route.
+  guard.tenantPermissions = permissions;
+  return guard;
+}
+
+/**
+ * Accept either a workspace member holding `permissions`, or an API key
+ * carrying `scope`. For endpoints that serve both the dashboard and the API.
  *
  * @param {string} scope
- * @param {...('OWNER'|'EDITOR'|'DEVELOPER')} roles
+ * @param {...string} permissions
  */
-export function requireTenantAccess(scope, ...roles) {
+export function requireTenantAccess(scope, ...permissions) {
+  assertKnownTenantPermissions(permissions);
   return (req, _res, next) => {
     if (!req.auth) return next(new UnauthorizedError('Authentication is required.'));
-
     if (req.auth.kind === 'api_key') {
       if (!hasScope(req.auth.apiKey, scope)) {
         return next(new ForbiddenError(`This API key does not have the "${scope}" scope.`));
       }
       return next();
     }
-
-    if (req.auth.realm !== 'TENANT_USER') {
-      return next(new UnauthorizedError('Authentication is required.'));
-    }
-    if (req.auth.role === 'OWNER' || roles.includes(req.auth.role)) return next();
-
-    return next(new ForbiddenError('Your role does not allow this action.'));
+    return checkTenantPermissions(req, permissions).then((error) => next(error ?? undefined), next);
   };
 }
 
@@ -109,47 +140,58 @@ export function blockDuringImpersonation(req, _res, next) {
 }
 
 /**
- * Fine-grained permission check against the `roles`/`permissions` tables, for
- * the custom roles layered on top of the built-in enum ones.
+ * The admin's access, loaded once per request (Phase 40.1).
  *
- * The built-in role short-circuits it: a Super Admin never needs a row in a
- * join table to do their job, and requiring one would make bootstrapping the
- * platform depend on seed data being exactly right.
- *
- * @param {string} permissionKey
+ * Fresh from the database rather than from the token, so a role change or a
+ * disabled account takes effect on the very next request. A staff member who
+ * is no longer active is treated as signed out (401), not as forbidden: their
+ * session is over, and the console should send them to the sign-in page.
  */
-export function requirePermission(permissionKey) {
+/**
+ * @param {import('express').Request} req
+ * @param {{ allowPasswordChange?: boolean }} [options]  `true` only where a
+ *   temporary password must not block the call (`/me`, so the console can
+ *   tell where to send them).
+ */
+export async function adminAccessOf(req, { allowPasswordChange = false } = {}) {
+  if (req.auth?.kind !== 'user' || req.auth.realm !== 'ADMIN_STAFF') {
+    throw new UnauthorizedError('Authentication is required.');
+  }
+  // The promise is memoised, so several guards on one route share one lookup.
+  req.adminAccess ??= loadAdminAccess(req.auth.userId);
+  const access = await req.adminAccess;
+  if (!access) throw new UnauthorizedError('Your account is no longer active.');
+  // Phase 40.3: a password somebody else chose opens nothing but the change form.
+  if (access.mustChangePassword && !allowPasswordChange) throw new PasswordChangeRequiredError();
+  return access;
+}
+
+/** Whether the signed-in admin holds a permission. Throws when nobody is signed in. */
+export async function adminCan(req, permission) {
+  return (await adminAccessOf(req)).permissions.has(permission);
+}
+
+/**
+ * Allow the request only if the admin holds **every** listed permission.
+ *
+ * Routes name permissions, never roles (see config/admin-access.js). An
+ * unknown key is a programming error and fails at start-up, not at the first
+ * request somebody makes to that route.
+ *
+ * @param {...string} permissions `resource:action` keys
+ */
+export function requireAdminPermission(...permissions) {
+  for (const key of permissions) {
+    if (!isAdminPermission(key)) throw new Error(`Unknown admin permission "${key}"`);
+  }
   return async (req, _res, next) => {
     try {
-      if (req.auth?.kind !== 'user') {
-        return next(new UnauthorizedError('Authentication is required.'));
-      }
-      if (req.auth.role === 'SUPER_ADMIN' || req.auth.role === 'OWNER') return next();
+      const access = await adminAccessOf(req);
+      const missing = permissions.filter((key) => !access.permissions.has(key));
+      if (missing.length === 0) return next();
 
-      const customRoleId = await runAsSystem('resolve custom role for permission check', async () => {
-        const user =
-          req.auth.realm === 'ADMIN_STAFF'
-            ? await prisma.adminStaff.findUnique({ where: { id: req.auth.userId } })
-            : await prisma.tenantUser.findUnique({ where: { id: req.auth.userId } });
-        return user?.customRoleId ?? null;
-      });
-
-      if (!customRoleId) {
-        return next(new ForbiddenError('Your role does not allow this action.'));
-      }
-
-      const granted = await runAsSystem('check permission grant', () =>
-        prisma.rolePermission.findFirst({
-          where: { roleId: customRoleId, permission: { key: permissionKey } },
-        }),
-      );
-
-      if (!granted) {
-        log.warn({ permissionKey, role: req.auth.role }, 'Permission check failed');
-        return next(new ForbiddenError('Your role does not allow this action.'));
-      }
-
-      return next();
+      log.warn({ missing, role: access.role, path: req.originalUrl }, 'Admin permission check failed');
+      return next(new ForbiddenError('You do not have permission to do this.', { missing }));
     } catch (error) {
       return next(error);
     }

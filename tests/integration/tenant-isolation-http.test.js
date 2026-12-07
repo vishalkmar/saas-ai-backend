@@ -55,6 +55,7 @@ function idFor(path, param) {
     'data-sources': A.dataSourceId,
     documents: A.dataSourceId,
     agents: A.agentId,
+    'ai-agents': A.agentId,
     integrations: A.integrationId,
     drafts: A.messageId,
     messages: A.messageId,
@@ -85,6 +86,8 @@ const BODIES = {
   'POST /v1/tenant/email/drafts/:id/send': {},
   'PATCH /v1/webhooks/:id': { isActive: false },
   'POST /v1/tickets/:id/reply': { body: 'Written by another tenant.' },
+  'PATCH /v1/ai-agents/:id': { name: 'Hijacked' },
+  'POST /v1/ai-agents/:id/keys': { type: 'LIVE' },
   'PATCH /v1/bots/:id': { name: 'Hijacked' },
   'PUT /v1/bots/:id/flow': {
     flow: { nodes: [{ id: 'start', type: 'start', position: { x: 0, y: 0 } }], edges: [] },

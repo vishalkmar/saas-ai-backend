@@ -4,6 +4,7 @@ import { asyncHandler } from '../../lib/async-handler.js';
 import { ForbiddenError } from '../../lib/errors.js';
 import { getJobHistory, listJobs, runJob } from '../../lib/scheduler.js';
 import { identify, requireAdmin } from '../../middleware/authenticate.middleware.js';
+import { requireAdminPermission as can } from '../../middleware/authorize.middleware.js';
 import { auditAction, jobName } from '../../middleware/audit.middleware.js';
 import { validate } from '../../middleware/validate.middleware.js';
 import {
@@ -14,7 +15,6 @@ import {
   runJobSchema,
   tenantIdParam,
 } from '../../schemas/subscription.schemas.js';
-import { assertFinanceRole } from '../../services/billing.service.js';
 import { getCreditBalance, grantCredit, listCreditEntries } from '../../services/credit.service.js';
 import {
   cancelSubscription,
@@ -30,7 +30,7 @@ const router = Router();
  *
  * Reading is open to any admin — Support needs to see why a customer is
  * complaining. Anything that moves money or ends service is Finance, through
- * the same `assertFinanceRole` guard the rest of billing uses.
+ * a Finance permission (config/admin-access.js).
  */
 router.use(identify, requireAdmin);
 
@@ -40,6 +40,7 @@ router.use(identify, requireAdmin);
 
 router.get(
   '/health',
+  can('subscriptions:read'),
   asyncHandler(async (req, res) => {
     res.json({ data: await getSubscriptionHealth({}) });
   }),
@@ -66,6 +67,7 @@ router.get(
  */
 router.get(
   '/jobs/list',
+  can('system:read'),
   asyncHandler(async (req, res) => {
     res.json({ data: { jobs: listJobs(), history: getJobHistory().slice(0, 25) } });
   }),
@@ -81,6 +83,7 @@ router.get(
  */
 router.post(
   '/jobs/:name/run',
+  can('system:run_jobs'),
   auditAction('job.run_manually', { entityType: 'Job', entityId: jobName }),
   validate({ params: jobNameParam, body: runJobSchema }),
   asyncHandler(async (req, res) => {
@@ -98,6 +101,7 @@ router.post(
 
 router.get(
   '/:tenantId',
+  can('subscriptions:read'),
   validate({ params: tenantIdParam }),
   asyncHandler(async (req, res) => {
     res.json({ data: await getSubscriptionDetail(req.params.tenantId) });
@@ -118,10 +122,9 @@ router.get(
  */
 router.post(
   '/:tenantId/cancel',
+  can('subscriptions:cancel'),
   validate({ params: tenantIdParam, body: adminCancelSubscriptionSchema }),
   asyncHandler(async (req, res) => {
-    assertFinanceRole(req.auth.role);
-
     const result = await cancelSubscription(req.params.tenantId, req.body);
 
     res.json({
@@ -137,9 +140,9 @@ router.post(
 
 router.post(
   '/:tenantId/resume',
+  can('subscriptions:cancel'),
   validate({ params: tenantIdParam, body: resumeSubscriptionSchema }),
   asyncHandler(async (req, res) => {
-    assertFinanceRole(req.auth.role);
     res.json({ data: await resumeSubscription(req.params.tenantId, req.body) });
   }),
 );
@@ -150,6 +153,7 @@ router.post(
 
 router.get(
   '/:tenantId/credits',
+  can('subscriptions:read'),
   validate({ params: tenantIdParam }),
   asyncHandler(async (req, res) => {
     const [balanceMinor, entries] = await Promise.all([
@@ -162,10 +166,9 @@ router.get(
 
 router.post(
   '/:tenantId/credits',
+  can('subscriptions:issue_credits'),
   validate({ params: tenantIdParam, body: grantCreditSchema }),
   asyncHandler(async (req, res) => {
-    assertFinanceRole(req.auth.role);
-
     const entry = await grantCredit({
       tenantId: req.params.tenantId,
       amountMinor: req.body.amountMinor,

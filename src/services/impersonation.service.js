@@ -1,8 +1,9 @@
-import { ForbiddenError, InvalidStateError, NotFoundError } from '../lib/errors.js';
+import { InvalidStateError, NotFoundError } from '../lib/errors.js';
 import { createLogger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
 import { recordAudit } from './audit.service.js';
+import { memberPermissionList } from './tenant-access.service.js';
 import { REALM, signAccessToken } from './token.service.js';
 
 const log = createLogger('impersonation');
@@ -90,7 +91,12 @@ export async function startImpersonation({ tenantId, admin, reason }) {
     accessToken,
     readOnly: true,
     tenant: { id: tenant.id, slug: tenant.slug, name: tenant.name },
-    viewingAs: { id: target.id, email: target.email, role: target.role },
+    viewingAs: {
+      id: target.id,
+      email: target.email,
+      role: target.role,
+      permissions: memberPermissionList(target),
+    },
   };
 }
 
@@ -114,14 +120,4 @@ export async function endImpersonation({ tenantId, admin }) {
 
   log.info({ adminId: admin.id, tenantId }, 'Admin ended impersonation');
   return { ended: true };
-}
-
-/**
- * Support staff may view; nobody else has a reason to.
- * @param {string} role
- */
-export function assertMayImpersonate(role) {
-  if (role !== 'SUPER_ADMIN' && role !== 'SUPPORT_AGENT') {
-    throw new ForbiddenError('Only Super Admins and Support Agents can view a customer workspace.');
-  }
 }

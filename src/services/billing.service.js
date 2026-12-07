@@ -1,5 +1,5 @@
 import { periodEndFor } from '../lib/billing-period.js';
-import { ForbiddenError, InvalidStateError, NotFoundError } from '../lib/errors.js';
+import { InvalidStateError, NotFoundError } from '../lib/errors.js';
 import { createLogger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
@@ -659,13 +659,6 @@ export async function runRecurringBilling({ now = new Date(), dryRun = false } =
 
   if (raised.length > 0) log.info({ count: raised.length }, 'Recurring invoices raised');
   return { raised: raised.length, invoices: raised, skippedInactive: due.length - billable.length };
-}
-
-/** Guard used by the route layer; kept here so the rule lives with the money. */
-export function assertFinanceRole(role) {
-  if (role !== 'FINANCE_ADMIN' && role !== 'SUPER_ADMIN') {
-    throw new ForbiddenError('Only Finance can move money.');
-  }
 }
 
 export { DUNNING_STEPS };

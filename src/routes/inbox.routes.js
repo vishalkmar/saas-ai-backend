@@ -5,6 +5,7 @@ import { Router } from 'express';
 import { asyncHandler } from '../lib/async-handler.js';
 import { prisma } from '../lib/prisma.js';
 import { identify, requireTenantUser } from '../middleware/authenticate.middleware.js';
+import { requireTenantPermission } from '../middleware/authorize.middleware.js';
 import { createLimiter } from '../middleware/rate-limit.middleware.js';
 import { noBody, validate } from '../middleware/validate.middleware.js';
 import {
@@ -71,6 +72,7 @@ async function actorOf(req) {
 
 router.get(
   '/counts',
+  requireTenantPermission('inbox:read'),
   asyncHandler(async (req, res) => {
     res.json({ data: await inboxCounts(req.auth.tenantId, req.auth.userId) });
   }),
@@ -78,6 +80,7 @@ router.get(
 
 router.get(
   '/assignees',
+  requireTenantPermission('inbox:read'),
   asyncHandler(async (req, res) => {
     res.json({ data: await assignees(req.auth.tenantId) });
   }),
@@ -85,6 +88,7 @@ router.get(
 
 router.get(
   '/conversations',
+  requireTenantPermission('inbox:read'),
   validate({ query: listInboxQuery }),
   asyncHandler(async (req, res) => {
     res.json({ data: await listInbox(req.auth.tenantId, req.auth.userId, req.query) });
@@ -93,6 +97,7 @@ router.get(
 
 router.get(
   '/conversations/:id',
+  requireTenantPermission('inbox:read'),
   validate({ params: conversationIdParam, query: threadQuery }),
   asyncHandler(async (req, res) => {
     res.json({ data: await getThread(req.auth.tenantId, req.params.id, req.query) });
@@ -101,6 +106,7 @@ router.get(
 
 router.post(
   '/conversations/:id/read',
+  requireTenantPermission('inbox:read'),
   validate({ params: conversationIdParam, body: noBody }),
   asyncHandler(async (req, res) => {
     await markRead(req.auth.tenantId, req.params.id);
@@ -110,6 +116,7 @@ router.post(
 
 router.patch(
   '/conversations/:id',
+  requireTenantPermission('inbox:update'),
   validate({ params: conversationIdParam, body: updateConversationSchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: await updateConversation(req.auth.tenantId, req.params.id, await actorOf(req), req.body) });
@@ -118,6 +125,7 @@ router.patch(
 
 router.patch(
   '/conversations/:id/contact',
+  requireTenantPermission('inbox:update'),
   validate({ params: conversationIdParam, body: updateContactSchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: await updateContact(req.auth.tenantId, req.params.id, req.body) });
@@ -126,6 +134,7 @@ router.patch(
 
 router.post(
   '/conversations/:id/intervene',
+  requireTenantPermission('inbox:reply'),
   validate({ params: conversationIdParam, body: noBody }),
   asyncHandler(async (req, res) => {
     res.json({ data: await intervene(req.auth.tenantId, req.params.id, await actorOf(req)) });
@@ -134,6 +143,7 @@ router.post(
 
 router.post(
   '/conversations/:id/release',
+  requireTenantPermission('inbox:reply'),
   validate({ params: conversationIdParam, body: noBody }),
   asyncHandler(async (req, res) => {
     res.json({ data: await release(req.auth.tenantId, req.params.id, await actorOf(req)) });
@@ -142,6 +152,7 @@ router.post(
 
 router.post(
   '/conversations/:id/messages',
+  requireTenantPermission('inbox:reply'),
   replyLimiter,
   validate({ params: conversationIdParam, body: replySchema }),
   asyncHandler(async (req, res) => {
@@ -152,6 +163,7 @@ router.post(
 
 router.get(
   '/conversations/:id/notes',
+  requireTenantPermission('inbox:read'),
   validate({ params: conversationIdParam }),
   asyncHandler(async (req, res) => {
     res.json({ data: await listNotes(req.auth.tenantId, req.params.id) });
@@ -160,6 +172,7 @@ router.get(
 
 router.post(
   '/conversations/:id/notes',
+  requireTenantPermission('inbox:update'),
   validate({ params: conversationIdParam, body: noteSchema }),
   asyncHandler(async (req, res) => {
     res.status(201).json({ data: await addNote(req.auth.tenantId, req.params.id, await actorOf(req), req.body.body) });
@@ -168,6 +181,7 @@ router.post(
 
 router.get(
   '/media/:id',
+  requireTenantPermission('inbox:read'),
   validate({ params: messageIdParam }),
   asyncHandler(async (req, res) => {
     const file = await messageMedia(req.auth.tenantId, req.params.id);

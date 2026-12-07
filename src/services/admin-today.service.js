@@ -16,22 +16,26 @@ import { runAsSystem } from '../lib/tenant-scope.js';
 const OPEN_LEAD = { notIn: ['SIGNED', 'ACTIVATED', 'LOST'] };
 const OPEN_TICKET = { in: ['OPEN', 'IN_PROGRESS', 'WAITING_ON_CUSTOMER'] };
 
+// Each section needs the permission of the screen its links open (Phase 40.1).
 const SECTIONS = {
-  sales: ['SUPER_ADMIN', 'SALES'],
-  customers: ['SUPER_ADMIN', 'SALES', 'SUPPORT_AGENT'],
-  support: ['SUPER_ADMIN', 'SUPPORT_AGENT', 'SALES', 'FINANCE_ADMIN'],
-  finance: ['SUPER_ADMIN', 'FINANCE_ADMIN'],
-  system: ['SUPER_ADMIN'],
+  sales: 'leads:update',
+  // Workspaces waiting to be activated: onboarding work, so whoever works the
+  // pipeline (Sales, Support) — not everyone who can read a customer record.
+  customers: 'leads:read',
+  support: 'tickets:read',
+  finance: 'invoices:collect',
+  system: 'system:read',
 };
 
 /**
  * @param {object} params
- * @param {string} params.role
+ * @param {Set<string>} params.permissions
+ * @param {string} params.role shown in the greeting only; access comes from permissions
  * @param {string} params.staffId
  * @param {Date} [params.now]
  */
-export async function adminToday({ role, staffId, now = new Date() }) {
-  const may = (section) => SECTIONS[section].includes(role);
+export async function adminToday({ permissions, role, staffId, now = new Date() }) {
+  const may = (section) => permissions.has(SECTIONS[section]);
   const sections = [];
 
   await runAsSystem('count what needs a person today', async () => {

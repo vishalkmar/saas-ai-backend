@@ -2,7 +2,7 @@ import { Router } from 'express';
 
 import { asyncHandler } from '../../lib/async-handler.js';
 import { identify, requireAdmin } from '../../middleware/authenticate.middleware.js';
-import { requireAdminRole } from '../../middleware/authorize.middleware.js';
+import { requireAdminPermission as can } from '../../middleware/authorize.middleware.js';
 import { auditAction, jobName } from '../../middleware/audit.middleware.js';
 import { noBody, validate } from '../../middleware/validate.middleware.js';
 import {
@@ -38,16 +38,12 @@ const router = Router();
  */
 router.use(identify, requireAdmin);
 
-const canRead = requireAdminRole('SALES', 'FINANCE_ADMIN');
-const canWrite = requireAdminRole('SALES');
-const templatesOnly = requireAdminRole(); // Super Admin only
-
 // --- templates ---------------------------------------------------------------
 // Declared before `/:id` so "templates" is not parsed as a contract id.
 
 router.get(
   '/templates',
-  canRead,
+  can('contracts:read'),
   asyncHandler(async (req, res) => {
     res.json({ data: await listTemplates() });
   }),
@@ -55,7 +51,7 @@ router.get(
 
 router.post(
   '/templates',
-  templatesOnly,
+  can('contracts:manage_templates'),
   validate({ body: upsertTemplateSchema }),
   asyncHandler(async (req, res) => {
     res.status(201).json({ data: await upsertTemplate(req.body) });
@@ -68,7 +64,7 @@ router.post(
   '/jobs/renewal-reminders',
   auditAction('job.run_manually', { entityType: 'Job', entityId: jobName }),
   validate({ body: noBody }),
-  templatesOnly,
+  can('contracts:run_jobs'),
   asyncHandler(async (req, res) => {
     res.json(await runRenewalReminders());
   }),
@@ -78,7 +74,7 @@ router.post(
   '/jobs/expire-stale',
   auditAction('job.run_manually', { entityType: 'Job', entityId: jobName }),
   validate({ body: noBody }),
-  templatesOnly,
+  can('contracts:run_jobs'),
   asyncHandler(async (req, res) => {
     res.json(await expireStaleContracts());
   }),
@@ -88,7 +84,7 @@ router.post(
 
 router.get(
   '/',
-  canRead,
+  can('contracts:read'),
   validate({ query: listContractsQuerySchema }),
   asyncHandler(async (req, res) => {
     res.json(await listContracts(req.query));
@@ -97,7 +93,7 @@ router.get(
 
 router.post(
   '/',
-  canWrite,
+  can('contracts:create'),
   validate({ body: createContractSchema }),
   asyncHandler(async (req, res) => {
     res.status(201).json({ data: await createContract(req.body) });
@@ -106,7 +102,7 @@ router.post(
 
 router.get(
   '/:id',
-  canRead,
+  can('contracts:read'),
   validate({ params: contractIdParam }),
   asyncHandler(async (req, res) => {
     res.json({ data: await getContract(req.params.id) });
@@ -115,7 +111,7 @@ router.get(
 
 router.get(
   '/:id/pdf',
-  canRead,
+  can('contracts:read'),
   validate({ params: contractIdParam }),
   asyncHandler(async (req, res) => {
     const contract = await getContract(req.params.id);
@@ -131,7 +127,7 @@ router.get(
 
 router.post(
   '/:id/send',
-  canWrite,
+  can('contracts:send'),
   validate({ params: contractIdParam, body: sendContractSchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: await sendContract(req.params.id, req.body) });
@@ -140,7 +136,7 @@ router.post(
 
 router.post(
   '/:id/upload-signed',
-  canWrite,
+  can('contracts:mark_signed'),
   validate({ params: contractIdParam }),
   asyncHandler(async (req, res) => {
     // Raw PDF bytes on the body — no multipart parser is pulled in for a single
@@ -160,7 +156,7 @@ router.post(
 
 router.post(
   '/:id/cancel',
-  canWrite,
+  can('contracts:cancel'),
   validate({ params: contractIdParam, body: cancelContractSchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: await cancelContract(req.params.id, req.body.reason) });

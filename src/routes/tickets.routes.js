@@ -2,6 +2,7 @@ import { Router } from 'express';
 
 import { asyncHandler } from '../lib/async-handler.js';
 import { identify, requireTenantUser } from '../middleware/authenticate.middleware.js';
+import { requireTenantPermission } from '../middleware/authorize.middleware.js';
 import { createLimiter } from '../middleware/rate-limit.middleware.js';
 import { noBody, validate } from '../middleware/validate.middleware.js';
 import {
@@ -39,6 +40,7 @@ const raiseLimiter = createLimiter({ windowMs: 60 * 60_000, limit: 10, prefix: '
 
 router.get(
   '/',
+  requireTenantPermission('support:read'),
   validate({ query: listTenantTicketsQuery }),
   asyncHandler(async (req, res) => {
     res.json({ data: await listTenantTickets(req.auth.tenantId, req.query) });
@@ -47,6 +49,7 @@ router.get(
 
 router.post(
   '/',
+  requireTenantPermission('support:create'),
   raiseLimiter,
   validate({ body: raiseTicketSchema }),
   asyncHandler(async (req, res) => {
@@ -57,6 +60,7 @@ router.post(
 
 router.get(
   '/:id',
+  requireTenantPermission('support:read'),
   validate({ params: ticketIdParam }),
   asyncHandler(async (req, res) => {
     res.json({ data: await getTenantTicket(req.auth.tenantId, req.params.id) });
@@ -65,6 +69,7 @@ router.get(
 
 router.post(
   '/:id/reply',
+  requireTenantPermission('support:create'),
   validate({ params: ticketIdParam, body: tenantReplySchema }),
   asyncHandler(async (req, res) => {
     const ticket = await tenantReply({
@@ -79,6 +84,7 @@ router.post(
 
 router.post(
   '/:id/close',
+  requireTenantPermission('support:create'),
   validate({ params: ticketIdParam, body: noBody }),
   asyncHandler(async (req, res) => {
     res.json({ data: await tenantClose({ tenantId: req.auth.tenantId, ticketId: req.params.id }) });

@@ -2,7 +2,7 @@ import { Router } from 'express';
 
 import { asyncHandler } from '../../lib/async-handler.js';
 import { identify, requireAdmin } from '../../middleware/authenticate.middleware.js';
-import { requireAdminRole } from '../../middleware/authorize.middleware.js';
+import { requireAdminPermission as can } from '../../middleware/authorize.middleware.js';
 import { validate } from '../../middleware/validate.middleware.js';
 import { revenueQuerySchema } from '../../schemas/revenue.schemas.js';
 import {
@@ -30,8 +30,6 @@ const router = Router();
  */
 router.use(identify, requireAdmin);
 
-const canRead = requireAdminRole('FINANCE_ADMIN', 'SALES', 'SUPPORT_AGENT');
-
 /**
  * Everything the dashboard needs in one request.
  *
@@ -41,7 +39,7 @@ const canRead = requireAdminRole('FINANCE_ADMIN', 'SALES', 'SUPPORT_AGENT');
  */
 router.get(
   '/',
-  canRead,
+  can('revenue:read'),
   validate({ query: revenueQuerySchema }),
   asyncHandler(async (req, res) => {
     res.json({
@@ -55,7 +53,7 @@ router.get(
 
 router.get(
   '/mrr',
-  canRead,
+  can('revenue:read'),
   asyncHandler(async (req, res) => {
     res.json({ data: await getRecurringRevenue({}) });
   }),
@@ -63,7 +61,7 @@ router.get(
 
 router.get(
   '/trend',
-  canRead,
+  can('revenue:read'),
   validate({ query: revenueQuerySchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: await getRevenueTrend({ months: req.query.months }) });
@@ -72,7 +70,7 @@ router.get(
 
 router.get(
   '/churn',
-  canRead,
+  can('revenue:read'),
   validate({ query: revenueQuerySchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: await getChurn({ days: req.query.churnDays }) });
@@ -81,7 +79,7 @@ router.get(
 
 router.get(
   '/plan-mix',
-  canRead,
+  can('revenue:read'),
   asyncHandler(async (req, res) => {
     res.json({ data: await getPlanMix() });
   }),
@@ -89,7 +87,7 @@ router.get(
 
 router.get(
   '/cohorts',
-  canRead,
+  can('revenue:read'),
   validate({ query: revenueQuerySchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: await getCohorts({ months: req.query.months }) });
@@ -98,7 +96,7 @@ router.get(
 
 router.get(
   '/margin',
-  canRead,
+  can('revenue:read'),
   validate({ query: revenueQuerySchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: await getMargin({ months: Math.min(req.query.months, 12) }) });
@@ -107,7 +105,7 @@ router.get(
 
 router.get(
   '/collections',
-  canRead,
+  can('revenue:read'),
   asyncHandler(async (req, res) => {
     res.json({ data: await getCollections({}) });
   }),

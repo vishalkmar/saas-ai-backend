@@ -3,6 +3,8 @@ import { env } from './config/env.js';
 import { registerAllJobs } from './jobs/index.js';
 import { logger } from './lib/logger.js';
 import { applyMigrations } from './lib/migrate.js';
+import { syncAdminCatalogue } from './services/admin-access.service.js';
+import { syncTenantCatalogue } from './services/tenant-access.service.js';
 import { initObservability, installProcessHandlers } from './lib/observability.js';
 import { connectDatabase, disconnectDatabase } from './lib/prisma.js';
 import { stopOcr } from './lib/media/ocr.js';
@@ -32,6 +34,11 @@ async function main() {
   await applyMigrations();
 
   await connectDatabase();
+
+  // The permission rows custom roles point at, and the built-in roles, from
+  // the code that defines them (Phase 40.1).
+  await syncAdminCatalogue();
+  await syncTenantCatalogue();
 
   /*
    * Jobs are registered on every instance so the admin console can list them

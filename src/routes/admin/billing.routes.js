@@ -3,7 +3,7 @@ import { Router } from 'express';
 import { asyncHandler } from '../../lib/async-handler.js';
 import { csvMoney, toCsv } from '../../lib/csv.js';
 import { identify, requireAdmin } from '../../middleware/authenticate.middleware.js';
-import { requireAdminRole } from '../../middleware/authorize.middleware.js';
+import { requireAdminPermission as can } from '../../middleware/authorize.middleware.js';
 import { auditAction, jobName } from '../../middleware/audit.middleware.js';
 import { noBody, validate } from '../../middleware/validate.middleware.js';
 import {
@@ -46,9 +46,6 @@ const router = Router();
  */
 router.use(identify, requireAdmin);
 
-const canRead = requireAdminRole('FINANCE_ADMIN', 'SALES', 'SUPPORT_AGENT');
-const canMoveMoney = requireAdminRole('FINANCE_ADMIN');
-
 // --- jobs, declared before /:id ---------------------------------------------
 // All three default to a dry run: the destructive or money-moving version
 // should be something an operator opts into after seeing what it would do.
@@ -57,7 +54,7 @@ router.post(
   '/jobs/recurring-billing',
   auditAction('job.run_manually', { entityType: 'Job', entityId: jobName }),
   validate({ body: noBody }),
-  canMoveMoney,
+  can('invoices:run_jobs'),
   asyncHandler(async (req, res) => {
     res.json(await runRecurringBilling({ dryRun: req.query.dryRun !== 'false' }));
   }),
@@ -67,7 +64,7 @@ router.post(
   '/jobs/dunning-sweep',
   auditAction('job.run_manually', { entityType: 'Job', entityId: jobName }),
   validate({ body: noBody }),
-  canMoveMoney,
+  can('invoices:run_jobs'),
   asyncHandler(async (req, res) => {
     res.json(await runDunningSweep({ dryRun: req.query.dryRun !== 'false' }));
   }),
@@ -77,7 +74,7 @@ router.post(
   '/jobs/reconciliation',
   auditAction('job.run_manually', { entityType: 'Job', entityId: jobName }),
   validate({ body: noBody }),
-  canMoveMoney,
+  can('invoices:run_jobs'),
   asyncHandler(async (req, res) => {
     res.json(
       await runReconciliation({
@@ -92,7 +89,7 @@ router.post(
   '/jobs/mark-overdue',
   auditAction('job.run_manually', { entityType: 'Job', entityId: jobName }),
   validate({ body: noBody }),
-  canMoveMoney,
+  can('invoices:run_jobs'),
   asyncHandler(async (req, res) => {
     res.json(await markOverdueInvoices());
   }),
@@ -102,7 +99,7 @@ router.post(
 
 router.get(
   '/invoices',
-  canRead,
+  can('invoices:read'),
   validate({ query: listInvoicesQuerySchema }),
   asyncHandler(async (req, res) => {
     res.json(await listInvoices(req.query));
@@ -119,7 +116,7 @@ router.get(
  */
 router.get(
   '/invoices/export',
-  canRead,
+  can('invoices:export'),
   validate({ query: exportInvoicesQuerySchema }),
   asyncHandler(async (req, res) => {
     const invoices = await exportInvoices(req.query);
@@ -162,7 +159,7 @@ router.get(
 /** The PDF, rendered on demand — see `renderInvoiceDocument` for why. */
 router.get(
   '/invoices/:id/pdf',
-  canRead,
+  can('invoices:read'),
   validate({ params: invoiceIdParam }),
   asyncHandler(async (req, res) => {
     const { buffer, filename } = await renderInvoiceDocument(req.params.id);
@@ -172,7 +169,7 @@ router.get(
 
 router.post(
   '/invoices',
-  canMoveMoney,
+  can('invoices:create'),
   validate({ body: createInvoiceSchema }),
   asyncHandler(async (req, res) => {
     res.status(201).json({ data: await createInvoice(req.body) });
@@ -181,7 +178,7 @@ router.post(
 
 router.get(
   '/invoices/:id',
-  canRead,
+  can('invoices:read'),
   validate({ params: invoiceIdParam }),
   asyncHandler(async (req, res) => {
     res.json({ data: await getInvoice(req.params.id) });
@@ -190,7 +187,7 @@ router.get(
 
 router.post(
   '/invoices/:id/payment-link',
-  canMoveMoney,
+  can('invoices:collect'),
   validate({ body: noBody, params: invoiceIdParam }),
   asyncHandler(async (req, res) => {
     // A hosted-checkout link. No card details ever reach this platform.
@@ -200,7 +197,7 @@ router.post(
 
 router.post(
   '/invoices/:id/manual-payment',
-  canMoveMoney,
+  can('invoices:collect'),
   validate({ params: invoiceIdParam, body: manualPaymentSchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: await recordManualPayment(req.params.id, req.body) });
@@ -209,7 +206,7 @@ router.post(
 
 router.post(
   '/invoices/:id/void',
-  canMoveMoney,
+  can('invoices:void'),
   validate({ params: invoiceIdParam, body: voidInvoiceSchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: await voidInvoice(req.params.id, req.body.reason) });
@@ -220,7 +217,7 @@ router.post(
 
 router.post(
   '/payments/:id/refund',
-  canMoveMoney,
+  can('invoices:refund'),
   validate({ params: paymentIdParam, body: refundSchema }),
   asyncHandler(async (req, res) => {
     res.json({

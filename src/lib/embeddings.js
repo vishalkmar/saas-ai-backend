@@ -138,6 +138,22 @@ async function embedBatchWithRetry(batch, inputType) {
   throw lastError;
 }
 
+/**
+ * The request body, per provider (2026-12-07).
+ *
+ * NVIDIA's retrieval models need `input_type` (query vs passage) and size their
+ * output themselves. Everyone else speaking the OpenAI format — Gemini, OpenAI,
+ * Jina — rejects `input_type` with a 400, and returns its own default size
+ * unless asked for `dimensions`; the column is a fixed `vector(EMBED_DIM)`, so
+ * they are asked.
+ */
+export function embeddingRequest(batch, inputType) {
+  if (env.EMBED_PROVIDER === 'nvidia') {
+    return { model: env.EMBED_MODEL, input: batch, input_type: inputType };
+  }
+  return { model: env.EMBED_MODEL, input: batch, dimensions: env.EMBED_DIM };
+}
+
 async function embedBatch(batch, inputType) {
   let response;
 
@@ -148,7 +164,7 @@ async function embedBatch(batch, inputType) {
         authorization: `Bearer ${env.EMBED_API_KEY}`,
         'content-type': 'application/json',
       },
-      body: JSON.stringify({ model: env.EMBED_MODEL, input: batch, input_type: inputType }),
+      body: JSON.stringify(embeddingRequest(batch, inputType)),
       signal: AbortSignal.timeout(env.EMBED_TIMEOUT_MS),
     });
   } catch (cause) {

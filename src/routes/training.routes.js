@@ -2,7 +2,7 @@ import { Router, raw } from 'express';
 
 import { asyncHandler } from '../lib/async-handler.js';
 import { identify, requireTenantUser } from '../middleware/authenticate.middleware.js';
-import { requireTenantRole } from '../middleware/authorize.middleware.js';
+import { requireTenantPermission } from '../middleware/authorize.middleware.js';
 import { createLimiter } from '../middleware/rate-limit.middleware.js';
 import { validate } from '../middleware/validate.middleware.js';
 import {
@@ -50,13 +50,13 @@ import {
 const router = Router();
 router.use(identify, requireTenantUser);
 
-const editor = requireTenantRole('EDITOR');
 const importLimiter = createLimiter({ windowMs: 60_000, limit: 10, prefix: 'rl:training-import:' });
 
 const base = '/agents/:agentId/answers';
 
 router.get(
   base,
+  requireTenantPermission('answers:read'),
   validate({ params: agentParam, query: listAnswersQuery }),
   asyncHandler(async (req, res) => {
     res.json({ data: await listAnswers(req.auth.tenantId, req.params.agentId, req.query) });
@@ -65,7 +65,7 @@ router.get(
 
 router.post(
   base,
-  editor,
+  requireTenantPermission('answers:edit'),
   validate({ params: agentParam, body: createAnswerSchema }),
   asyncHandler(async (req, res) => {
     res
@@ -77,6 +77,7 @@ router.post(
 /** A CSV a spreadsheet opens, and that Import reads back. */
 router.get(
   `${base}/export`,
+  requireTenantPermission('answers:read'),
   validate({ params: agentParam }),
   asyncHandler(async (req, res) => {
     const csv = await exportCsv(req.auth.tenantId, req.params.agentId);
@@ -90,7 +91,7 @@ router.get(
 /** Pasted text: Q: / A: blocks, or one `question | answer` per line. Lands as drafts. */
 router.post(
   `${base}/bulk`,
-  editor,
+  requireTenantPermission('answers:edit'),
   importLimiter,
   validate({ params: agentParam, body: bulkTextSchema }),
   asyncHandler(async (req, res) => {
@@ -103,7 +104,7 @@ router.post(
 /** A .csv or .xlsx file's bytes. Lands as drafts. */
 router.post(
   `${base}/import`,
-  editor,
+  requireTenantPermission('answers:edit'),
   importLimiter,
   validate({ params: agentParam, query: importQuery }),
   raw({ type: 'application/octet-stream', limit: '5mb' }),
@@ -122,7 +123,7 @@ router.post(
 
 router.post(
   `${base}/status`,
-  editor,
+  requireTenantPermission('answers:edit'),
   validate({ params: agentParam, body: setStatusSchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: await setStatus(req.auth.tenantId, req.params.agentId, req.body) });
@@ -132,6 +133,7 @@ router.post(
 /** Which pair would answer this question — drafts included. Nothing is sent or saved. */
 router.post(
   `${base}/test`,
+  requireTenantPermission('answers:test'),
   validate({ params: agentParam, body: testQuestionSchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: await testQuestion(req.auth.tenantId, req.params.agentId, req.body.question) });
@@ -140,7 +142,7 @@ router.post(
 
 router.patch(
   `${base}/:id`,
-  editor,
+  requireTenantPermission('answers:edit'),
   validate({ params: answerParam, body: updateAnswerSchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: await updateAnswer(req.auth.tenantId, req.params.agentId, req.params.id, req.body) });
@@ -149,7 +151,7 @@ router.patch(
 
 router.delete(
   `${base}/:id`,
-  editor,
+  requireTenantPermission('answers:delete'),
   validate({ params: answerParam }),
   asyncHandler(async (req, res) => {
     res.json({ data: await deleteAnswer(req.auth.tenantId, req.params.agentId, req.params.id) });
@@ -165,12 +167,12 @@ router.delete(
  * and decides what the agent can fetch. Reading the list is open — header
  * values are masked.
  */
-const developer = requireTenantRole('DEVELOPER');
 const liveTestLimiter = createLimiter({ windowMs: 60_000, limit: 20, prefix: 'rl:live-api-test:' });
 const live = '/agents/:agentId/live-apis';
 
 router.get(
   live,
+  requireTenantPermission('live_apis:read'),
   validate({ params: agentParam }),
   asyncHandler(async (req, res) => {
     res.json({ data: await listLiveApis(req.auth.tenantId, req.params.agentId) });
@@ -179,7 +181,7 @@ router.get(
 
 router.post(
   live,
-  developer,
+  requireTenantPermission('live_apis:manage'),
   validate({ params: agentParam, body: createLiveApiSchema }),
   asyncHandler(async (req, res) => {
     res
@@ -190,7 +192,7 @@ router.post(
 
 router.patch(
   `${live}/:id`,
-  developer,
+  requireTenantPermission('live_apis:manage'),
   validate({ params: liveApiParam, body: updateLiveApiSchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: await updateLiveApi(req.auth.tenantId, req.params.agentId, req.params.id, req.body) });
@@ -199,7 +201,7 @@ router.patch(
 
 router.delete(
   `${live}/:id`,
-  developer,
+  requireTenantPermission('live_apis:manage'),
   validate({ params: liveApiParam }),
   asyncHandler(async (req, res) => {
     res.json({ data: await deleteLiveApi(req.auth.tenantId, req.params.agentId, req.params.id) });
@@ -209,7 +211,7 @@ router.delete(
 /** One real call with values typed on the screen — what the agent would read. */
 router.post(
   `${live}/:id/test`,
-  developer,
+  requireTenantPermission('live_apis:manage'),
   liveTestLimiter,
   validate({ params: liveApiParam, body: testLiveApiSchema }),
   asyncHandler(async (req, res) => {

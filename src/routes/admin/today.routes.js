@@ -2,7 +2,7 @@ import { Router } from 'express';
 
 import { asyncHandler } from '../../lib/async-handler.js';
 import { identify, requireAdmin } from '../../middleware/authenticate.middleware.js';
-import { requireAdminRole } from '../../middleware/authorize.middleware.js';
+import { adminAccessOf, requireAdminPermission as can } from '../../middleware/authorize.middleware.js';
 import { adminToday } from '../../services/admin-today.service.js';
 
 /**
@@ -16,9 +16,10 @@ router.get(
   '/',
   identify,
   requireAdmin,
-  requireAdminRole('FINANCE_ADMIN', 'SUPPORT_AGENT', 'SALES'),
+  can('dashboard:read'),
   asyncHandler(async (req, res) => {
-    res.json({ data: await adminToday({ role: req.auth.role, staffId: req.auth.userId }) });
+    const { permissions } = await adminAccessOf(req);
+    res.json({ data: await adminToday({ permissions, role: req.auth.role, staffId: req.auth.userId }) });
   }),
 );
 

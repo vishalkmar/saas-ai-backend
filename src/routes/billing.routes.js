@@ -4,7 +4,7 @@ import { asyncHandler } from '../lib/async-handler.js';
 import { ForbiddenError } from '../lib/errors.js';
 import { prisma } from '../lib/prisma.js';
 import { identify, requireTenantUser } from '../middleware/authenticate.middleware.js';
-import { requireTenantRole } from '../middleware/authorize.middleware.js';
+import { requireTenantPermission } from '../middleware/authorize.middleware.js';
 import { noBody, validate } from '../middleware/validate.middleware.js';
 import { invoiceIdParam } from '../schemas/billing.schemas.js';
 import {
@@ -36,10 +36,11 @@ const router = Router();
  * check below is explicit anyway, because "the layer will catch it" is not a
  * reason to write code that relies on being caught.
  */
-router.use(identify, requireTenantUser, requireTenantRole('OWNER'));
+router.use(identify, requireTenantUser);
 
 router.get(
   '/invoices',
+  requireTenantPermission('billing:read'),
   asyncHandler(async (req, res) => {
     const invoices = await prisma.invoice.findMany({
       where: { tenantId: req.auth.tenantId, status: { not: 'DRAFT' } },
@@ -61,6 +62,7 @@ router.get(
 
 router.get(
   '/invoices/:id',
+  requireTenantPermission('billing:read'),
   validate({ params: invoiceIdParam }),
   asyncHandler(async (req, res) => {
     const invoice = await getInvoice(req.params.id);
@@ -80,6 +82,7 @@ router.get(
  */
 router.get(
   '/invoices/:id/pdf',
+  requireTenantPermission('billing:read'),
   validate({ params: invoiceIdParam }),
   asyncHandler(async (req, res) => {
     const invoice = await getInvoice(req.params.id);
@@ -101,6 +104,7 @@ router.get(
 
 router.post(
   '/invoices/:id/pay',
+  requireTenantPermission('billing:manage'),
   validate({ body: noBody, params: invoiceIdParam }),
   asyncHandler(async (req, res) => {
     const invoice = await getInvoice(req.params.id);
@@ -118,6 +122,7 @@ router.post(
 
 router.get(
   '/subscription',
+  requireTenantPermission('billing:read'),
   asyncHandler(async (req, res) => {
     const subscription = await getLiveSubscription(req.auth.tenantId);
     const [creditBalanceMinor, overage] = await Promise.all([
@@ -163,6 +168,7 @@ router.get(
 
 router.post(
   '/subscription/change-plan',
+  requireTenantPermission('billing:manage'),
   validate({ body: changeSubscriptionPlanSchema }),
   asyncHandler(async (req, res) => {
     const result = await changePlan(req.auth.tenantId, req.body);
@@ -189,6 +195,7 @@ router.post(
  */
 router.post(
   '/subscription/cancel',
+  requireTenantPermission('billing:manage'),
   validate({ body: cancelSubscriptionSchema }),
   asyncHandler(async (req, res) => {
     const result = await cancelSubscription(req.auth.tenantId, {
@@ -209,6 +216,7 @@ router.post(
 
 router.post(
   '/subscription/resume',
+  requireTenantPermission('billing:manage'),
   validate({ body: resumeSubscriptionSchema }),
   asyncHandler(async (req, res) => {
     const subscription = await resumeSubscription(req.auth.tenantId, req.body);
@@ -220,6 +228,7 @@ router.post(
 
 router.get(
   '/credits',
+  requireTenantPermission('billing:read'),
   asyncHandler(async (req, res) => {
     const [balanceMinor, entries] = await Promise.all([
       getCreditBalance(req.auth.tenantId),

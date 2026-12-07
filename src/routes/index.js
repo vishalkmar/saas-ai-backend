@@ -16,6 +16,7 @@ import adminTenantRoutes from './admin/tenants.routes.js';
 import apiKeyRoutes from './api-keys.routes.js';
 import authRoutes from './auth.routes.js';
 import billingRoutes from './billing.routes.js';
+import agentRoutes from './agents.routes.js';
 import botRoutes from './bots.routes.js';
 import inboxRoutes from './inbox.routes.js';
 import trainingRoutes from './training.routes.js';
@@ -70,6 +71,7 @@ router.use(healthRoutes);
  */
 router.use('/auth', authRoutes);
 router.use('/api-keys', apiKeyRoutes);
+router.use('/ai-agents', agentRoutes);
 
 // Phase 3
 router.use('/leads', publicLeadRoutes);

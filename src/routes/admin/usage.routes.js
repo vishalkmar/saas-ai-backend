@@ -3,7 +3,7 @@ import { z } from 'zod';
 
 import { asyncHandler } from '../../lib/async-handler.js';
 import { identify, requireAdmin } from '../../middleware/authenticate.middleware.js';
-import { requireAdminRole } from '../../middleware/authorize.middleware.js';
+import { requireAdminPermission as can } from '../../middleware/authorize.middleware.js';
 import { validate } from '../../middleware/validate.middleware.js';
 import { getPlatformUsage, getTenantCost } from '../../services/usage-monitor.service.js';
 
@@ -20,7 +20,7 @@ import { getPlatformUsage, getTenantCost } from '../../services/usage-monitor.se
  */
 const router = Router();
 
-router.use(identify, requireAdmin, requireAdminRole('FINANCE_ADMIN'));
+router.use(identify, requireAdmin, can('usage:read'));
 
 const daysQuery = z.object({ days: z.coerce.number().int().min(7).max(90).default(30) }).strict();
 

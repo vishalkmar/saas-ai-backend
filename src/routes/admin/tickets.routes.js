@@ -4,7 +4,7 @@ import { asyncHandler } from '../../lib/async-handler.js';
 import { prisma } from '../../lib/prisma.js';
 import { runAsSystem } from '../../lib/tenant-scope.js';
 import { identify, requireAdmin } from '../../middleware/authenticate.middleware.js';
-import { requireAdminRole } from '../../middleware/authorize.middleware.js';
+import { requireAdminPermission as can } from '../../middleware/authorize.middleware.js';
 import { validate } from '../../middleware/validate.middleware.js';
 import {
   queueQuerySchema,
@@ -37,12 +37,9 @@ const router = Router();
 
 router.use(identify, requireAdmin);
 
-const canRead = requireAdminRole('SUPPORT_AGENT', 'FINANCE_ADMIN', 'SALES');
-const canWork = requireAdminRole('SUPPORT_AGENT');
-
 router.get(
   '/',
-  canRead,
+  can('tickets:read'),
   validate({ query: queueQuerySchema }),
   asyncHandler(async (req, res) => {
     const { tickets, summary } = await listQueue(req.query, req.auth.userId);
@@ -52,7 +49,7 @@ router.get(
 
 router.get(
   '/assignees',
-  canRead,
+  can('tickets:read'),
   asyncHandler(async (_req, res) => {
     res.json({ data: await listAssignees() });
   }),
@@ -60,7 +57,7 @@ router.get(
 
 router.get(
   '/:id',
-  canRead,
+  can('tickets:read'),
   validate({ params: ticketIdParam }),
   asyncHandler(async (req, res) => {
     res.json({ data: await getTicketForStaff(req.params.id) });
@@ -69,7 +66,7 @@ router.get(
 
 router.post(
   '/:id/reply',
-  canWork,
+  can('tickets:reply'),
   validate({ params: ticketIdParam, body: staffReplySchema }),
   asyncHandler(async (req, res) => {
     const staff = await runAsSystem('load the replying staff member', () =>
@@ -81,7 +78,7 @@ router.post(
 
 router.patch(
   '/:id',
-  canWork,
+  can('tickets:update'),
   validate({ params: ticketIdParam, body: updateTicketSchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: await updateTicket({ ticketId: req.params.id, patch: req.body }) });

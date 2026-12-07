@@ -1,6 +1,7 @@
 import { Router } from 'express';
 
 import { env, isProduction } from '../config/env.js';
+import { adminAccessOf, tenantAccessOf } from '../middleware/authorize.middleware.js';
 import { asyncHandler } from '../lib/async-handler.js';
 import { UnauthorizedError } from '../lib/errors.js';
 import { identify, requireAuth } from '../middleware/authenticate.middleware.js';
@@ -8,16 +9,36 @@ import { authLimiter, passwordResetLimiter } from '../middleware/rate-limit.midd
 import { requireTrustedOrigin } from '../middleware/transport-security.middleware.js';
 import { noBody, validate } from '../middleware/validate.middleware.js';
 import {
+  adminLoginSchema,
+  changePasswordSchema,
   forgotPasswordSchema,
-  loginSchema,
   refreshSchema,
   resetPasswordSchema,
+  secondFactorLoginSchema,
   sessionIdParam,
   tenantLoginSchema,
+  twoFactorCodeSchema,
+  twoFactorDisableSchema,
+  twoFactorPasswordSchema,
 } from '../schemas/auth.schemas.js';
-import { loginAdmin, loginTenant, logout, logoutEverywhere, refresh } from '../services/auth.service.js';
+import {
+  changeOwnPassword,
+  loginAdmin,
+  loginAdminSecondFactor,
+  loginTenant,
+  logout,
+  logoutEverywhere,
+  refresh,
+} from '../services/auth.service.js';
 import { confirmPasswordReset, requestPasswordReset } from '../services/password-reset.service.js';
 import { listSessions, revokeOwnSession } from '../services/session.service.js';
+import {
+  beginSetup,
+  confirmSetup,
+  disableOwn,
+  getTwoFactor,
+  regenerateRecoveryCodes,
+} from '../services/two-factor.service.js';
 import { REALM, parseDuration } from '../services/token.service.js';
 
 const router = Router();
@@ -58,19 +79,37 @@ const clientMeta = (req) => ({ ip: req.ip, userAgent: req.get('user-agent') });
 router.post(
   '/admin/login',
   authLimiter,
-  validate({ body: loginSchema }),
+  validate({ body: adminLoginSchema }),
   asyncHandler(async (req, res) => {
     const result = await loginAdmin({ ...req.body, ...clientMeta(req) });
-    setRefreshCookie(res, result.refreshToken);
-
-    res.json({
-      accessToken: result.accessToken,
-      expiresIn: Math.floor(parseDuration(env.ACCESS_TOKEN_TTL) / 1000),
-      user: result.user,
-      realm: REALM.ADMIN,
-    });
+    // Two-step sign-in on: the password earned a challenge, not a session.
+    if (result.requiresTwoFactor) {
+      return res.json({ requiresTwoFactor: true, challenge: result.challenge });
+    }
+    return sendAdminSession(res, result);
   }),
 );
+
+/** The second step of an admin sign-in (Phase 40.4). */
+router.post(
+  '/admin/login/2fa',
+  authLimiter,
+  validate({ body: secondFactorLoginSchema }),
+  asyncHandler(async (req, res) => {
+    const result = await loginAdminSecondFactor({ ...req.body, ...clientMeta(req) });
+    sendAdminSession(res, result);
+  }),
+);
+
+function sendAdminSession(res, result) {
+  setRefreshCookie(res, result.refreshToken);
+  res.json({
+    accessToken: result.accessToken,
+    expiresIn: Math.floor(parseDuration(env.ACCESS_TOKEN_TTL) / 1000),
+    user: result.user,
+    realm: REALM.ADMIN,
+  });
+}
 
 router.post(
   '/login',
@@ -202,6 +241,98 @@ router.post(
   }),
 );
 
+/**
+ * Change your own password (Phase 40.3), knowing the current one. Replaces a
+ * temporary password; signs out every other session.
+ */
+router.post(
+  '/password',
+  identify,
+  requireAuth,
+  authLimiter,
+  validate({ body: changePasswordSchema }),
+  asyncHandler(async (req, res) => {
+    if (req.auth.kind !== 'user' || req.auth.impersonator) {
+      throw new UnauthorizedError('Only the account holder can change their password.');
+    }
+    const result = await changeOwnPassword({
+      realm: req.auth.realm,
+      userId: req.auth.userId,
+      sessionId: req.auth.sessionId,
+      ...req.body,
+    });
+    res.json({ data: result });
+  }),
+);
+
+// -----------------------------------------------------------------------------
+// Two-step sign-in, for the signed-in member of staff (Phase 40.4)
+// -----------------------------------------------------------------------------
+
+/** Staff only, and never while viewing a workspace as someone else. */
+function ownAdminAccount(req) {
+  if (req.auth.kind !== 'user' || req.auth.realm !== REALM.ADMIN || req.auth.impersonator) {
+    throw new UnauthorizedError('Two-step sign-in is for staff accounts.');
+  }
+  return req.auth.userId;
+}
+
+router.get(
+  '/2fa',
+  identify,
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    res.json({ data: await getTwoFactor(ownAdminAccount(req)) });
+  }),
+);
+
+router.post(
+  '/2fa/setup',
+  identify,
+  requireAuth,
+  authLimiter,
+  validate({ body: twoFactorPasswordSchema }),
+  asyncHandler(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json({ data: await beginSetup(ownAdminAccount(req), req.body) });
+  }),
+);
+
+router.post(
+  '/2fa/enable',
+  identify,
+  requireAuth,
+  authLimiter,
+  validate({ body: twoFactorCodeSchema }),
+  asyncHandler(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json({ data: await confirmSetup(ownAdminAccount(req), req.body) });
+  }),
+);
+
+router.post(
+  '/2fa/disable',
+  identify,
+  requireAuth,
+  authLimiter,
+  validate({ body: twoFactorDisableSchema }),
+  asyncHandler(async (req, res) => {
+    res.json({ data: await disableOwn(ownAdminAccount(req), req.body) });
+  }),
+);
+
+router.post(
+  '/2fa/recovery-codes',
+  identify,
+  requireAuth,
+  authLimiter,
+  validate({ body: twoFactorCodeSchema }),
+  asyncHandler(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json({ data: await regenerateRecoveryCodes(ownAdminAccount(req), req.body) });
+  }),
+);
+
 // -----------------------------------------------------------------------------
 // Who am I / sessions
 // -----------------------------------------------------------------------------
@@ -230,9 +361,23 @@ router.get(
       // The UI needs this to show the "you are viewing as…" banner and to
       // disable the controls that `blockDuringImpersonation` would reject.
       impersonatedBy: req.auth.impersonator ?? null,
+      // What the console may show (Phase 40.1). Fresh, not from the token.
+      ...(req.auth.realm === 'ADMIN_STAFF' ? await adminFacts(req) : {}),
+      // A workspace member's permissions (Phase 40.5), fresh as well.
+      ...(req.auth.realm === 'TENANT_USER'
+        ? { permissions: [...(await tenantAccessOf(req)).permissions].sort() }
+        : {}),
     });
   }),
 );
+
+async function adminFacts(req) {
+  const access = await adminAccessOf(req, { allowPasswordChange: true });
+  return {
+    permissions: [...access.permissions].sort(),
+    mustChangePassword: Boolean(access.mustChangePassword),
+  };
+}
 
 router.get(
   '/sessions',

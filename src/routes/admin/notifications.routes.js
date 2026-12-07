@@ -6,7 +6,7 @@ import { describeStream } from '../../lib/notification-stream.js';
 import { prisma } from '../../lib/prisma.js';
 import { runAsSystem } from '../../lib/tenant-scope.js';
 import { identify, requireAdmin } from '../../middleware/authenticate.middleware.js';
-import { requireAdminRole } from '../../middleware/authorize.middleware.js';
+import { requireAdminPermission as can } from '../../middleware/authorize.middleware.js';
 import { auditAction, jobName } from '../../middleware/audit.middleware.js';
 import { noBody, validate } from '../../middleware/validate.middleware.js';
 import { setPreferenceSchema } from '../../schemas/notification.schemas.js';
@@ -29,11 +29,10 @@ const router = Router();
  */
 router.use(identify, requireAdmin);
 
-const canConfigure = requireAdminRole();
-
 /** The event × channel matrix, as the system resolves it with no personal overrides. */
 router.get(
   '/config',
+  can('notifications:read'),
   asyncHandler(async (req, res) => {
     res.json({ data: await getPreferenceMatrix({}) });
   }),
@@ -42,7 +41,7 @@ router.get(
 router.put(
   '/config',
   auditAction('notification.config_updated', { entityType: 'NotificationConfig', after: (req) => req.body }),
-  canConfigure,
+  can('notifications:configure'),
   validate({ body: setPreferenceSchema }),
   asyncHandler(async (req, res) => {
     // No subject — a null subject is what makes this the system default.
@@ -59,6 +58,7 @@ router.put(
  */
 router.get(
   '/health',
+  can('notifications:read'),
   asyncHandler(async (req, res) => {
     const since = new Date(Date.now() - 7 * 86_400_000);
 
@@ -111,7 +111,7 @@ router.post(
   '/jobs/webhook-deliveries',
   auditAction('job.run_manually', { entityType: 'Job', entityId: jobName }),
   validate({ body: noBody }),
-  canConfigure,
+  can('notifications:run_jobs'),
   asyncHandler(async (req, res) => {
     res.json({ data: await runWebhookDeliveries({ dryRun: req.query.dryRun !== 'false' }) });
   }),
@@ -121,7 +121,7 @@ router.post(
   '/jobs/digest',
   auditAction('job.run_manually', { entityType: 'Job', entityId: jobName }),
   validate({ body: noBody }),
-  canConfigure,
+  can('notifications:run_jobs'),
   asyncHandler(async (req, res) => {
     res.json({ data: await runNotificationDigest({ dryRun: req.query.dryRun !== 'false' }) });
   }),
@@ -131,7 +131,7 @@ router.post(
   '/jobs/disable-failing-endpoints',
   auditAction('job.run_manually', { entityType: 'Job', entityId: jobName }),
   validate({ body: noBody }),
-  canConfigure,
+  can('notifications:run_jobs'),
   asyncHandler(async (req, res) => {
     res.json({ data: await disableFailingEndpoints({ dryRun: req.query.dryRun !== 'false' }) });
   }),

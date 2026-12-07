@@ -3,7 +3,7 @@ import { Router } from 'express';
 import { FEATURE_FLAGS, PLAN_QUOTAS } from '../../config/feature-flags.js';
 import { asyncHandler } from '../../lib/async-handler.js';
 import { identify, requireAdmin } from '../../middleware/authenticate.middleware.js';
-import { requireAdminRole } from '../../middleware/authorize.middleware.js';
+import { requireAdminPermission as can } from '../../middleware/authorize.middleware.js';
 import { validate } from '../../middleware/validate.middleware.js';
 import {
   archivePlanSchema,
@@ -35,9 +35,6 @@ const router = Router();
  */
 router.use(identify, requireAdmin);
 
-const canRead = requireAdminRole('SALES', 'FINANCE_ADMIN');
-const canWrite = requireAdminRole(); // Super Admin only
-
 /**
  * The registry that drives the Admin toggle grid.
  *
@@ -47,7 +44,7 @@ const canWrite = requireAdminRole(); // Super Admin only
  */
 router.get(
   '/registry',
-  canRead,
+  can('plans:read'),
   asyncHandler(async (req, res) => {
     res.json({ features: FEATURE_FLAGS, quotas: PLAN_QUOTAS });
   }),
@@ -55,7 +52,7 @@ router.get(
 
 router.get(
   '/cashfree-status',
-  canRead,
+  can('plans:read'),
   asyncHandler(async (req, res) => {
     res.json(await checkCashfreeConnection());
   }),
@@ -63,7 +60,7 @@ router.get(
 
 router.get(
   '/',
-  canRead,
+  can('plans:read'),
   validate({ query: listPlansQuerySchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: await listPlans(req.query) });
@@ -72,7 +69,7 @@ router.get(
 
 router.post(
   '/',
-  canWrite,
+  can('plans:create'),
   validate({ body: createPlanSchema }),
   asyncHandler(async (req, res) => {
     res.status(201).json({ data: await createPlan(req.body) });
@@ -81,7 +78,7 @@ router.post(
 
 router.get(
   '/:id',
-  canRead,
+  can('plans:read'),
   validate({ params: planIdParam }),
   asyncHandler(async (req, res) => {
     res.json({ data: await getPlan(req.params.id) });
@@ -91,7 +88,7 @@ router.get(
 /** Identity only: name, description, visibility, ordering. */
 router.patch(
   '/:id',
-  canWrite,
+  can('plans:update'),
   validate({ params: planIdParam, body: updatePlanSchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: await updatePlan(req.params.id, req.body) });
@@ -104,7 +101,7 @@ router.patch(
  */
 router.patch(
   '/:id/pricing',
-  canWrite,
+  can('plans:update_pricing'),
   validate({ params: planIdParam, body: updatePricingSchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: await updatePlanPricing(req.params.id, req.body) });
@@ -113,7 +110,7 @@ router.patch(
 
 router.delete(
   '/:id',
-  canWrite,
+  can('plans:delete'),
   validate({ params: planIdParam, body: archivePlanSchema }),
   asyncHandler(async (req, res) => {
     res.json(await archivePlan(req.params.id, req.body.reason));

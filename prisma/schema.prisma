@@ -313,21 +313,36 @@ enum ActorType {
 /// Internal platform team member. Never has access to tenant screens except
 /// through the audit-logged impersonation flow (Phase 2).
 model AdminStaff {
-  id           String        @id @default(uuid()) @db.Uuid
-  email        String        @unique @db.Citext
-  passwordHash String        @map("password_hash")
-  firstName    String        @map("first_name")
-  lastName     String        @map("last_name")
-  role         AdminRole
-  status       AccountStatus @default(INVITED)
-  avatarUrl    String?       @map("avatar_url")
-  customRoleId String?       @map("custom_role_id") @db.Uuid
-  lastLoginAt  DateTime?     @map("last_login_at")
-  createdAt    DateTime      @default(now()) @map("created_at")
-  updatedAt    DateTime      @updatedAt @map("updated_at")
-  deletedAt    DateTime?     @map("deleted_at")
+  id                 String        @id @default(uuid()) @db.Uuid
+  email              String        @unique @db.Citext
+  /// Phase 40.3: what they type to sign in (`ravi.shah`). Email still works.
+  loginId            String?       @unique @map("login_id") @db.Citext
+  passwordHash       String        @map("password_hash")
+  firstName          String        @map("first_name")
+  lastName           String        @map("last_name")
+  role               AdminRole
+  status             AccountStatus @default(INVITED)
+  avatarUrl          String?       @map("avatar_url")
+  lastLoginAt        DateTime?     @map("last_login_at")
+  /// Set when a password was handed to them by someone else; nothing else works until they change it.
+  mustChangePassword Boolean       @default(false) @map("must_change_password")
+  passwordChangedAt  DateTime?     @map("password_changed_at")
+  /// Wrong passwords in a row; the account locks at LOGIN_MAX_ATTEMPTS.
+  failedLoginCount   Int           @default(0) @map("failed_login_count")
+  lockedUntil        DateTime?     @map("locked_until")
+  /// Phase 40.4: authenticator-app 2FA. Secrets are encrypted (FIELD_ENCRYPTION_KEY);
+  /// recovery codes are stored as hashes, each usable once.
+  totpSecret         String?       @map("totp_secret")
+  totpPendingSecret  String?       @map("totp_pending_secret")
+  totpEnabledAt      DateTime?     @map("totp_enabled_at")
+  totpLastStep       Int?          @map("totp_last_step")
+  totpRecoveryCodes  String[]      @default([]) @map("totp_recovery_codes")
+  createdAt          DateTime      @default(now()) @map("created_at")
+  updatedAt          DateTime      @updatedAt @map("updated_at")
+  deletedAt          DateTime?     @map("deleted_at")
 
-  customRole              Role?                    @relation(fields: [customRoleId], references: [id], onDelete: SetNull)
+  /// Phase 40.4: the roles held, built-in and custom. Empty means `role` alone.
+  roles                   AdminStaffRole[]
   ownedLeads              Lead[]                   @relation("LeadOwner")
   managedTenants          Tenant[]                 @relation("TenantAccountManager")
   assignedTickets         SupportTicket[]          @relation("TicketAssignee")
@@ -339,6 +354,22 @@ model AdminStaff {
   @@index([status])
   @@index([deletedAt])
   @@map("admin_staff")
+}
+
+/// Phase 40.4: a role held by a member of staff. Several per person; their
+/// permissions add up. A Super Admin holds none (`AdminStaff.role` says it all).
+model AdminStaffRole {
+  adminStaffId String   @map("admin_staff_id") @db.Uuid
+  roleId       String   @map("role_id") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  adminStaff AdminStaff @relation(fields: [adminStaffId], references: [id], onDelete: Cascade)
+  /// Restrict: a role somebody holds is never deleted from under them.
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Restrict)
+
+  @@id([adminStaffId, roleId])
+  @@index([roleId])
+  @@map("admin_staff_roles")
 }
 
 /// A human login belonging to a Tenant.
@@ -395,7 +426,7 @@ model Role {
   updatedAt   DateTime @updatedAt @map("updated_at")
 
   permissions RolePermission[]
-  adminStaff  AdminStaff[]
+  adminStaff  AdminStaffRole[]
   tenantUsers TenantUser[]
 
   @@unique([side, key])
@@ -404,13 +435,16 @@ model Role {
 
 model Permission {
   id          String   @id @default(uuid()) @db.Uuid
-  key         String   @unique
+  /// Phase 40.5: admin and workspace permissions are separate namespaces.
+  side        RoleSide @default(ADMIN)
+  key         String
   group       String
   description String?
   createdAt   DateTime @default(now()) @map("created_at")
 
   roles RolePermission[]
 
+  @@unique([side, key])
   @@index([group])
   @@map("permissions")
 }

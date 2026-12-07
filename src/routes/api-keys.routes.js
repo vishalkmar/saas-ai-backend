@@ -2,7 +2,7 @@ import { Router } from 'express';
 
 import { asyncHandler } from '../lib/async-handler.js';
 import { identify, requireTenantUser } from '../middleware/authenticate.middleware.js';
-import { blockDuringImpersonation, requireTenantRole } from '../middleware/authorize.middleware.js';
+import { blockDuringImpersonation, requireTenantPermission } from '../middleware/authorize.middleware.js';
 import { validate } from '../middleware/validate.middleware.js';
 import { apiKeyIdParam, createApiKeySchema } from '../schemas/auth.schemas.js';
 import { issueApiKey, listApiKeys, revokeApiKey } from '../services/api-key.service.js';
@@ -23,7 +23,7 @@ router.use(identify, requireTenantUser);
 
 router.get(
   '/',
-  requireTenantRole('DEVELOPER'),
+  requireTenantPermission('api_keys:read'),
   asyncHandler(async (req, res) => {
     res.json({ data: await listApiKeys(req.auth.tenantId) });
   }),
@@ -31,7 +31,7 @@ router.get(
 
 router.post(
   '/',
-  requireTenantRole('DEVELOPER'),
+  requireTenantPermission('api_keys:manage'),
   blockDuringImpersonation,
   validate({ body: createApiKeySchema }),
   asyncHandler(async (req, res) => {
@@ -51,7 +51,7 @@ router.post(
 
 router.delete(
   '/:id',
-  requireTenantRole('DEVELOPER'),
+  requireTenantPermission('api_keys:manage'),
   blockDuringImpersonation,
   validate({ params: apiKeyIdParam }),
   asyncHandler(async (req, res) => {

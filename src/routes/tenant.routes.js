@@ -7,7 +7,7 @@ import { NotFoundError, ValidationError } from '../lib/errors.js';
 import { synthesise } from '../lib/media/tts.js';
 import { prisma } from '../lib/prisma.js';
 import { identify, requireTenantUser } from '../middleware/authenticate.middleware.js';
-import { requireTenantRole } from '../middleware/authorize.middleware.js';
+import { requireTenantPermission } from '../middleware/authorize.middleware.js';
 import { chatLimiter } from '../middleware/rate-limit.middleware.js';
 import { noBody, validate } from '../middleware/validate.middleware.js';
 import { configureWidgetSchema } from '../schemas/widget.schemas.js';
@@ -196,15 +196,15 @@ async function requireOwnAgent(tenantId, agentId) {
  * route here takes a tenant id from the client — one that did would be a route
  * that lets one customer read or edit another.
  *
- * **Reading is open to every member**; the shell, the overview and search are
- * what the dashboard is made of, and a Developer who cannot see the workspace
- * name has a broken product. **Writing is Owner-only**: company details appear
- * on invoices, branding appears in front of the customer's own customers, and
- * team changes decide who can do anything at all.
+ * Every route names the permission it needs (Phase 40.5,
+ * config/tenant-access.js); `/me` alone is open to every member, because the
+ * shell — who you are, which workspace — is what the dashboard is made of.
+ * The built-in roles keep what they always had: reading is open to every
+ * member, while company details, branding, the team, prompts, integrations
+ * and re-indexing are the Owner's.
  */
 router.use(identify, requireTenantUser);
 
-const ownerOnly = requireTenantRole('OWNER');
 
 // --- the shell (module 12.01) ------------------------------------------------
 
@@ -220,6 +220,7 @@ router.get(
 
 router.get(
   '/overview',
+  requireTenantPermission('workspace:read'),
   validate({ query: overviewQuerySchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: await getTenantOverview(req.auth.tenantId, { days: req.query.days }) });
@@ -235,6 +236,7 @@ router.get(
  */
 router.get(
   '/usage',
+  requireTenantPermission('workspace:read'),
   asyncHandler(async (req, res) => {
     res.json({ data: await getTenantUsage(req.auth.tenantId) });
   }),
@@ -244,6 +246,7 @@ router.get(
 
 router.get(
   '/search',
+  requireTenantPermission('workspace:read'),
   validate({ query: searchQuerySchema }),
   asyncHandler(async (req, res) => {
     res.json({
@@ -256,7 +259,7 @@ router.get(
 
 router.patch(
   '/profile',
-  ownerOnly,
+  requireTenantPermission('workspace:update'),
   validate({ body: updateProfileSchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: await updateProfile(req.auth.tenantId, req.body) });
@@ -271,7 +274,7 @@ router.patch(
  */
 router.patch(
   '/branding',
-  ownerOnly,
+  requireTenantPermission('workspace:update'),
   validate({ body: updateBrandingSchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: await updateBranding(req.auth.tenantId, req.body) });
@@ -283,6 +286,7 @@ router.patch(
 /** Readable by everyone: knowing who is in the workspace is not privileged. */
 router.get(
   '/team',
+  requireTenantPermission('team:read'),
   asyncHandler(async (req, res) => {
     res.json(await listTeam(req.auth.tenantId));
   }),
@@ -290,7 +294,7 @@ router.get(
 
 router.post(
   '/team',
-  ownerOnly,
+  requireTenantPermission('team:manage'),
   validate({ body: inviteMemberSchema }),
   asyncHandler(async (req, res) => {
     res.status(201).json({ data: await inviteMember(req.auth.tenantId, req.body) });
@@ -299,7 +303,7 @@ router.post(
 
 router.patch(
   '/team/:id/role',
-  ownerOnly,
+  requireTenantPermission('team:manage'),
   validate({ params: memberIdParam, body: changeRoleSchema }),
   asyncHandler(async (req, res) => {
     res.json({
@@ -310,7 +314,7 @@ router.patch(
 
 router.post(
   '/team/:id/resend-invite',
-  ownerOnly,
+  requireTenantPermission('team:manage'),
   validate({ body: noBody, params: memberIdParam }),
   asyncHandler(async (req, res) => {
     res.json({ data: await resendInvite(req.auth.tenantId, req.params.id) });
@@ -319,7 +323,7 @@ router.post(
 
 router.delete(
   '/team/:id',
-  ownerOnly,
+  requireTenantPermission('team:manage'),
   validate({ params: memberIdParam }),
   asyncHandler(async (req, res) => {
     await removeMember(req.auth.tenantId, req.params.id, req.auth.userId);
@@ -344,6 +348,7 @@ router.delete(
 /** What the file picker should accept, and how much room is left. */
 router.get(
   '/uploads/config',
+  requireTenantPermission('knowledge:read'),
   asyncHandler(async (req, res) => {
     res.json({
       data: {
@@ -358,6 +363,7 @@ router.get(
 /** Step 1: validate, reserve a row, and hand back a signature. */
 router.post(
   '/uploads',
+  requireTenantPermission('knowledge:add'),
   validate({ body: prepareUploadSchema }),
   asyncHandler(async (req, res) => {
     const data = await prepareUpload(req.auth.tenantId, {
@@ -381,6 +387,7 @@ router.post(
  */
 router.post(
   '/uploads/:id/content',
+  requireTenantPermission('knowledge:add'),
   validate({ params: dataSourceIdParam }),
   express.raw({ type: '*/*', limit: `${env.MAX_UPLOAD_MB}mb` }),
   asyncHandler(async (req, res) => {
@@ -392,6 +399,7 @@ router.post(
 /** Step 3: confirm with the provider, record the real size, queue it. */
 router.post(
   '/uploads/:id/complete',
+  requireTenantPermission('knowledge:add'),
   validate({ body: noBody, params: dataSourceIdParam }),
   asyncHandler(async (req, res) => {
     const data = await completeUpload(req.auth.tenantId, req.params.id);
@@ -415,6 +423,7 @@ router.post(
 /** Writing guidance (module 19.07). Static, so no agent is needed. */
 router.get(
   '/prompt/guidance',
+  requireTenantPermission('prompt:read'),
   asyncHandler(async (req, res) => {
     res.json({ data: promptGuidance() });
   }),
@@ -423,6 +432,7 @@ router.get(
 /** Everything the editor opens with: live, draft, history and guidance. */
 router.get(
   '/agents/:id/prompt',
+  requireTenantPermission('prompt:read'),
   validate({ params: promptAgentIdParam }),
   asyncHandler(async (req, res) => {
     res.json({ data: await getPromptWorkspace(req.auth.tenantId, req.params.id) });
@@ -431,6 +441,7 @@ router.get(
 
 router.get(
   '/agents/:id/prompt/versions',
+  requireTenantPermission('prompt:read'),
   validate({ params: promptAgentIdParam }),
   asyncHandler(async (req, res) => {
     res.json({ data: await listVersions(req.auth.tenantId, req.params.id) });
@@ -440,7 +451,7 @@ router.get(
 /** Create or update the single draft. */
 router.put(
   '/agents/:id/prompt/draft',
-  ownerOnly,
+  requireTenantPermission('prompt:edit'),
   validate({ params: promptAgentIdParam, body: saveDraftSchema }),
   asyncHandler(async (req, res) => {
     res.json({
@@ -451,7 +462,7 @@ router.put(
 
 router.delete(
   '/agents/:id/prompt/draft',
-  ownerOnly,
+  requireTenantPermission('prompt:edit'),
   validate({ params: promptAgentIdParam }),
   asyncHandler(async (req, res) => {
     res.json({ data: await discardDraft(req.auth.tenantId, req.params.id) });
@@ -461,7 +472,7 @@ router.delete(
 /** Make the draft the live persona (module 19.03). */
 router.post(
   '/agents/:id/prompt/publish',
-  ownerOnly,
+  requireTenantPermission('prompt:publish'),
   validate({ body: noBody, params: promptAgentIdParam }),
   asyncHandler(async (req, res) => {
     res.json({ data: await publishDraft(req.auth.tenantId, req.params.id, req.auth) });
@@ -471,7 +482,7 @@ router.post(
 /** Point the agent back at a version that already exists (module 19.03). */
 router.post(
   '/agents/:id/prompt/versions/:version/rollback',
-  ownerOnly,
+  requireTenantPermission('prompt:publish'),
   validate({ body: noBody, params: versionParam }),
   asyncHandler(async (req, res) => {
     res.json({
@@ -489,6 +500,7 @@ router.post(
  */
 router.post(
   '/agents/:id/prompt/preview',
+  requireTenantPermission('prompt:test'),
   chatLimiter,
   validate({ params: promptAgentIdParam, body: previewSchema }),
   asyncHandler(async (req, res) => {
@@ -522,6 +534,7 @@ router.post(
 /** What can be connected, and what each needs. */
 router.get(
   '/integrations/catalog',
+  requireTenantPermission('integrations:read'),
   asyncHandler(async (req, res) => {
     res.json({ data: integrationCatalog() });
   }),
@@ -529,6 +542,7 @@ router.get(
 
 router.get(
   '/integrations',
+  requireTenantPermission('integrations:read'),
   asyncHandler(async (req, res) => {
     res.json({ data: await listIntegrations(req.auth.tenantId) });
   }),
@@ -536,6 +550,7 @@ router.get(
 
 router.get(
   '/integrations/:id',
+  requireTenantPermission('integrations:read'),
   validate({ params: integrationIdParam }),
   asyncHandler(async (req, res) => {
     res.json({ data: await getIntegration(req.auth.tenantId, req.params.id) });
@@ -544,7 +559,7 @@ router.get(
 
 router.post(
   '/integrations',
-  ownerOnly,
+  requireTenantPermission('integrations:manage'),
   validate({ body: connectIntegrationSchema }),
   asyncHandler(async (req, res) => {
     res.status(201).json({
@@ -560,6 +575,7 @@ router.post(
 /** Ask the other end whether it still works (module 22.06). */
 router.post(
   '/integrations/:id/check',
+  requireTenantPermission('integrations:read'),
   validate({ body: noBody, params: integrationIdParam }),
   asyncHandler(async (req, res) => {
     res.json({ data: await checkIntegration(req.auth.tenantId, req.params.id) });
@@ -568,7 +584,7 @@ router.post(
 
 router.delete(
   '/integrations/:id',
-  ownerOnly,
+  requireTenantPermission('integrations:manage'),
   validate({ params: integrationIdParam }),
   asyncHandler(async (req, res) => {
     res.json({ data: await disconnectIntegration(req.auth.tenantId, req.params.id, req.auth) });
@@ -579,6 +595,7 @@ router.delete(
 
 router.get(
   '/whatsapp/status',
+  requireTenantPermission('integrations:read'),
   asyncHandler(async (req, res) => {
     res.json({ data: await whatsappStatus(req.auth.tenantId) });
   }),
@@ -593,7 +610,7 @@ router.get(
  */
 router.post(
   '/whatsapp/test',
-  ownerOnly,
+  requireTenantPermission('integrations:manage'),
   validate({ body: testSendSchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: await sendTestMessage({ tenantId: req.auth.tenantId, ...req.body }) });
@@ -603,7 +620,7 @@ router.post(
 /** Send an approved template — the only way to reach somebody outside it. */
 router.post(
   '/whatsapp/template',
-  ownerOnly,
+  requireTenantPermission('integrations:manage'),
   validate({ body: templateSendSchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: await sendApprovedTemplate({ tenantId: req.auth.tenantId, ...req.body }) });
@@ -621,6 +638,7 @@ router.post(
  */
 router.get(
   '/widget',
+  requireTenantPermission('integrations:read'),
   asyncHandler(async (req, res) => {
     res.json({ data: await widgetSettings(req.auth.tenantId) });
   }),
@@ -628,7 +646,7 @@ router.get(
 
 router.put(
   '/widget',
-  ownerOnly,
+  requireTenantPermission('integrations:manage'),
   validate({ body: configureWidgetSchema }),
   asyncHandler(async (req, res) => {
     res.json({
@@ -643,7 +661,7 @@ router.put(
 
 router.delete(
   '/widget',
-  ownerOnly,
+  requireTenantPermission('integrations:manage'),
   asyncHandler(async (req, res) => {
     res.json({ data: await disableWidget(req.auth.tenantId) });
   }),
@@ -653,6 +671,7 @@ router.delete(
 
 router.get(
   '/database/status',
+  requireTenantPermission('integrations:read'),
   asyncHandler(async (req, res) => {
     res.json({ data: await databaseStatus(req.auth.tenantId) });
   }),
@@ -666,6 +685,7 @@ router.get(
  */
 router.get(
   '/database/schema',
+  requireTenantPermission('integrations:read'),
   asyncHandler(async (req, res) => {
     res.json({ data: await readSchema(req.auth.tenantId) });
   }),
@@ -679,7 +699,7 @@ router.get(
  */
 router.put(
   '/database/tables',
-  ownerOnly,
+  requireTenantPermission('integrations:manage'),
   validate({ body: shareTablesSchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: await shareTables(req.auth.tenantId, req.body.allowedTables) });
@@ -689,6 +709,7 @@ router.put(
 /** What the agent has read, and what was refused (module 24.06). */
 router.get(
   '/database/queries',
+  requireTenantPermission('integrations:read'),
   validate({ query: queryLogQuerySchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: await listQueryLog(req.auth.tenantId, req.query) });
@@ -705,8 +726,8 @@ router.get(
  */
 router.post(
   '/database/try',
+  requireTenantPermission('integrations:manage'),
   chatLimiter,
-  ownerOnly,
   validate({ body: tryQuestionSchema }),
   asyncHandler(async (req, res) => {
     const result = await answerFromDatabase({
@@ -726,6 +747,7 @@ router.post(
 
 router.get(
   '/email/status',
+  requireTenantPermission('integrations:read'),
   asyncHandler(async (req, res) => {
     res.json({ data: await emailStatus(req.auth.tenantId) });
   }),
@@ -740,7 +762,7 @@ router.get(
  */
 router.patch(
   '/email/settings',
-  ownerOnly,
+  requireTenantPermission('integrations:manage'),
   validate({ body: emailSettingsSchema }),
   asyncHandler(async (req, res) => {
     const integration = await findByType(req.auth.tenantId, 'EMAIL');
@@ -762,6 +784,7 @@ router.patch(
 /** Replies waiting for a person to look at them (module 23.03). */
 router.get(
   '/email/drafts',
+  requireTenantPermission('inbox:read'),
   asyncHandler(async (req, res) => {
     res.json({ data: await listDrafts(req.auth.tenantId) });
   }),
@@ -775,6 +798,7 @@ router.get(
  */
 router.post(
   '/email/drafts/:id/send',
+  requireTenantPermission('inbox:reply'),
   validate({ params: draftIdParam, body: sendDraftSchema }),
   asyncHandler(async (req, res) => {
     res.json({
@@ -789,8 +813,8 @@ router.post(
 /** Read the mailbox now, rather than waiting for the next scheduled poll. */
 router.post(
   '/email/poll',
+  requireTenantPermission('integrations:manage'),
   validate({ body: noBody }),
-  ownerOnly,
   asyncHandler(async (req, res) => {
     const integration = await requireOwnMailbox(req.auth.tenantId);
     res.json({ data: await pollMailbox(integration, { limit: 25 }) });
@@ -810,6 +834,7 @@ router.post(
  */
 router.get(
   '/voice/capability',
+  requireTenantPermission('playground:use'),
   asyncHandler(async (req, res) => {
     res.json({ data: { ...voiceCapability(), telephony: telephonyCapability() } });
   }),
@@ -818,6 +843,7 @@ router.get(
 /** Open a call (module 21.01). */
 router.post(
   '/voice/calls',
+  requireTenantPermission('playground:use'),
   validate({ body: openCallSchema }),
   asyncHandler(async (req, res) => {
     const { agentId, useDraft, record } = req.body;
@@ -847,6 +873,7 @@ router.post(
  */
 router.post(
   '/voice/calls/:id/utterance',
+  requireTenantPermission('playground:use'),
   chatLimiter,
   validate({ params: callIdParam, query: utteranceQuerySchema }),
   express.raw({
@@ -887,6 +914,7 @@ router.post(
 /** Speak a specific line — the greeting, or the consent announcement. */
 router.post(
   '/voice/speak',
+  requireTenantPermission('playground:use'),
   chatLimiter,
   validate({ body: speakSchema }),
   asyncHandler(async (req, res) => {
@@ -910,6 +938,7 @@ router.post(
 /** The caller's answer to the recording announcement (module 21.05). */
 router.post(
   '/voice/calls/:id/consent',
+  requireTenantPermission('playground:use'),
   validate({ params: callIdParam, body: consentSchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: setRecordingConsent(req.params.id, req.body.consented) });
@@ -918,6 +947,7 @@ router.post(
 
 router.get(
   '/voice/calls/:id',
+  requireTenantPermission('playground:use'),
   validate({ params: callIdParam }),
   asyncHandler(async (req, res) => {
     res.json({ data: getSession(req.params.id, req.auth.tenantId) });
@@ -927,6 +957,7 @@ router.get(
 /** Hang up: store the recording, bill the minutes, close the conversation. */
 router.post(
   '/voice/calls/:id/hangup',
+  requireTenantPermission('playground:use'),
   validate({ body: noBody, params: callIdParam }),
   asyncHandler(async (req, res) => {
     res.json({ data: await closeSession(req.params.id, { reason: 'hangup' }) });
@@ -951,6 +982,7 @@ router.post(
  */
 router.post(
   '/chat/stream',
+  requireTenantPermission('playground:use'),
   chatLimiter,
   validate({ body: chatSchema }),
   asyncHandler(async (req, res) => {
@@ -992,6 +1024,7 @@ router.post(
 /** The same turn, without streaming — for callers that just want the answer. */
 router.post(
   '/chat',
+  requireTenantPermission('playground:use'),
   chatLimiter,
   validate({ body: chatSchema }),
   asyncHandler(async (req, res) => {
@@ -1014,6 +1047,7 @@ router.post(
 /** How a reader rates one answer (module 20.07). */
 router.post(
   '/messages/:id/feedback',
+  requireTenantPermission('playground:use'),
   validate({ params: messageIdParam, body: messageFeedbackSchema }),
   asyncHandler(async (req, res) => {
     res.json({
@@ -1025,6 +1059,7 @@ router.post(
 /** How a reader rates the whole visit (module 20.07). */
 router.post(
   '/conversations/:id/rating',
+  requireTenantPermission('inbox:update'),
   validate({ params: conversationIdParam, body: conversationRatingSchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: await rateConversation(req.auth.tenantId, req.params.id, req.body) });
@@ -1034,6 +1069,7 @@ router.post(
 /** End a conversation, so its duration is a fact rather than "still open". */
 router.post(
   '/conversations/:id/close',
+  requireTenantPermission('inbox:update'),
   validate({ body: noBody, params: conversationIdParam }),
   asyncHandler(async (req, res) => {
     res.json({ data: await closeConversation(req.auth.tenantId, req.params.id) });
@@ -1051,6 +1087,7 @@ router.post(
  */
 router.post(
   '/ask',
+  requireTenantPermission('playground:use'),
   chatLimiter,
   validate({ body: askSchema }),
   asyncHandler(async (req, res) => {
@@ -1079,6 +1116,7 @@ router.post(
 /** Whether this deployment can answer at all, and with which models. */
 router.get(
   '/ask/status',
+  requireTenantPermission('playground:use'),
   asyncHandler(async (req, res) => {
     res.json({ data: agentCapability() });
   }),
@@ -1086,6 +1124,7 @@ router.get(
 
 router.get(
   '/conversations',
+  requireTenantPermission('inbox:read'),
   validate({ query: listConversationsQuerySchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: await listConversations(req.auth.tenantId, req.query) });
@@ -1094,6 +1133,7 @@ router.get(
 
 router.get(
   '/conversations/:id',
+  requireTenantPermission('inbox:read'),
   validate({ params: conversationIdParam }),
   asyncHandler(async (req, res) => {
     res.json({ data: await getConversation(req.auth.tenantId, req.params.id) });
@@ -1112,6 +1152,7 @@ router.get(
  */
 router.post(
   '/retrieve',
+  requireTenantPermission('playground:use'),
   chatLimiter,
   validate({ body: retrieveSchema }),
   asyncHandler(async (req, res) => {
@@ -1122,6 +1163,7 @@ router.post(
 /** Which version is live, how much is searchable, and what is still waiting. */
 router.get(
   '/agents/:id/index',
+  requireTenantPermission('knowledge:read'),
   validate({ params: agentIdParam }),
   asyncHandler(async (req, res) => {
     res.json({ data: await indexStatus(req.auth.tenantId, req.params.id) });
@@ -1136,7 +1178,7 @@ router.get(
  */
 router.post(
   '/agents/:id/reindex',
-  ownerOnly,
+  requireTenantPermission('knowledge:reindex'),
   validate({ body: noBody, params: agentIdParam }),
   asyncHandler(async (req, res) => {
     res.json({ data: await reembedAgent(req.auth.tenantId, req.params.id) });
@@ -1154,6 +1196,7 @@ router.post(
  */
 router.post(
   '/websites',
+  requireTenantPermission('knowledge:add'),
   validate({ body: crawlSiteSchema }),
   asyncHandler(async (req, res) => {
     const dataSource = await addWebsite(req.auth.tenantId, {
@@ -1174,6 +1217,7 @@ router.post(
 /** Paste the markup of a page the crawler cannot reach. */
 router.post(
   '/html',
+  requireTenantPermission('knowledge:add'),
   validate({ body: htmlSnippetSchema }),
   asyncHandler(async (req, res) => {
     const dataSource = await addHtmlSnippet(req.auth.tenantId, {
@@ -1194,6 +1238,7 @@ router.post(
 /** Re-crawl now, or change how often it happens on its own. */
 router.post(
   '/data-sources/:id/recrawl',
+  requireTenantPermission('knowledge:add'),
   validate({ body: noBody, params: dataSourceIdParam }),
   asyncHandler(async (req, res) => {
     res.json({ data: await recrawlNow(req.auth.tenantId, req.params.id) });
@@ -1202,6 +1247,7 @@ router.post(
 
 router.patch(
   '/data-sources/:id/refresh',
+  requireTenantPermission('knowledge:add'),
   validate({ params: dataSourceIdParam, body: refreshScheduleSchema }),
   asyncHandler(async (req, res) => {
     res.json({
@@ -1212,6 +1258,7 @@ router.patch(
 
 router.get(
   '/data-sources',
+  requireTenantPermission('knowledge:read'),
   validate({ query: listSourcesQuerySchema }),
   asyncHandler(async (req, res) => {
     res.json({
@@ -1231,6 +1278,7 @@ router.get(
  */
 router.get(
   '/data-sources/:id/content',
+  requireTenantPermission('knowledge:read'),
   validate({ params: dataSourceIdParam }),
   asyncHandler(async (req, res) => {
     /*
@@ -1273,6 +1321,7 @@ router.get(
  */
 router.patch(
   '/data-sources/:id/transcript',
+  requireTenantPermission('knowledge:add'),
   validate({ params: dataSourceIdParam, body: reviseTranscriptSchema }),
   asyncHandler(async (req, res) => {
     const data = await reviseTranscript(req.auth.tenantId, req.params.id, req.body.text, req.auth.userId);
@@ -1282,6 +1331,7 @@ router.patch(
 
 router.delete(
   '/data-sources/:id',
+  requireTenantPermission('knowledge:delete'),
   validate({ params: dataSourceIdParam }),
   asyncHandler(async (req, res) => {
     await removeDataSource(req.auth.tenantId, req.params.id);
@@ -1291,6 +1341,7 @@ router.delete(
 
 router.get(
   '/ingestion-jobs',
+  requireTenantPermission('knowledge:read'),
   validate({ query: listJobsQuerySchema }),
   asyncHandler(async (req, res) => {
     res.json({
@@ -1302,6 +1353,7 @@ router.get(
 
 router.post(
   '/ingestion-jobs/:id/retry',
+  requireTenantPermission('knowledge:add'),
   validate({ body: noBody, params: jobIdParam }),
   asyncHandler(async (req, res) => {
     res.json({ data: await retryIngestion(req.auth.tenantId, req.params.id) });

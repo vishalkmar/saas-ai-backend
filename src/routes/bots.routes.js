@@ -6,6 +6,7 @@ import { executeApiCall } from '../lib/bot-http.js';
 import { asyncHandler } from '../lib/async-handler.js';
 import { NotFoundError } from '../lib/errors.js';
 import { identify, requireTenantUser } from '../middleware/authenticate.middleware.js';
+import { requireTenantPermission } from '../middleware/authorize.middleware.js';
 import { createLimiter } from '../middleware/rate-limit.middleware.js';
 import { noBody, validate } from '../middleware/validate.middleware.js';
 import {
@@ -68,6 +69,7 @@ const assetsLimiter = createLimiter({ windowMs: 60_000, limit: 15, prefix: 'rl:b
 
 router.get(
   '/media',
+  requireTenantPermission('bots:read'),
   validate({ query: z.object({ key: z.string().min(1).max(200) }).strict() }),
   asyncHandler(async (req, res) => {
     const { bytes, mimeType } = await readBotMedia(req.auth.tenantId, req.query.key);
@@ -81,6 +83,7 @@ router.get(
 
 router.post(
   '/media',
+  requireTenantPermission('bots:edit'),
   assetsLimiter,
   validate({ query: z.object({ mime: z.string().max(100), filename: z.string().min(1).max(150) }).strict() }),
   raw({ type: 'application/octet-stream', limit: '16mb' }),
@@ -92,6 +95,7 @@ router.post(
 );
 router.get(
   '/locations',
+  requireTenantPermission('bots:edit'),
   assetsLimiter,
   validate({ query: z.object({ q: z.string().trim().min(3).max(200) }).strict() }),
   asyncHandler(async (req, res) => {
@@ -101,6 +105,7 @@ router.get(
 
 router.get(
   '/',
+  requireTenantPermission('bots:read'),
   validate({ query: listBotsQuery }),
   asyncHandler(async (req, res) => {
     res.json({ data: await listBots(req.auth.tenantId, req.query) });
@@ -109,6 +114,7 @@ router.get(
 
 router.get(
   '/options',
+  requireTenantPermission('bots:read'),
   asyncHandler(async (req, res) => {
     res.json({ data: await botOptions(req.auth.tenantId) });
   }),
@@ -116,6 +122,7 @@ router.get(
 
 router.post(
   '/',
+  requireTenantPermission('bots:edit'),
   validate({ body: createBotSchema }),
   asyncHandler(async (req, res) => {
     const bot = await createBot({ tenantId: req.auth.tenantId, userId: req.auth.userId, ...req.body });
@@ -125,6 +132,7 @@ router.post(
 
 router.post(
   '/test-api',
+  requireTenantPermission('bots:edit'),
   testApiLimiter,
   validate({ body: testApiSchema }),
   asyncHandler(async (req, res) => {
@@ -135,6 +143,7 @@ router.post(
 
 router.get(
   '/:id',
+  requireTenantPermission('bots:read'),
   validate({ params: botIdParam }),
   asyncHandler(async (req, res) => {
     res.json({ data: await getBot(req.auth.tenantId, req.params.id) });
@@ -143,6 +152,7 @@ router.get(
 
 router.patch(
   '/:id',
+  requireTenantPermission('bots:edit'),
   validate({ params: botIdParam, body: updateBotSchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: await updateBot(req.auth.tenantId, req.params.id, req.body) });
@@ -151,6 +161,7 @@ router.patch(
 
 router.put(
   '/:id/flow',
+  requireTenantPermission('bots:edit'),
   validate({ params: botIdParam, body: saveFlowSchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: await saveFlow(req.auth.tenantId, req.params.id, req.body.flow) });
@@ -159,6 +170,7 @@ router.put(
 
 router.post(
   '/:id/publish',
+  requireTenantPermission('bots:publish'),
   validate({ params: botIdParam, body: noBody }),
   asyncHandler(async (req, res) => {
     res.json({ data: await publishBot(req.auth.tenantId, req.params.id) });
@@ -167,6 +179,7 @@ router.post(
 
 router.post(
   '/:id/unpublish',
+  requireTenantPermission('bots:publish'),
   validate({ params: botIdParam, body: noBody }),
   asyncHandler(async (req, res) => {
     res.json({ data: await unpublishBot(req.auth.tenantId, req.params.id) });
@@ -175,6 +188,7 @@ router.post(
 
 router.post(
   '/:id/duplicate',
+  requireTenantPermission('bots:edit'),
   validate({ params: botIdParam, body: noBody }),
   asyncHandler(async (req, res) => {
     const copy = await duplicateBot({
@@ -188,6 +202,7 @@ router.post(
 
 router.delete(
   '/:id',
+  requireTenantPermission('bots:delete'),
   validate({ params: botIdParam }),
   asyncHandler(async (req, res) => {
     await deleteBot(req.auth.tenantId, req.params.id);
@@ -197,6 +212,7 @@ router.delete(
 
 router.get(
   '/:id/sessions',
+  requireTenantPermission('bots:read'),
   validate({ params: botIdParam, query: sessionsQuery }),
   asyncHandler(async (req, res) => {
     const data = await listSessions(req.auth.tenantId, req.params.id, {
@@ -209,6 +225,7 @@ router.get(
 
 router.post(
   '/:id/test',
+  requireTenantPermission('bots:edit'),
   testChatLimiter,
   validate({ params: botIdParam, body: startTestSchema }),
   asyncHandler(async (req, res) => {
@@ -225,6 +242,7 @@ router.post(
 
 router.get(
   '/:id/test/:sessionId',
+  requireTenantPermission('bots:edit'),
   validate({ params: sessionIdParam }),
   asyncHandler(async (req, res) => {
     const session = await getTestSession(req.auth.tenantId, req.params.id, req.params.sessionId);
@@ -235,6 +253,7 @@ router.get(
 
 router.post(
   '/:id/test/:sessionId',
+  requireTenantPermission('bots:edit'),
   testChatLimiter,
   validate({ params: sessionIdParam, body: replyTestSchema }),
   asyncHandler(async (req, res) => {

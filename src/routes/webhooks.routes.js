@@ -3,7 +3,7 @@ import { Router } from 'express';
 import { webhookEventTypes } from '../config/events.js';
 import { asyncHandler } from '../lib/async-handler.js';
 import { identify, requireTenantUser } from '../middleware/authenticate.middleware.js';
-import { requireTenantRole } from '../middleware/authorize.middleware.js';
+import { requireTenantPermission } from '../middleware/authorize.middleware.js';
 import { noBody, validate } from '../middleware/validate.middleware.js';
 import {
   createEndpointSchema,
@@ -28,15 +28,16 @@ const router = Router();
  * **Owner and Developer**, not Editor: this is integration plumbing, and the
  * signing secret it hands back is a credential. An Editor works on content.
  */
-router.use(identify, requireTenantUser, requireTenantRole('OWNER', 'DEVELOPER'));
+router.use(identify, requireTenantUser);
 
 /** Which events can be subscribed to. Declared before `/:id`. */
-router.get('/events', (req, res) => {
+router.get('/events', requireTenantPermission('webhooks:read'), (req, res) => {
   res.json({ data: webhookEventTypes() });
 });
 
 router.get(
   '/',
+  requireTenantPermission('webhooks:read'),
   asyncHandler(async (req, res) => {
     res.json({ data: await listEndpoints(req.auth.tenantId) });
   }),
@@ -51,6 +52,7 @@ router.get(
  */
 router.post(
   '/',
+  requireTenantPermission('webhooks:manage'),
   validate({ body: createEndpointSchema }),
   asyncHandler(async (req, res) => {
     const endpoint = await createEndpoint(req.auth.tenantId, req.body);
@@ -65,6 +67,7 @@ router.post(
 
 router.patch(
   '/:id',
+  requireTenantPermission('webhooks:manage'),
   validate({ params: endpointIdParam, body: updateEndpointSchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: await updateEndpoint(req.auth.tenantId, req.params.id, req.body) });
@@ -73,6 +76,7 @@ router.patch(
 
 router.delete(
   '/:id',
+  requireTenantPermission('webhooks:manage'),
   validate({ params: endpointIdParam }),
   asyncHandler(async (req, res) => {
     await deleteEndpoint(req.auth.tenantId, req.params.id);
@@ -82,6 +86,7 @@ router.delete(
 
 router.post(
   '/:id/rotate-secret',
+  requireTenantPermission('webhooks:manage'),
   validate({ body: noBody, params: endpointIdParam }),
   asyncHandler(async (req, res) => {
     const endpoint = await rotateSecret(req.auth.tenantId, req.params.id);
@@ -100,6 +105,7 @@ router.post(
  */
 router.post(
   '/:id/test',
+  requireTenantPermission('webhooks:manage'),
   validate({ body: noBody, params: endpointIdParam }),
   asyncHandler(async (req, res) => {
     res.json({ data: await sendTestEvent(req.auth.tenantId, req.params.id) });
@@ -109,6 +115,7 @@ router.post(
 /** Recent attempts, so a customer can debug their own receiver. */
 router.get(
   '/:id/deliveries',
+  requireTenantPermission('webhooks:read'),
   validate({ params: endpointIdParam }),
   asyncHandler(async (req, res) => {
     res.json({ data: await listDeliveries(req.auth.tenantId, req.params.id) });

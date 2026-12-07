@@ -2,7 +2,7 @@ import { Router } from 'express';
 
 import { asyncHandler } from '../../lib/async-handler.js';
 import { identify, requireAdmin } from '../../middleware/authenticate.middleware.js';
-import { requireAdminRole } from '../../middleware/authorize.middleware.js';
+import { requireAdminPermission as can } from '../../middleware/authorize.middleware.js';
 import { auditAction, jobName } from '../../middleware/audit.middleware.js';
 import { noBody, validate } from '../../middleware/validate.middleware.js';
 import { impersonateSchema } from '../../schemas/auth.schemas.js';
@@ -15,11 +15,7 @@ import {
   suspendTenantSchema,
   tenantIdParam,
 } from '../../schemas/tenant.schemas.js';
-import {
-  assertMayImpersonate,
-  endImpersonation,
-  startImpersonation,
-} from '../../services/impersonation.service.js';
+import { endImpersonation, startImpersonation } from '../../services/impersonation.service.js';
 import {
   activateTenant,
   changePlan,
@@ -44,16 +40,13 @@ const router = Router();
  */
 router.use(identify, requireAdmin);
 
-const canRead = requireAdminRole('SALES', 'FINANCE_ADMIN', 'SUPPORT_AGENT');
-const canProvision = requireAdminRole(); // Super Admin only
-
 // --- jobs, before /:id so they are not parsed as a tenant id -----------------
 
 router.post(
   '/jobs/retention-sweep',
   auditAction('job.run_manually', { entityType: 'Job', entityId: jobName }),
   validate({ body: noBody }),
-  canProvision,
+  can('customers:run_jobs'),
   asyncHandler(async (req, res) => {
     // `dryRun` first is the point: the destructive version should be something
     // you opt into after seeing the list.
@@ -65,7 +58,7 @@ router.post(
 
 router.get(
   '/',
-  canRead,
+  can('customers:read'),
   validate({ query: listTenantsQuerySchema }),
   asyncHandler(async (req, res) => {
     res.json(await listTenants(req.query));
@@ -74,7 +67,7 @@ router.get(
 
 router.get(
   '/:id',
-  canRead,
+  can('customers:read'),
   validate({ params: tenantIdParam }),
   asyncHandler(async (req, res) => {
     res.json({ data: await getTenantDetail(req.params.id) });
@@ -83,7 +76,7 @@ router.get(
 
 router.get(
   '/:id/audit',
-  canRead,
+  can('customers:read'),
   validate({ params: tenantIdParam }),
   asyncHandler(async (req, res) => {
     res.json({ data: await getTenantAuditLog(req.params.id) });
@@ -92,7 +85,7 @@ router.get(
 
 router.get(
   '/:id/export',
-  canProvision,
+  can('customers:export_data'),
   validate({ params: tenantIdParam }),
   asyncHandler(async (req, res) => {
     const data = await exportTenantData(req.params.id);
@@ -110,7 +103,7 @@ router.get(
 
 router.post(
   '/:id/activate',
-  canProvision,
+  can('customers:activate'),
   validate({ params: tenantIdParam, body: activateTenantSchema }),
   asyncHandler(async (req, res) => {
     const result = await activateTenant(req.params.id, req.body);
@@ -126,7 +119,7 @@ router.post(
 
 router.post(
   '/:id/suspend',
-  canProvision,
+  can('customers:suspend'),
   validate({ params: tenantIdParam, body: suspendTenantSchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: await suspendTenant(req.params.id, req.body.reason) });
@@ -135,7 +128,7 @@ router.post(
 
 router.post(
   '/:id/reactivate',
-  canProvision,
+  can('customers:suspend'),
   validate({ params: tenantIdParam, body: reactivateTenantSchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: await reactivateTenant(req.params.id, req.body.reason) });
@@ -144,7 +137,7 @@ router.post(
 
 router.post(
   '/:id/change-plan',
-  canProvision,
+  can('customers:change_plan'),
   validate({ params: tenantIdParam, body: changePlanSchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: await changePlan(req.params.id, req.body) });
@@ -153,7 +146,7 @@ router.post(
 
 router.post(
   '/:id/offboard',
-  canProvision,
+  can('customers:offboard'),
   validate({ params: tenantIdParam, body: offboardTenantSchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: await offboardTenant(req.params.id, req.body) });
@@ -164,10 +157,9 @@ router.post(
 
 router.post(
   '/:id/impersonate',
+  can('customers:impersonate'),
   validate({ params: tenantIdParam, body: impersonateSchema }),
   asyncHandler(async (req, res) => {
-    assertMayImpersonate(req.auth.role);
-
     res.json(
       await startImpersonation({
         tenantId: req.params.id,

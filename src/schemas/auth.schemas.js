@@ -25,6 +25,32 @@ export const loginSchema = z.object({
   password: z.string().min(1, 'Enter your password').max(200),
 });
 
+/**
+ * A staff Login ID (Phase 40.3): `ravi.shah`, `finance-01`. Lowercase letters,
+ * digits, dot, dash and underscore; never an `@`, so it cannot be mistaken
+ * for an email address at sign-in.
+ */
+export const loginIdSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .min(3, 'Use at least 3 characters')
+  .max(40, 'Use at most 40 characters')
+  .regex(
+    /^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$/,
+    'Use letters, digits, dots, dashes or underscores, starting and ending with a letter or digit',
+  );
+
+/** Admin sign-in takes a Login ID or the work email in `login`; `email` is still accepted. */
+export const adminLoginSchema = z
+  .object({
+    login: z.string().trim().toLowerCase().min(1, 'Enter your Login ID or email').max(254).optional(),
+    email: z.string().trim().toLowerCase().min(1).max(254).optional(),
+    password: z.string().min(1, 'Enter your password').max(200),
+  })
+  .refine((value) => value.login || value.email, { message: 'Enter your Login ID or email', path: ['login'] })
+  .transform(({ login, email, password }) => ({ login: login ?? email, password }));
+
 export const tenantLoginSchema = loginSchema.extend({
   /** Only needed when one address belongs to more than one workspace. */
   tenantSlug: z
@@ -86,3 +112,18 @@ export const apiKeyIdParam = z.object({
 export const tenantIdParam = z.object({
   id: z.string().uuid('Invalid tenant id'),
 });
+
+// --- two-step sign-in (Phase 40.4) ---------------------------------------------
+
+/** A 6-digit app code or a recovery code (`k7m2p-x9q4r`). */
+const secondFactorCode = z.string().trim().min(6, 'Enter the code').max(20);
+
+export const secondFactorLoginSchema = z
+  .object({ challenge: z.string().min(20).max(2000), code: secondFactorCode })
+  .strict();
+
+export const twoFactorPasswordSchema = z.object({ password: z.string().min(1).max(200) }).strict();
+export const twoFactorCodeSchema = z.object({ code: secondFactorCode }).strict();
+export const twoFactorDisableSchema = z
+  .object({ password: z.string().min(1).max(200), code: secondFactorCode })
+  .strict();

@@ -2,7 +2,7 @@ import { Router } from 'express';
 
 import { asyncHandler } from '../lib/async-handler.js';
 import { identify, requireTenantUser } from '../middleware/authenticate.middleware.js';
-import { requireTenantRole } from '../middleware/authorize.middleware.js';
+import { requireTenantPermission } from '../middleware/authorize.middleware.js';
 import { noBody, validate } from '../middleware/validate.middleware.js';
 import { generateReportSchema, listReportsQuerySchema, reportIdParam } from '../schemas/report.schemas.js';
 import {
@@ -34,10 +34,11 @@ import {
  */
 const router = Router();
 
-router.use(identify, requireTenantUser, requireTenantRole('EDITOR'));
+router.use(identify, requireTenantUser);
 
 router.post(
   '/generate',
+  requireTenantPermission('reports:generate'),
   validate({ body: generateReportSchema }),
   asyncHandler(async (req, res) => {
     const report = await requestReport({
@@ -51,6 +52,7 @@ router.post(
 
 router.get(
   '/',
+  requireTenantPermission('reports:read'),
   validate({ query: listReportsQuerySchema }),
   asyncHandler(async (req, res) => {
     const { reports, quota } = await listReports(req.auth.tenantId, req.query);
@@ -60,6 +62,7 @@ router.get(
 
 router.get(
   '/:id',
+  requireTenantPermission('reports:read'),
   validate({ params: reportIdParam }),
   asyncHandler(async (req, res) => {
     res.json({ data: await getReport(req.auth.tenantId, req.params.id) });
@@ -74,6 +77,7 @@ router.get(
  */
 router.get(
   '/:id/download',
+  requireTenantPermission('reports:read'),
   validate({ params: reportIdParam }),
   asyncHandler(async (req, res) => {
     const file = await downloadReport(req.auth.tenantId, req.params.id);
@@ -92,6 +96,7 @@ router.get(
 
 router.post(
   '/:id/rerun',
+  requireTenantPermission('reports:generate'),
   validate({ body: noBody, params: reportIdParam }),
   asyncHandler(async (req, res) => {
     const report = await rerunReport(req.auth.tenantId, req.params.id, req.auth.userId);
@@ -101,6 +106,7 @@ router.post(
 
 router.delete(
   '/:id',
+  requireTenantPermission('reports:delete'),
   validate({ params: reportIdParam }),
   asyncHandler(async (req, res) => {
     await deleteReport(req.auth.tenantId, req.params.id);

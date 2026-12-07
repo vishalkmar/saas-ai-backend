@@ -152,7 +152,16 @@ export async function confirmPasswordReset({ token, password }) {
       isAdmin
         ? prisma.adminStaff.update({
             where: { id: subjectId },
-            data: { passwordHash, ...(accepting ? { status: 'ACTIVE' } : {}) },
+            // A reset link proves the inbox, so the password they chose is
+            // theirs: no forced change, and any lockout ends (Phase 40.3).
+            data: {
+              passwordHash,
+              mustChangePassword: false,
+              passwordChangedAt: new Date(),
+              failedLoginCount: 0,
+              lockedUntil: null,
+              ...(accepting ? { status: 'ACTIVE' } : {}),
+            },
           })
         : prisma.tenantUser.update({
             where: { id: subjectId },

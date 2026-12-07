@@ -43,8 +43,22 @@ export class UnauthorizedError extends AppError {
 }
 
 export class ForbiddenError extends AppError {
-  constructor(message = 'You do not have permission to perform this action.') {
-    super({ code: 'FORBIDDEN', message, status: 403 });
+  constructor(message = 'You do not have permission to perform this action.', details = undefined) {
+    super({ code: 'FORBIDDEN', message, status: 403, details });
+  }
+}
+
+/**
+ * The error every admin route answers while a temporary password is in use.
+ * The console reads the code and sends them to the change-password screen.
+ */
+export class PasswordChangeRequiredError extends AppError {
+  constructor() {
+    super({
+      code: 'PASSWORD_CHANGE_REQUIRED',
+      message: 'Choose a new password before using the console.',
+      status: 403,
+    });
   }
 }
 

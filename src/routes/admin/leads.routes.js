@@ -2,7 +2,7 @@ import { Router } from 'express';
 
 import { asyncHandler } from '../../lib/async-handler.js';
 import { identify, requireAdmin } from '../../middleware/authenticate.middleware.js';
-import { requireAdminRole } from '../../middleware/authorize.middleware.js';
+import { requireAdminPermission as can } from '../../middleware/authorize.middleware.js';
 import { validate } from '../../middleware/validate.middleware.js';
 import {
   addNoteSchema,
@@ -45,16 +45,13 @@ const BOM = String.fromCharCode(0xfeff);
  */
 router.use(identify, requireAdmin);
 
-const canRead = requireAdminRole('SALES', 'SUPPORT_AGENT');
-const canWrite = requireAdminRole('SALES');
-
 // -----------------------------------------------------------------------------
 // Read
 // -----------------------------------------------------------------------------
 
 router.get(
   '/pipeline',
-  canRead,
+  can('leads:read'),
   validate({ query: listLeadsQuerySchema.partial() }),
   asyncHandler(async (req, res) => {
     res.json(await getPipeline(req.query));
@@ -68,7 +65,7 @@ router.get(
  */
 router.get(
   '/export',
-  canRead,
+  can('leads:export'),
   validate({ query: listLeadsQuerySchema.partial() }),
   asyncHandler(async (req, res) => {
     const { csv, count } = await exportLeadsCsv(req.query);
@@ -86,7 +83,7 @@ router.get(
 
 router.get(
   '/',
-  canRead,
+  can('leads:read'),
   validate({ query: listLeadsQuerySchema }),
   asyncHandler(async (req, res) => {
     res.json(await listLeads(req.query));
@@ -95,7 +92,7 @@ router.get(
 
 router.get(
   '/:id',
-  canRead,
+  can('leads:read'),
   validate({ params: leadIdParam }),
   asyncHandler(async (req, res) => {
     res.json({ data: await getLead(req.params.id) });
@@ -108,7 +105,7 @@ router.get(
 
 router.post(
   '/',
-  canWrite,
+  can('leads:create'),
   validate({ body: createLeadSchema }),
   asyncHandler(async (req, res) => {
     res.status(201).json({ data: await createLead(req.body) });
@@ -117,7 +114,7 @@ router.post(
 
 router.patch(
   '/:id',
-  canWrite,
+  can('leads:update'),
   validate({ params: leadIdParam, body: updateLeadSchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: await updateLead(req.params.id, req.body) });
@@ -126,7 +123,7 @@ router.patch(
 
 router.patch(
   '/:id/stage',
-  canWrite,
+  can('leads:update'),
   validate({ params: leadIdParam, body: updateStageSchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: await updateStage(req.params.id, req.body) });
@@ -135,7 +132,7 @@ router.patch(
 
 router.post(
   '/:id/notes',
-  canWrite,
+  can('leads:update'),
   validate({ params: leadIdParam, body: addNoteSchema }),
   asyncHandler(async (req, res) => {
     res.status(201).json({ data: await addNote(req.params.id, req.body.body) });
@@ -144,7 +141,7 @@ router.post(
 
 router.post(
   '/:id/convert',
-  canWrite,
+  can('leads:convert'),
   validate({ params: leadIdParam, body: convertLeadSchema }),
   asyncHandler(async (req, res) => {
     // Creates a PENDING tenant only. Activation is a separate, explicit admin
@@ -155,7 +152,7 @@ router.post(
 
 router.delete(
   '/:id',
-  canWrite,
+  can('leads:delete'),
   validate({ params: leadIdParam }),
   asyncHandler(async (req, res) => {
     await archiveLead(req.params.id, req.query.reason);

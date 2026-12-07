@@ -2,7 +2,7 @@ import { Router } from 'express';
 
 import { asyncHandler } from '../../lib/async-handler.js';
 import { identify, requireAdmin } from '../../middleware/authenticate.middleware.js';
-import { requireAdminRole } from '../../middleware/authorize.middleware.js';
+import { requireAdminPermission as can } from '../../middleware/authorize.middleware.js';
 import { auditAction } from '../../middleware/audit.middleware.js';
 import { noBody, validate } from '../../middleware/validate.middleware.js';
 import {
@@ -43,12 +43,11 @@ const router = Router();
  */
 router.use(identify, requireAdmin);
 
-const canEdit = requireAdminRole();
-
 // --- literal paths first; Express matches in declaration order ---------------
 
 router.get(
   '/health',
+  can('emails:read'),
   asyncHandler(async (req, res) => {
     const { sinceDays } = emailHealthQuerySchema.parse(req.query);
     res.json({ data: await getEmailHealth({ sinceDays }) });
@@ -57,6 +56,7 @@ router.get(
 
 router.get(
   '/logs',
+  can('emails:read'),
   validate({ query: listEmailLogsQuerySchema }),
   asyncHandler(async (req, res) => {
     res.json(await listEmailLogs(req.query));
@@ -73,7 +73,7 @@ router.post(
   '/retry',
   auditAction('job.run_manually', { entityType: 'Job', entityId: () => 'email-retry' }),
   validate({ body: noBody }),
-  canEdit,
+  can('emails:manage_delivery'),
   asyncHandler(async (req, res) => {
     res.json({ data: await runEmailRetries({ dryRun: req.query.dryRun !== 'false' }) });
   }),
@@ -83,6 +83,7 @@ router.post(
 
 router.get(
   '/suppressions',
+  can('emails:read'),
   asyncHandler(async (req, res) => {
     const email = String(req.query.email ?? '').trim();
     if (!email) {
@@ -99,8 +100,12 @@ router.get(
  */
 router.post(
   '/suppressions',
-  auditAction('email.suppression_added', { entityType: 'EmailSuppression', entityId: (req) => req.body.email, after: (req) => req.body }),
-  canEdit,
+  auditAction('email.suppression_added', {
+    entityType: 'EmailSuppression',
+    entityId: (req) => req.body.email,
+    after: (req) => req.body,
+  }),
+  can('emails:manage_delivery'),
   validate({ body: adminSuppressionSchema }),
   asyncHandler(async (req, res) => {
     res.status(201).json({
@@ -111,8 +116,12 @@ router.post(
 
 router.delete(
   '/suppressions',
-  auditAction('email.suppression_removed', { entityType: 'EmailSuppression', entityId: (req) => req.body.email, after: (req) => req.body }),
-  canEdit,
+  auditAction('email.suppression_removed', {
+    entityType: 'EmailSuppression',
+    entityId: (req) => req.body.email,
+    after: (req) => req.body,
+  }),
+  can('emails:manage_delivery'),
   validate({ body: adminSuppressionSchema.pick({ email: true, category: true }) }),
   asyncHandler(async (req, res) => {
     await unsuppress(req.body.email, req.body.category);
@@ -124,6 +133,7 @@ router.delete(
 
 router.get(
   '/templates',
+  can('emails:read'),
   asyncHandler(async (req, res) => {
     res.json({ data: await listTemplates() });
   }),
@@ -131,6 +141,7 @@ router.get(
 
 router.get(
   '/templates/:key',
+  can('emails:read'),
   validate({ params: templateKeyParam }),
   asyncHandler(async (req, res) => {
     res.json({ data: await getTemplate(req.params.key) });
@@ -146,6 +157,7 @@ router.get(
  */
 router.post(
   '/templates/:key/preview',
+  can('emails:read'),
   validate({ params: templateKeyParam, body: previewTemplateSchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: await previewTemplate(req.params.key, req.body) });
@@ -155,7 +167,7 @@ router.post(
 /** Saves as a **new version**; the previous one is kept and deactivated. */
 router.put(
   '/templates/:key',
-  canEdit,
+  can('emails:edit_templates'),
   validate({ params: templateKeyParam, body: saveTemplateSchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: await saveTemplate(req.params.key, req.body) });
@@ -164,7 +176,7 @@ router.put(
 
 router.post(
   '/templates/:key/revert',
-  canEdit,
+  can('emails:edit_templates'),
   validate({ params: templateKeyParam, body: revertTemplateSchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: await revertTemplate(req.params.key, req.body.reason) });

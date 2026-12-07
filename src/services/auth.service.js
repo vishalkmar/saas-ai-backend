@@ -1,11 +1,14 @@
+import { permissionListOf } from './admin-access.service.js';
+import { memberPermissionList } from './tenant-access.service.js';
 import { env } from '../config/env.js';
 import * as counters from '../lib/counter-store.js';
 import { hashPassword, verifyPassword } from '../lib/crypto.js';
-import { ForbiddenError, UnauthorizedError } from '../lib/errors.js';
+import { ForbiddenError, NotFoundError, UnauthorizedError, ValidationError } from '../lib/errors.js';
 import { createLogger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
 import { recordAudit } from './audit.service.js';
+import { issueChallenge, readChallenge, spendSecondFactor } from './two-factor.service.js';
 import {
   REALM,
   issueRefreshToken,
@@ -30,6 +33,18 @@ const log = createLogger('auth');
 const LOCKOUT_WINDOW_MS = () => env.LOGIN_LOCKOUT_MIN * 60_000;
 const attemptKey = (realm, email) => `login:${realm}:${email.toLowerCase()}`;
 
+const lockedOut = (seconds) =>
+  new UnauthorizedError(
+    `Too many failed sign-in attempts. Try again in ${Math.ceil(seconds / 60) || 1} minute(s).`,
+  );
+
+/** Forget failed attempts against every name a member of staff signs in with (unlock, reset). */
+export async function clearAdminLoginAttempts(staff) {
+  for (const name of [staff.email, staff.loginId].filter(Boolean)) {
+    await counters.reset(attemptKey(REALM.ADMIN, name));
+  }
+}
+
 /**
  * Both realms' login paths funnel every failure through this one error.
  *
@@ -48,12 +63,7 @@ function invalidCredentials() {
 async function assertNotLockedOut(realm, email) {
   const key = attemptKey(realm, email);
   const attempts = await counters.peek(key);
-  if (attempts >= env.LOGIN_MAX_ATTEMPTS) {
-    const retryAfter = await counters.ttlSeconds(key);
-    throw new UnauthorizedError(
-      `Too many failed sign-in attempts. Try again in ${Math.ceil(retryAfter / 60) || 1} minute(s).`,
-    );
-  }
+  if (attempts >= env.LOGIN_MAX_ATTEMPTS) throw lockedOut(await counters.ttlSeconds(key));
 }
 
 /** @param {'ADMIN_STAFF'|'TENANT_USER'} realm @param {string} email */
@@ -96,25 +106,47 @@ async function upgradeHashIfNeeded(realm, userId, password, needsRehash) {
 // -----------------------------------------------------------------------------
 
 /**
- * @param {{email: string, password: string, ip?: string, userAgent?: string}} params
+ * Staff sign in with their Login ID or their work email (Phase 40.3).
+ *
+ * Two lockouts stack. The counter keyed by what was typed stops guessing
+ * against names that do not exist, so the answer for "no such account" looks
+ * the same as for a real one. The counter on the account itself survives
+ * restarts, shows on the Staff screen, and a Super Admin can lift it.
+ *
+ * @param {{login: string, password: string, ip?: string, userAgent?: string}} params
  */
-export async function loginAdmin({ email, password, ip, userAgent }) {
-  await assertNotLockedOut(REALM.ADMIN, email);
+export async function loginAdmin({ login, email, password, ip, userAgent }) {
+  const name = (login ?? email).trim().toLowerCase();
+  await assertNotLockedOut(REALM.ADMIN, name);
 
   const staff = await runAsSystem('admin login precedes any tenant scope', () =>
-    prisma.adminStaff.findUnique({ where: { email } }),
+    prisma.adminStaff.findFirst({
+      where: name.includes('@') ? { email: name } : { loginId: name },
+    }),
   );
+
+  if (staff?.lockedUntil && staff.lockedUntil > new Date()) {
+    await recordAudit({
+      action: 'auth.login.rejected',
+      entityType: 'AdminStaff',
+      entityId: staff.id,
+      reason: 'locked',
+      actor: { type: REALM.ADMIN, id: staff.id, email: staff.email },
+    });
+    throw lockedOut((staff.lockedUntil.getTime() - Date.now()) / 1000);
+  }
 
   const result = await verifyPassword(staff?.passwordHash ?? '', password);
 
   if (!staff || !result.valid || staff.deletedAt) {
-    await noteFailedAttempt(REALM.ADMIN, email);
+    await noteFailedAttempt(REALM.ADMIN, name);
+    if (staff && !staff.deletedAt) await noteFailedStaffAttempt(staff);
     await recordAudit({
       action: 'auth.login.failed',
       entityType: 'AdminStaff',
       entityId: staff?.id,
-      reason: staff ? 'bad_password' : 'unknown_email',
-      actor: { type: REALM.ADMIN, email },
+      reason: staff ? 'bad_password' : 'unknown_login',
+      actor: { type: REALM.ADMIN, email: staff?.email ?? name },
     });
     throw invalidCredentials();
   }
@@ -130,9 +162,53 @@ export async function loginAdmin({ email, password, ip, userAgent }) {
     throw new ForbiddenError('This account is not active. Contact a Super Admin.');
   }
 
-  await counters.reset(attemptKey(REALM.ADMIN, email));
+  await counters.reset(attemptKey(REALM.ADMIN, name));
   await upgradeHashIfNeeded(REALM.ADMIN, staff.id, password, result.needsRehash);
 
+  // Phase 40.4: with two-step sign-in on, the password earns a challenge, not
+  // a session. The account's failed-attempt count stays until the code is in.
+  if (staff.totpEnabledAt) {
+    return { requiresTwoFactor: true, challenge: issueChallenge(staff.id) };
+  }
+
+  return completeAdminSignIn(staff, { ip, userAgent });
+}
+
+/**
+ * The second step: the challenge from the password step, and a code from the
+ * authenticator app or a recovery code. Wrong codes count towards the same
+ * lockout as wrong passwords.
+ *
+ * @param {{challenge: string, code: string, ip?: string, userAgent?: string}} params
+ */
+export async function loginAdminSecondFactor({ challenge, code, ip, userAgent }) {
+  const staffId = readChallenge(challenge);
+  const staff = await runAsSystem('admin second factor', () =>
+    prisma.adminStaff.findFirst({ where: { id: staffId, deletedAt: null } }),
+  );
+  if (!staff || staff.status !== 'ACTIVE' || !staff.totpEnabledAt) {
+    throw new UnauthorizedError('That sign-in has expired. Enter your password again.');
+  }
+  if (staff.lockedUntil && staff.lockedUntil > new Date()) {
+    throw lockedOut((staff.lockedUntil.getTime() - Date.now()) / 1000);
+  }
+
+  const used = await spendSecondFactor(staff, code);
+  if (!used) {
+    await noteFailedStaffAttempt(staff);
+    await recordAudit({
+      action: 'auth.2fa.failed',
+      entityType: 'AdminStaff',
+      entityId: staff.id,
+      actor: { type: REALM.ADMIN, id: staff.id, email: staff.email },
+    });
+    throw new UnauthorizedError('That code is not right.');
+  }
+  return completeAdminSignIn(staff, { ip, userAgent, secondFactor: used });
+}
+
+/** A session for a member of staff who has proved who they are. */
+async function completeAdminSignIn(staff, { ip, userAgent, secondFactor = null }) {
   const { sessionId, refreshToken, expiresAt } = await issueRefreshToken({
     subjectType: REALM.ADMIN,
     subjectId: staff.id,
@@ -140,8 +216,11 @@ export async function loginAdmin({ email, password, ip, userAgent }) {
     userAgent,
   });
 
-  await runAsSystem('stamp last login', () =>
-    prisma.adminStaff.update({ where: { id: staff.id }, data: { lastLoginAt: new Date() } }),
+  const signedIn = await runAsSystem('stamp last login', () =>
+    prisma.adminStaff.update({
+      where: { id: staff.id },
+      data: { lastLoginAt: new Date(), failedLoginCount: 0, lockedUntil: null },
+    }),
   );
 
   await recordAudit({
@@ -149,6 +228,7 @@ export async function loginAdmin({ email, password, ip, userAgent }) {
     entityType: 'AdminStaff',
     entityId: staff.id,
     actor: { type: REALM.ADMIN, id: staff.id, email: staff.email },
+    ...(secondFactor ? { after: { secondFactor } } : {}),
   });
 
   return {
@@ -161,7 +241,103 @@ export async function loginAdmin({ email, password, ip, userAgent }) {
     }),
     refreshToken,
     refreshTokenExpiresAt: expiresAt,
-    user: presentAdmin(staff),
+    user: { ...presentAdmin(signedIn), permissions: await permissionListOf(staff) },
+  };
+}
+
+/** One more wrong password against a real account; locks it at the limit. */
+async function noteFailedStaffAttempt(staff) {
+  const count = staff.failedLoginCount + 1;
+  const locks = count >= env.LOGIN_MAX_ATTEMPTS;
+  await runAsSystem('count a failed staff sign-in', () =>
+    prisma.adminStaff.update({
+      where: { id: staff.id },
+      data: locks
+        ? { failedLoginCount: 0, lockedUntil: new Date(Date.now() + LOCKOUT_WINDOW_MS()) }
+        : { failedLoginCount: { increment: 1 } },
+    }),
+  );
+  if (locks) {
+    log.warn({ staffId: staff.id }, 'Staff account locked after repeated failed sign-in attempts');
+    await recordAudit({
+      action: 'staff.locked',
+      entityType: 'AdminStaff',
+      entityId: staff.id,
+      reason: `${count} failed attempts`,
+      after: { lockedMinutes: env.LOGIN_LOCKOUT_MIN },
+      actor: { type: REALM.ADMIN, email: staff.email },
+    });
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Changing your own password
+// -----------------------------------------------------------------------------
+
+/**
+ * Change your own password, knowing the current one. This is also how a
+ * temporary password handed over by a Super Admin is replaced — until then the
+ * console refuses everything else (`mustChangePassword`).
+ *
+ * Every other session is signed out: if someone else knew the old password,
+ * changing it must also cut them off.
+ *
+ * @param {{realm: 'ADMIN_STAFF'|'TENANT_USER', userId: string, sessionId?: string, currentPassword: string, newPassword: string}} params
+ */
+export async function changeOwnPassword({ realm, userId, sessionId, currentPassword, newPassword }) {
+  const isAdmin = realm === REALM.ADMIN;
+  const subject = await runAsSystem('load the account changing its password', () =>
+    isAdmin
+      ? prisma.adminStaff.findFirst({ where: { id: userId, deletedAt: null } })
+      : prisma.tenantUser.findFirst({ where: { id: userId, deletedAt: null } }),
+  );
+  if (!subject) throw new NotFoundError('Account');
+
+  const current = await verifyPassword(subject.passwordHash ?? '', currentPassword);
+  if (!current.valid) {
+    await recordAudit({
+      action: 'auth.password.change_failed',
+      entityType: isAdmin ? 'AdminStaff' : 'TenantUser',
+      entityId: subject.id,
+      reason: 'wrong_current_password',
+    });
+    throw new ValidationError([{ path: 'currentPassword', message: 'Your current password is not right.' }]);
+  }
+  if ((await verifyPassword(subject.passwordHash, newPassword)).valid) {
+    throw new ValidationError([
+      { path: 'newPassword', message: 'Choose a password different from the current one.' },
+    ]);
+  }
+
+  const passwordHash = await hashPassword(newPassword);
+  const updated = await runAsSystem('change own password', () =>
+    isAdmin
+      ? prisma.adminStaff.update({
+          where: { id: userId },
+          data: {
+            passwordHash,
+            mustChangePassword: false,
+            passwordChangedAt: new Date(),
+            failedLoginCount: 0,
+            lockedUntil: null,
+          },
+        })
+      : prisma.tenantUser.update({ where: { id: userId }, data: { passwordHash } }),
+  );
+
+  const revoked = await revokeAllSessions(realm, userId, sessionId);
+  await recordAudit({
+    action: 'auth.password.changed',
+    entityType: isAdmin ? 'AdminStaff' : 'TenantUser',
+    entityId: userId,
+    after: { wasTemporary: Boolean(subject.mustChangePassword), revokedSessions: revoked },
+  });
+
+  return {
+    revokedSessions: revoked,
+    user: isAdmin
+      ? { ...presentAdmin(updated), permissions: await permissionListOf(updated) }
+      : presentTenantUser(updated),
   };
 }
 
@@ -302,7 +478,7 @@ export async function refresh(presentedToken) {
         sid: session.id,
       }),
       refreshToken,
-      user: presentAdmin(staff),
+      user: { ...presentAdmin(staff), permissions: await permissionListOf(staff) },
     };
   }
 
@@ -368,16 +544,24 @@ export function presentAdmin(staff) {
   return {
     id: staff.id,
     email: staff.email,
+    loginId: staff.loginId ?? null,
     firstName: staff.firstName,
     lastName: staff.lastName,
     role: staff.role,
     status: staff.status,
     avatarUrl: staff.avatarUrl,
     lastLoginAt: staff.lastLoginAt,
+    mustChangePassword: Boolean(staff.mustChangePassword),
+    twoFactorEnabled: Boolean(staff.totpEnabledAt),
   };
 }
 
-/** @param {import('@prisma/client').TenantUser} user */
+/**
+ * With the member's permissions (Phase 40.5): the dashboard hides what would
+ * only answer 403 — a courtesy; every route checks the same on the server.
+ *
+ * @param {import('@prisma/client').TenantUser} user
+ */
 export function presentTenantUser(user) {
   return {
     id: user.id,
@@ -389,5 +573,6 @@ export function presentTenantUser(user) {
     avatarUrl: user.avatarUrl,
     tenantId: user.tenantId,
     lastLoginAt: user.lastLoginAt,
+    permissions: memberPermissionList(user),
   };
 }

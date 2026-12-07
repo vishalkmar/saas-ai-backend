@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import rateLimit, { ipKeyGenerator, MemoryStore } from 'express-rate-limit';
 import { RedisStore } from 'rate-limit-redis';
 
@@ -154,8 +156,18 @@ export const authLimiter = rateLimit(
     limit: 20,
     prefix: 'rl:auth:',
     keyGenerator: (req) => {
-      const email = typeof req.body?.email === 'string' ? req.body.email.toLowerCase() : 'anonymous';
-      return `${ipKeyGenerator(req.ip ?? '')}:${email}`;
+      // Signed in (change password, two-step set-up): the account is the
+      // bucket, so colleagues behind one office IP do not share 20 tries.
+      if (req.auth?.kind === 'user') return `user:${req.auth.userId}`;
+      // The second sign-in step carries a challenge, earned with a password.
+      if (typeof req.body?.challenge === 'string') {
+        const digest = createHash('sha256').update(req.body.challenge).digest('hex').slice(0, 32);
+        return `${ipKeyGenerator(req.ip ?? '')}:challenge:${digest}`;
+      }
+      // Admin sign-in sends a Login ID or email as `login` (Phase 40.3).
+      const name = req.body?.login ?? req.body?.email;
+      const who = typeof name === 'string' ? name.trim().toLowerCase() : 'anonymous';
+      return `${ipKeyGenerator(req.ip ?? '')}:${who}`;
     },
   }),
 );
