@@ -17,6 +17,11 @@ export interface Citation {
 }
 
 export interface Answer {
+  /**
+   * `true` when a test key (`sk_test_…`) answered: a fixed "I am working" reply
+   * with no model call and no usage. Live keys always get `false`.
+   */
+  testMode: boolean;
   answer: string;
   /** `false` means the agent declined to guess. Not an error. */
   answered: boolean;

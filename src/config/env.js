@@ -50,6 +50,7 @@ const schema = z.object({
 
   // --- public URLs -----------------------------------------------------------
   API_PUBLIC_URL: z.string().url().default('http://localhost:4000'),
+  BOT_GEOCODER_URL: z.string().url().default('https://photon.komoot.io/api/'),
   APP_PUBLIC_URL: z.string().url().default('http://localhost:5173'),
   /// Comma-separated list of browser origins allowed to call the API.
   CORS_ORIGINS: z

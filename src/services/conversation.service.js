@@ -12,6 +12,9 @@ import { assertMessageAllowance } from './usage.service.js';
  */
 const MESSAGE_METERED = new Set(['WEB_WIDGET', 'WHATSAPP', 'EMAIL', 'API']);
 
+/** Channels where a new message from the contact reopens a resolved conversation (Phase 39). */
+const REOPENING_CHANNELS = new Set(['WHATSAPP', 'EMAIL']);
+
 const log = createLogger('conversation');
 
 /**
@@ -199,7 +202,18 @@ async function recordTurn({ tenantId, conversation, question, result }) {
       }),
       prisma.conversation.update({
         where: { id: conversation.id },
-        data: { messageCount: { increment: 2 } },
+        data: {
+          messageCount: { increment: 2 },
+          // Phase 39 — what the inbox lists and counts on. One unread: the question.
+          lastMessageAt: new Date(),
+          lastMessagePreview: String(result.answer ?? '').slice(0, 200),
+          unreadCount: { increment: 1 },
+          // A contact writing again on a messaging channel reopens a resolved thread.
+          // API and widget conversations keep their own close semantics.
+          ...(conversation.status === 'CLOSED' && REOPENING_CHANNELS.has(conversation.channel)
+            ? { status: 'OPEN', endedAt: null }
+            : {}),
+        },
       }),
     ]),
   );

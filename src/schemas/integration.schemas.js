@@ -18,7 +18,7 @@ const uuid = z.string().uuid();
  */
 export const connectIntegrationSchema = z
   .object({
-    type: z.enum(['WHATSAPP', 'EMAIL']),
+    type: z.enum(['WHATSAPP', 'EMAIL', 'TELEGRAM']),
     agentId: uuid,
     credentials: z.record(z.string().trim().max(4000)).refine(
       (value) => Object.keys(value).length > 0,

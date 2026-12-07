@@ -273,7 +273,12 @@ async function seedPermissionsAndRoles() {
 
 async function seedAdminStaff() {
   const staff = [
-    ['owner@platform.test', 'Asha', 'Menon', 'SUPER_ADMIN'],
+    [
+      process.env.SEED_ADMIN_EMAIL ?? 'owner@platform.test',
+      process.env.SEED_ADMIN_FIRST_NAME ?? 'Asha',
+      process.env.SEED_ADMIN_LAST_NAME ?? 'Menon',
+      'SUPER_ADMIN',
+    ],
     ['finance@platform.test', 'Rahul', 'Iyer', 'FINANCE_ADMIN'],
     ['support@platform.test', 'Neha', 'Kulkarni', 'SUPPORT_AGENT'],
     ['sales@platform.test', 'Vikram', 'Rao', 'SALES'],
@@ -284,7 +289,7 @@ async function seedAdminStaff() {
     created.push(
       await prisma.adminStaff.upsert({
         where: { email },
-        update: { role, status: 'ACTIVE' },
+        update: { role, status: 'ACTIVE', passwordHash: hashPassword(SEED_PASSWORD) },
         create: {
           email,
           firstName,
@@ -392,7 +397,12 @@ async function seedDemoTenant(staff, plans) {
   });
 
   const users = [
-    ['owner@acmeretail.test', 'Meera', 'Nair', 'OWNER'],
+    [
+      process.env.SEED_OWNER_EMAIL ?? 'owner@acmeretail.test',
+      process.env.SEED_OWNER_FIRST_NAME ?? 'Meera',
+      process.env.SEED_OWNER_LAST_NAME ?? 'Nair',
+      'OWNER',
+    ],
     ['editor@acmeretail.test', 'Arjun', 'Desai', 'EDITOR'],
     ['dev@acmeretail.test', 'Kabir', 'Shah', 'DEVELOPER'],
   ];
@@ -401,7 +411,7 @@ async function seedDemoTenant(staff, plans) {
   for (const [email, firstName, lastName, role] of users) {
     const user = await prisma.tenantUser.upsert({
       where: { tenantId_email: { tenantId: tenant.id, email } },
-      update: { role, status: 'ACTIVE' },
+      update: { role, status: 'ACTIVE', passwordHash: hashPassword(SEED_PASSWORD) },
       create: {
         tenantId: tenant.id,
         email,

@@ -118,6 +118,22 @@ export function parseWebhook(payload) {
           type: message.type,
           timestamp: message.timestamp ? new Date(Number(message.timestamp) * 1000) : new Date(),
           text: textOf(message),
+          // Phase 38 — what a bot routes on. The id of the button or list row
+          // tapped is exact; its title is only what the customer saw.
+          replyId:
+            message.interactive?.button_reply?.id ??
+            message.interactive?.list_reply?.id ??
+            message.button?.payload ??
+            null,
+          location: message.type === 'location' ? (message.location ?? null) : null,
+          media: ['image', 'video', 'document', 'audio', 'sticker'].includes(message.type)
+            ? {
+                kind: message.type,
+                id: message[message.type]?.id ?? null,
+                mimeType: message[message.type]?.mime_type ?? null,
+                filename: message[message.type]?.filename ?? null,
+              }
+            : null,
           /*
            * Kept whole. A voice note or an image is something the agent cannot
            * answer yet, and the raw message is what tells somebody debugging
@@ -156,11 +172,7 @@ function textOf(message) {
     case 'button':
       return message.button?.text ?? '';
     case 'interactive':
-      return (
-        message.interactive?.button_reply?.title ??
-        message.interactive?.list_reply?.title ??
-        ''
-      );
+      return message.interactive?.button_reply?.title ?? message.interactive?.list_reply?.title ?? '';
     // A caption is a real question with a picture attached to it.
     case 'image':
     case 'video':
@@ -213,14 +225,7 @@ export async function sendText({ credentials, to, text, signal }) {
  * @param {string} [params.language]
  * @param {string[]} [params.variables] fills `{{1}}`, `{{2}}`… in order
  */
-export async function sendTemplate({
-  credentials,
-  to,
-  template,
-  language = 'en',
-  variables = [],
-  signal,
-}) {
+export async function sendTemplate({ credentials, to, template, language = 'en', variables = [], signal }) {
   return callGraph({
     credentials,
     signal,
@@ -245,6 +250,195 @@ export async function sendTemplate({
       },
     },
   });
+}
+
+/**
+ * Send one of a bot's messages (Phase 38).
+ *
+ * The bot runtime speaks in channel-neutral messages — `{ type: 'buttons',
+ * body, buttons }` and so on — and this is the one place they become Graph API
+ * payloads. Labels are cut to Meta's own limits here rather than refused: the
+ * flow was already checked on Publish, and a message that is slightly
+ * shortened beats one that is not sent.
+ *
+ * @param {object} params
+ * @param {object} params.credentials
+ * @param {string} params.to
+ * @param {object} params.message  a bot message (see bot-runtime.service.js)
+ */
+export async function sendMessage({ credentials, to, message, signal }) {
+  const base = { messaging_product: 'whatsapp', recipient_type: 'individual', to };
+
+  switch (message.type) {
+    case 'text':
+      return sendText({ credentials, to, text: message.text, signal });
+
+    case 'template':
+      return sendTemplate({
+        credentials,
+        to,
+        template: message.template,
+        language: message.language || 'en',
+        variables: message.variables ?? [],
+        signal,
+      });
+
+    case 'media': {
+      const kind = message.mediaType;
+      const media = message.mediaId ? { id: message.mediaId } : { link: message.url };
+      if (message.caption && kind !== 'audio') media.caption = truncate(message.caption, 1024);
+      if (kind === 'document' && message.filename) media.filename = message.filename;
+      return callGraph({ credentials, signal, body: { ...base, type: kind, [kind]: media } });
+    }
+
+    case 'location':
+      return callGraph({
+        credentials,
+        signal,
+        body: {
+          ...base,
+          type: 'location',
+          location: {
+            latitude: Number(message.latitude),
+            longitude: Number(message.longitude),
+            ...(message.name ? { name: message.name } : {}),
+            ...(message.address ? { address: message.address } : {}),
+          },
+        },
+      });
+
+    case 'buttons':
+      return callGraph({
+        credentials,
+        signal,
+        body: {
+          ...base,
+          type: 'interactive',
+          interactive: {
+            type: 'button',
+            ...(['image', 'video', 'document'].includes(message.headerType)
+              ? { header: { type: message.headerType, [message.headerType]: { link: message.headerUrl } } }
+              : message.header
+                ? { header: { type: 'text', text: truncate(message.header, 60) } }
+                : {}),
+            body: { text: truncate(message.body, 1024) },
+            ...(message.footer ? { footer: { text: truncate(message.footer, 60) } } : {}),
+            action: {
+              buttons: message.buttons.slice(0, 3).map((button) => ({
+                type: 'reply',
+                reply: { id: button.id, title: truncate(button.title, 20) },
+              })),
+            },
+          },
+        },
+      });
+
+    case 'list':
+      return callGraph({
+        credentials,
+        signal,
+        body: {
+          ...base,
+          type: 'interactive',
+          interactive: {
+            type: 'list',
+            ...(message.header ? { header: { type: 'text', text: truncate(message.header, 60) } } : {}),
+            body: { text: truncate(message.body, 1024) },
+            ...(message.footer ? { footer: { text: truncate(message.footer, 60) } } : {}),
+            action: {
+              button: truncate(message.buttonText, 20),
+              sections: [
+                ...new Set(message.items.map((item) => item.section || message.sectionTitle || 'Options')),
+              ].map((section) => ({
+                title: truncate(section, 24),
+                rows: message.items
+                  .filter((item) => (item.section || message.sectionTitle || 'Options') === section)
+                  .map((item) => ({
+                    id: item.id,
+                    title: truncate(item.title, 24),
+                    ...(item.description ? { description: truncate(item.description, 72) } : {}),
+                  })),
+              })),
+            },
+          },
+        },
+      });
+
+    case 'cta_url':
+      return callGraph({
+        credentials,
+        signal,
+        body: {
+          ...base,
+          type: 'interactive',
+          interactive: {
+            type: 'cta_url',
+            ...(message.header ? { header: { type: 'text', text: truncate(message.header, 60) } } : {}),
+            body: { text: truncate(message.body, 1024) },
+            ...(message.footer ? { footer: { text: truncate(message.footer, 60) } } : {}),
+            action: {
+              name: 'cta_url',
+              parameters: { display_text: truncate(message.buttonText, 20), url: message.url },
+            },
+          },
+        },
+      });
+
+    case 'location_request':
+      return callGraph({
+        credentials,
+        signal,
+        body: {
+          ...base,
+          type: 'interactive',
+          interactive: {
+            type: 'location_request_message',
+            body: { text: truncate(message.body, 1024) },
+            action: { name: 'send_location' },
+          },
+        },
+      });
+
+    default:
+      throw new Error(`Unknown bot message type "${message.type}"`);
+  }
+}
+
+/**
+ * Download a media file a contact sent (Phase 39, the inbox).
+ *
+ * Meta hands out a media *id*; the file behind it needs the account's token
+ * and a short-lived URL, so the browser cannot fetch it directly. Two hops:
+ * the id resolves to a URL, the URL to the bytes.
+ *
+ * @returns {Promise<{ body: ReadableStream, mimeType: string|null, size: number|null }>}
+ */
+export async function fetchMedia({ credentials, mediaId }) {
+  const auth = { authorization: `Bearer ${credentials.accessToken}` };
+  try {
+    const lookup = await fetch(`https://graph.facebook.com/${GRAPH_VERSION}/${encodeURIComponent(mediaId)}`, {
+      headers: auth,
+      signal: AbortSignal.timeout(15_000),
+    });
+    const info = await lookup.json().catch(() => ({}));
+    if (!lookup.ok || !info.url)
+      throw new Error(info?.error?.message ?? `WhatsApp returned ${lookup.status}`);
+
+    const file = await fetch(info.url, { headers: auth, signal: AbortSignal.timeout(60_000) });
+    if (!file.ok || !file.body) throw new Error(`WhatsApp returned ${file.status} for the file`);
+
+    return {
+      body: file.body,
+      mimeType: info.mime_type ?? file.headers.get('content-type'),
+      size: Number(info.file_size) || null,
+    };
+  } catch (cause) {
+    const error = new UpstreamError('whatsapp', cause);
+    error.expose = true;
+    error.message =
+      'The file could not be fetched from WhatsApp. Media is kept by WhatsApp for about 30 days.';
+    throw error;
+  }
 }
 
 /**
@@ -379,4 +573,28 @@ function truncate(text, limit = 4096) {
   const cut = value.slice(0, limit - 1);
   const lastSpace = cut.lastIndexOf(' ');
   return `${lastSpace > limit - 200 ? cut.slice(0, lastSpace) : cut}…`;
+}
+
+/** Re-upload stored assets at send time; Meta media ids expire. */
+export async function uploadBotMedia({ credentials, bytes, mimeType, filename }) {
+  const form = new FormData();
+  form.append('messaging_product', 'whatsapp');
+  form.append('type', mimeType);
+  form.append('file', new Blob([bytes], { type: mimeType }), filename || 'attachment');
+  try {
+    const response = await fetch(
+      'https://graph.facebook.com/' + GRAPH_VERSION + '/' + credentials.phoneNumberId + '/media',
+      {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + credentials.accessToken },
+        body: form,
+        signal: AbortSignal.timeout(30000),
+      },
+    );
+    const body = await response.json();
+    if (!response.ok || !body.id) throw new Error('Media upload was rejected by WhatsApp.');
+    return body.id;
+  } catch (error) {
+    throw new UpstreamError('WhatsApp media upload', error);
+  }
 }

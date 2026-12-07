@@ -1,0 +1,65 @@
+# Render Blueprint — the API (backend/). The web app goes on Vercel (frontend/vercel.json).
+#
+# Render → New → Blueprint → pick this repo. Every `sync: false` value is asked for
+# in the dashboard on first deploy; nothing secret lives in this file.
+services:
+  - type: web
+    name: saas-api
+    runtime: node
+    buildCommand: npm ci
+    # Migrations run inside src/index.js at boot (AUTO_MIGRATE=true).
+    startCommand: npm start
+    healthCheckPath: /v1/health
+    envVars:
+      - key: NODE_VERSION
+        value: 20.18.0
+      - key: NODE_ENV
+        value: production
+      - key: TRUST_PROXY
+        value: 'true'
+      - key: AUTO_MIGRATE
+        value: 'true'
+      # Set once and never change: changing them later logs everybody out and
+      # invalidates every API key / stored credential. If DATABASE_URL points at
+      # an existing database, use the same values that database was used with.
+      - key: JWT_ACCESS_SECRET
+        sync: false
+      - key: JWT_REFRESH_SECRET
+        sync: false
+      - key: API_KEY_PEPPER
+        sync: false
+      - key: FIELD_ENCRYPTION_KEY
+        sync: false
+      # Database: a Neon database of its own — not the one you develop against.
+      - key: DATABASE_URL
+        sync: false
+      - key: DIRECT_URL
+        sync: false
+      # https://saas-api.onrender.com and https://<your-app>.vercel.app
+      - key: API_PUBLIC_URL
+        sync: false
+      - key: APP_PUBLIC_URL
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      # AI
+      - key: LLM_API_KEY
+        sync: false
+      - key: LLM_1_MODEL
+        sync: false
+      - key: EMBED_API_KEY
+        sync: false
+      # Render's disk is wiped on every deploy: uploads must go to Cloudinary.
+      - key: STORAGE_DRIVER
+        value: cloudinary
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false
+      # Optional
+      - key: REDIS_URL
+        sync: false
+      - key: BREVO_API_KEY
+        sync: false

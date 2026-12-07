@@ -16,6 +16,9 @@ import adminTenantRoutes from './admin/tenants.routes.js';
 import apiKeyRoutes from './api-keys.routes.js';
 import authRoutes from './auth.routes.js';
 import billingRoutes from './billing.routes.js';
+import botRoutes from './bots.routes.js';
+import inboxRoutes from './inbox.routes.js';
+import trainingRoutes from './training.routes.js';
 import billingWebhookRoutes from './billing.webhook.routes.js';
 import healthRoutes from './health.routes.js';
 import publicContractRoutes from './contracts.public.routes.js';
@@ -29,6 +32,7 @@ import webhookRoutes from './webhooks.routes.js';
 import publicPlanRoutes from './plans.public.routes.js';
 import publicApiRoutes from './public-api.routes.js';
 import reportRoutes from './reports.routes.js';
+import telegramWebhookRoutes from './telegram.webhook.routes.js';
 import widgetPublicRoutes from './widget.public.routes.js';
 import tenantRoutes from './tenant.routes.js';
 import ticketRoutes from './tickets.routes.js';
@@ -119,6 +123,8 @@ router.use('/voice/telephony', voiceWebhookRoutes);
 router.use('/widget', widgetPublicRoutes);
 
 router.use('/webhooks/whatsapp', whatsappWebhookRoutes);
+// Telegram pushes here (2026-11-18). Before '/webhooks', for the reason the line above gives.
+router.use('/webhooks/telegram', telegramWebhookRoutes);
 
 router.use('/webhooks', webhookRoutes);
 router.use('/admin/notifications', adminNotificationRoutes);
@@ -137,6 +143,13 @@ router.use('/reports', reportRoutes);
 // (§6 "Support"), the queue under /admin.
 router.use('/tickets', ticketRoutes);
 router.use('/admin/tickets', adminTicketRoutes);
+
+// Phase 38 — bots: visual flows that run on a channel before the AI agent.
+router.use('/bots', botRoutes);
+// Phase 39 — the inbox: every conversation, whoever answered it.
+router.use('/inbox', inboxRoutes);
+// Agent training: trained answers and live APIs (2026-11-18).
+router.use('/training', trainingRoutes);
 
 // Phase 36: staff, the audit log and the system overview (Super Admin).
 router.use('/admin/console', adminConsoleRoutes);

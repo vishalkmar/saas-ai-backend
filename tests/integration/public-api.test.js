@@ -266,6 +266,7 @@ beforeAll(async () => {
     ])
   ).key;
   keys.chatOnly = (await issue(tenantA.id, 'Chat only', [API_SCOPES.CHAT])).key;
+  keys.test = (await issue(tenantA.id, 'Test', [API_SCOPES.CHAT], { type: 'TEST' })).key;
   keys.readOnly = (await issue(tenantA.id, 'Read only', [API_SCOPES.READ])).key;
   keys.bound = (
     await issue(tenantA.id, 'Bound to sales', [API_SCOPES.CHAT, API_SCOPES.READ], {
@@ -362,6 +363,43 @@ describe('GET /v1/me', () => {
   });
 });
 
+describe('a test key (owner request, 2026-12-07)', () => {
+  it('gets a fixed reply in the live shape — no model call, no usage, no transcript', async () => {
+    const before = await runAsSystem('count', () => prisma.conversation.count({ where: { tenantId: tenantA.id } }));
+    const usageBefore = await runAsSystem('count', () => prisma.usageRecord.count({ where: { tenantId: tenantA.id } }));
+    const calls = llm.calls.length;
+
+    const res = await withKey(keys.test).post('/v1/chat').send({ question: REFUND_Q });
+
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({ testMode: true, answered: true, reason: 'test_mode', conversationId: null, citations: [] });
+    expect(res.body.data.answer).toMatch(/^I am working!/);
+    expect(llm.calls.length).toBe(calls);
+    expect(await runAsSystem('count', () => prisma.conversation.count({ where: { tenantId: tenantA.id } }))).toBe(before);
+    expect(await runAsSystem('count', () => prisma.usageRecord.count({ where: { tenantId: tenantA.id } }))).toBe(usageBefore);
+  });
+
+  it('streams the same events a live answer does', async () => {
+    const res = await withKey(keys.test).post('/v1/chat/stream').send({ question: REFUND_Q }).buffer(true).parse((response, done) => {
+      let text = '';
+      response.on('data', (chunk) => {
+        text += chunk;
+      });
+      response.on('end', () => done(null, text));
+    });
+    const events = [...res.body.matchAll(/^event: (\w+)/gm)].map((match) => match[1]);
+    expect(events).toEqual(['meta', 'delta', 'done']);
+    expect(res.body).toContain('I am working!');
+  });
+
+  it('a live key still gets the real agent', async () => {
+    llm.script = ['Refunds go back to the original payment method. [1]'];
+    const res = await withKey(keys.full).post('/v1/chat').send({ question: REFUND_Q });
+    expect(res.body.data.testMode).toBe(false);
+    expect(res.body.data.answer).toMatch(/original payment method/);
+  });
+});
+
 describe('POST /v1/chat/stream (Phase 33)', () => {
   /*
    * The event names are the contract the SDK docs teach. They said `token`
@@ -426,6 +464,7 @@ describe('POST /v1/chat', () => {
       'conversationId',
       'messageId',
       'reason',
+      'testMode',
       'usage',
     ]);
     expect(sortedKeys(res.body.data.usage)).toEqual(['inputTokens', 'model', 'outputTokens']);

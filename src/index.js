@@ -8,6 +8,7 @@ import { connectDatabase, disconnectDatabase } from './lib/prisma.js';
 import { stopOcr } from './lib/media/ocr.js';
 import { startIngestionWorker, stopQueue } from './lib/queue.js';
 import { startScheduler, stopScheduler } from './lib/scheduler.js';
+import { startTelegramPoller, stopTelegramPoller } from './services/telegram-channel.service.js';
 // Registers the pipeline's stages and the queue handler as a side effect of
 // being imported, so the worker started below has something to run.
 import './services/ingestion.service.js';
@@ -52,6 +53,10 @@ async function main() {
    */
   startIngestionWorker();
 
+  // Telegram bots on a deployment Telegram cannot reach (no public HTTPS)
+  // fetch their updates; with a public address this does nothing.
+  startTelegramPoller();
+
   const app = createApp();
   const server = app.listen(env.PORT, () => {
     // `env` is already on the logger's base object — repeating it here emitted
@@ -75,6 +80,7 @@ async function main() {
     // Before the server stops accepting connections, so a job cannot start
     // against a database that is about to close underneath it.
     stopScheduler();
+    stopTelegramPoller();
     // `close()` waits for jobs already running to finish, so a document being
     // scanned during a deploy is not abandoned half-way.
     await stopQueue();

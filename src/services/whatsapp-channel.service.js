@@ -4,12 +4,10 @@ import { createLogger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
 import { runWithContext } from '../lib/request-context.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
+import { describeInbound, handleInbound, inboundMeta } from './bot-runtime.service.js';
+import { ensureConversation, recordMessage } from './conversation-store.js';
 import { ask } from './conversation.service.js';
-import {
-  findByProviderId,
-  registerIntegrationCheck,
-  withCredentials,
-} from './integration.service.js';
+import { findByProviderId, registerIntegrationCheck, withCredentials } from './integration.service.js';
 import { recordUsage } from './usage.service.js';
 import {
   checkConnection,
@@ -198,11 +196,69 @@ export async function receiveWebhook({ payload, rawBody, signature }) {
  * @param {object} message      from `parseWebhook`
  */
 async function answer(integration, message) {
-  const { tenantId, agentId } = integration;
+  const { tenantId } = integration;
+  let { agentId } = integration;
 
-  await withCredentials(integration, (credentials) =>
-    markRead({ credentials, messageId: message.id }),
-  );
+  await withCredentials(integration, (credentials) => markRead({ credentials, messageId: message.id }));
+
+  const contact = { id: message.from, name: message.name };
+  const inbound = {
+    text: message.text,
+    replyId: message.replyId,
+    type: message.type,
+    location: message.location,
+    media: message.media,
+    externalId: message.id,
+  };
+
+  /*
+   * A teammate has taken this conversation over, or marked the contact as
+   * spam (Phase 39). The message goes to the inbox and nothing automated
+   * answers it — a bot or the agent talking over a person is worse than either.
+   */
+  const existing = await prisma.conversation.findFirst({
+    where: { tenantId, channel: 'WHATSAPP', externalId: message.from },
+    select: { id: true, humanTakeover: true, isSpam: true, endUserMeta: true },
+  });
+  if (existing?.endUserMeta?.botAssignedAgentId) {
+    const assigned = await prisma.agent.findFirst({
+      where: { id: existing.endUserMeta.botAssignedAgentId, tenantId, deletedAt: null },
+      select: { id: true },
+    });
+    if (assigned) agentId = assigned.id;
+  }
+  if (existing && (existing.humanTakeover || existing.isSpam)) {
+    await recordMessage({
+      tenantId,
+      conversationId: existing.id,
+      role: 'USER',
+      content: describeInbound(inbound),
+      meta: inboundMeta(inbound, existing.isSpam ? 'spam' : 'held'),
+    });
+    return;
+  }
+
+  /*
+   * Bots first (Phase 38). A contact part-way through a bot is answering it,
+   * and a message matching a live bot's trigger starts one; either way the
+   * agent stays out of it. A workspace with no live bots is unaffected.
+   *
+   * If the bot layer itself breaks before it has taken the message, the agent
+   * still answers — a bug in a flow must not turn into silence.
+   */
+  const bot = await handleInbound({
+    tenantId,
+    channel: 'WHATSAPP',
+    integration,
+    agentId,
+    contact,
+    message: inbound,
+  }).catch((error) => {
+    log.error({ err: error, messageId: message.id }, 'The bot layer failed; falling back to the agent');
+    return { handled: false };
+  });
+
+  if (bot.handled) return;
 
   /*
    * Something the agent cannot read — a voice note, a location, a sticker.
@@ -210,7 +266,29 @@ async function answer(integration, message) {
    * them, and better than asking the agent about an empty string.
    */
   if (!message.text.trim()) {
-    await reply(integration, message.from, unreadableReply(message.type));
+    // Kept for the inbox (Phase 39): a teammate can see the photo or voice note
+    // the agent could not.
+    const conversation = await ensureConversation({ tenantId, agentId, channel: 'WHATSAPP', contact });
+    if (conversation) {
+      await recordMessage({
+        tenantId,
+        conversationId: conversation.id,
+        role: 'USER',
+        content: describeInbound(inbound),
+        meta: inboundMeta(inbound, 'contact'),
+      });
+    }
+    const text = unreadableReply(message.type);
+    const sent = await reply(integration, message.from, text);
+    if (conversation) {
+      await recordMessage({
+        tenantId,
+        conversationId: conversation.id,
+        role: 'ASSISTANT',
+        content: text,
+        meta: { source: 'agent', ...deliveryMeta(sent) },
+      });
+    }
     return;
   }
 
@@ -226,8 +304,10 @@ async function answer(integration, message) {
   });
 
   await recordInbound(tenantId, result.conversationId, message);
-  await reply(integration, message.from, result.answer);
+  const sent = await reply(integration, message.from, result.answer);
 
+  // Metered straight after the send, as before Phase 39: billing comes first,
+  // the inbox's delivery ticks after.
   await recordUsage({
     tenantId,
     agentId,
@@ -237,6 +317,8 @@ async function answer(integration, message) {
     unit: 'messages',
     meta: { channel: 'whatsapp', answered: result.answered, reason: result.reason },
   });
+
+  await tagLatest(tenantId, result.conversationId, 'ASSISTANT', deliveryMeta(sent));
 }
 
 /**
@@ -247,9 +329,7 @@ async function answer(integration, message) {
  * @param {string} text
  */
 export async function reply(integration, to, text) {
-  return withCredentials(integration, (credentials) =>
-    sendText({ credentials, to, text }),
-  );
+  return withCredentials(integration, (credentials) => sendText({ credentials, to, text }));
 }
 
 /**
@@ -290,16 +370,14 @@ export async function sendTestMessage({ tenantId, to, text }) {
     throw new ConflictError(
       lastInbound
         ? 'WhatsApp only allows a free-form message within 24 hours of the customer’s last one. ' +
-          'Ask them to message you again, or send an approved template.'
+            'Ask them to message you again, or send an approved template.'
         : 'WhatsApp will not let a business message somebody first. Send a message to your ' +
-          'number from that phone, then try again.',
+            'number from that phone, then try again.',
       { lastInboundAt: lastInbound, lastConversationAt: conversation?.updatedAt ?? null },
     );
   }
 
-  const sent = await withCredentials(integration, (credentials) =>
-    sendText({ credentials, to, text }),
-  );
+  const sent = await withCredentials(integration, (credentials) => sendText({ credentials, to, text }));
 
   log.info({ tenantId, to }, 'Sent a WhatsApp test message');
   return sent;
@@ -349,8 +427,7 @@ async function requireConnected(tenantId) {
 
   if (integration.status !== 'CONNECTED') {
     throw new ConflictError(
-      integration.lastError ??
-        'This WhatsApp connection has not been verified. Check it and try again.',
+      integration.lastError ?? 'This WhatsApp connection has not been verified. Check it and try again.',
     );
   }
 
@@ -405,11 +482,20 @@ async function lastInboundAt(tenantId, from) {
  * line in a transcript.
  */
 async function recordInbound(tenantId, conversationId, message) {
-  if (!conversationId) return;
+  await tagLatest(tenantId, conversationId, 'USER', {
+    whatsappMessageId: message.id,
+    whatsappType: message.type,
+    ...(message.media ? { media: message.media } : {}),
+  });
+}
 
-  await runAsSystem('tag an inbound WhatsApp message', async () => {
+/** Merge `extra` into the meta of the latest message with this role. */
+async function tagLatest(tenantId, conversationId, role, extra) {
+  if (!conversationId || Object.keys(extra).length === 0) return;
+
+  await runAsSystem('tag a WhatsApp message', async () => {
     const stored = await prisma.message.findFirst({
-      where: { tenantId, conversationId, role: 'USER' },
+      where: { tenantId, conversationId, role },
       orderBy: { createdAt: 'desc' },
       select: { id: true, meta: true },
     });
@@ -418,11 +504,44 @@ async function recordInbound(tenantId, conversationId, message) {
 
     await prisma.message.update({
       where: { id: stored.id },
+      data: { meta: { ...(stored.meta ?? {}), ...extra } },
+    });
+  });
+}
+
+/** What a sent message needs so its delivery receipts can find it (the inbox ticks). */
+export function deliveryMeta(sent) {
+  return sent?.messageId ? { whatsappMessageId: sent.messageId, deliveryStatus: 'sent' } : {};
+}
+
+const STATUS_RANK = { sent: 1, delivered: 2, read: 3, failed: 4 };
+
+/**
+ * Move a sent message's ticks forward (Phase 39). Never backwards: Meta can
+ * deliver "delivered" after "read", and the later receipt must not undo it.
+ * Searched over the last week only — receipts arrive within seconds or minutes.
+ */
+async function applyStatus(tenantId, status) {
+  await runAsSystem('record a WhatsApp delivery receipt', async () => {
+    const stored = await prisma.message.findFirst({
+      where: {
+        tenantId,
+        createdAt: { gte: new Date(Date.now() - 7 * 86_400_000) },
+        meta: { path: ['whatsappMessageId'], equals: status.id },
+      },
+      select: { id: true, meta: true },
+    });
+    if (!stored) return;
+    const current = STATUS_RANK[stored.meta?.deliveryStatus] ?? 0;
+    if ((STATUS_RANK[status.status] ?? 0) <= current) return;
+
+    await prisma.message.update({
+      where: { id: stored.id },
       data: {
         meta: {
           ...(stored.meta ?? {}),
-          whatsappMessageId: message.id,
-          whatsappType: message.type,
+          deliveryStatus: status.status,
+          ...(status.error ? { deliveryError: status.error } : {}),
         },
       },
     });
@@ -437,6 +556,13 @@ async function recordInbound(tenantId, conversationId, message) {
  * signal that a number has stopped accepting messages.
  */
 async function recordStatuses(integration, statuses) {
+  for (const status of statuses) {
+    if (!STATUS_RANK[status.status]) continue;
+    await applyStatus(integration.tenantId, status).catch((error) =>
+      log.warn({ err: error, statusId: status.id }, 'Could not record a WhatsApp delivery receipt'),
+    );
+  }
+
   const failures = statuses.filter((status) => status.status === 'failed');
 
   if (failures.length > 0) {

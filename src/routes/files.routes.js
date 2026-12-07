@@ -23,6 +23,8 @@ router.get(
   asyncHandler(async (req, res) => {
     const key = decodeURIComponent(req.params[0] ?? '');
     if (!key) throw new NotFoundError('File');
+    if (key.startsWith('bot-media/') && !key.startsWith(`bot-media/${req.auth.tenantId}/`))
+      throw new NotFoundError('File');
 
     // `storage()` rejects any key that resolves outside the storage root, so a
     // `../` in the path cannot reach the rest of the filesystem.

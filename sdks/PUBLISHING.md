@@ -43,23 +43,22 @@ sends their key to a domain you do not own.
 
 The same placeholder appears in the three READMEs.
 
-### 3. The PHP tests have never been run
+### 3. All three test suites pass
 
-There is no PHP runtime on the machine these were written on, so
-`sdks/php/tests/AgentClientTest.php` is **unverified**. Run it before publishing:
-
-```bash
-cd sdks/php
-composer install
-composer test
-```
-
-The Node and Python suites both pass:
+Verified 2026-12-07 (the PHP suite in the `composer:2` Docker image, PHP 8.5):
 
 ```bash
 cd sdks/node   && npm test                              # 21 passing
 cd sdks/python && python -m unittest discover -s tests  # 20 passing
+cd sdks/php    && composer install && composer test     # 22 passing
 ```
+
+### 4. Test keys answer in test mode
+
+Since 2026-12-07 a `sk_test_` key gets a fixed "I am working" reply from
+`/v1/chat` and `/v1/chat/stream` (`testMode: true`): no model call, no usage,
+no transcript. The answer has the live shape, so code moves from test to live
+by changing the key only. Mention it in each README's quick start.
 
 ---
 

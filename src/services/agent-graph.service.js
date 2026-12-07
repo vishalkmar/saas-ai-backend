@@ -1,18 +1,7 @@
 import { env } from '../config/env.js';
-import {
-  buildRewritePrompt,
-  buildSystemPrompt,
-  buildUserPrompt,
-  REWRITE_SYSTEM,
-} from '../config/prompts.js';
+import { buildRewritePrompt, buildSystemPrompt, buildUserPrompt, REWRITE_SYSTEM } from '../config/prompts.js';
 import { NotFoundError } from '../lib/errors.js';
-import {
-  chainStartForPlan,
-  complete,
-  completeStream,
-  llmCapability,
-  stripThinking,
-} from '../lib/llm.js';
+import { chainStartForPlan, complete, completeStream, llmCapability, stripThinking } from '../lib/llm.js';
 import { createLogger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
@@ -20,6 +9,8 @@ import { applyGuardrails, checkRestrictedTopics, fallbackFor } from './guardrail
 import { answerFromDatabase, renderRows } from './database-connector.service.js';
 import { resolvePlanForTenant } from './plan.service.js';
 import { citationFor, retrieve } from './retrieval.service.js';
+import { liveDataFor } from './live-api.service.js';
+import { findTrainedAnswer } from './trained-answer.service.js';
 
 const log = createLogger('agent');
 
@@ -76,7 +67,14 @@ const HISTORY_TURNS = 6;
  * @param {AbortSignal} [params.signal]
  * @returns {Promise<AgentAnswer>}
  */
-export async function answerQuestion({ tenantId, agentId, question, history = [], config: override, signal }) {
+export async function answerQuestion({
+  tenantId,
+  agentId,
+  question,
+  history = [],
+  config: override,
+  signal,
+}) {
   const startedAt = Date.now();
   const trace = [];
   const step = (name, detail) => {
@@ -137,13 +135,20 @@ export async function answerQuestion({ tenantId, agentId, question, history = []
     });
   }
 
+  // --- 0b. a question the workspace answered itself ---------------------------
+
+  const trained = await trainedAnswerFor({ tenantId, agentId, question, step });
+  if (trained) {
+    return finish({ ...trainedResult(trained), trace, startedAt });
+  }
+
   // --- 1. rewrite ------------------------------------------------------------
 
   const searchQuery = await rewriteForSearch({ question, history, deadline, startAt, step });
 
   // --- 2. retrieve -----------------------------------------------------------
 
-  const { passages, took } = await retrieve({
+  const { passages: found, took } = await retrieve({
     tenantId,
     agentId,
     query: searchQuery,
@@ -160,10 +165,16 @@ export async function answerQuestion({ tenantId, agentId, question, history = []
   step('retrieve', {
     query: searchQuery,
     mode: features.hybrid_search ? 'hybrid' : 'vector',
-    found: passages.length,
-    bestScore: passages[0]?.similarity ?? null,
+    found: found.length,
+    bestScore: found[0]?.similarity ?? null,
     tookMs: took,
   });
+
+  // --- 2b. live data from the workspace's own APIs ---------------------------
+
+  const live = await liveStep({ tenantId, agentId, question, history, startAt, signal: deadline, step });
+  if (live?.ask) return finish({ ...askResult(live.ask), trace, startedAt });
+  const passages = live?.passage ? [live.passage, ...found] : found;
 
   // --- 3. decide -------------------------------------------------------------
 
@@ -332,6 +343,66 @@ export async function answerQuestion({ tenantId, agentId, question, history = []
 // =============================================================================
 
 /**
+ * Live data from one of the agent's switched-on APIs (2026-11-18), or a
+ * question back to the visitor when the API needs a value they have not given
+ * ("I need your order number"). A failure here is never a failed answer: the
+ * question goes on to the documents as it would without the API.
+ */
+async function liveStep(params) {
+  try {
+    return await liveDataFor(params);
+  } catch (error) {
+    log.warn({ err: error, agentId: params.agentId }, 'Live API step failed');
+    params.step('live_api', { failed: true });
+    return null;
+  }
+}
+
+function askResult(text) {
+  return {
+    answer: text,
+    citations: [],
+    answered: true,
+    reason: 'live_api_needs_input',
+    usage: { model: null, tokensIn: 0, tokensOut: 0 },
+  };
+}
+
+/**
+ * A trained answer for this question, if the workspace wrote one (2026-11-18).
+ *
+ * Before retrieval, and before any model: an answer somebody typed for this
+ * exact question is better than anything generated from documents, and it is
+ * sent word for word. A failure to look is not a failure to answer — the
+ * question simply goes on through the graph as it would without training.
+ */
+async function trainedAnswerFor({ tenantId, agentId, question, step }) {
+  try {
+    const match = await findTrainedAnswer(tenantId, agentId, question);
+    // Recorded only when it decided something: a trace is read to learn why an
+    // answer was given, and "no trained answer" on every turn is noise.
+    if (match) {
+      step('trained', { matched: true, id: match.entry.id, score: match.score, question: match.matched });
+    }
+    return match;
+  } catch (error) {
+    log.warn({ err: error, agentId }, 'Could not check trained answers');
+    step('trained', { failed: true });
+    return null;
+  }
+}
+
+function trainedResult(match) {
+  return {
+    answer: match.entry.answer,
+    citations: [],
+    answered: true,
+    reason: 'trained_answer',
+    usage: { model: null, tokensIn: 0, tokensOut: 0 },
+  };
+}
+
+/**
  * Turn a follow-up into something searchable (module 18.06).
  *
  * "How long does that take?" retrieves nothing: the passages that answer it do
@@ -390,7 +461,9 @@ async function rewriteForSearch({ question, history, deadline, startAt, step }) 
  * generous.
  */
 function looksLikeFollowUp(question) {
-  const text = String(question ?? '').trim().toLowerCase();
+  const text = String(question ?? '')
+    .trim()
+    .toLowerCase();
 
   // Short questions are nearly always follow-ups: "how much?", "and then?"
   if (text.split(/\s+/).length <= 4) return true;
@@ -806,11 +879,21 @@ export async function* answerQuestionStream({
     return;
   }
 
+  // --- 0b. a question the workspace answered itself -------------------------
+
+  const trained = await trainedAnswerFor({ tenantId, agentId, question, step });
+  if (trained) {
+    const result = finish({ ...trainedResult(trained), trace, startedAt });
+    yield { type: 'delta', text: result.answer };
+    yield { type: 'done', result };
+    return;
+  }
+
   // --- 1–3. rewrite, retrieve, decide ---------------------------------------
 
   const searchQuery = await rewriteForSearch({ question, history, deadline, startAt, step });
 
-  const { passages, took } = await retrieve({
+  const { passages: found, took } = await retrieve({
     tenantId,
     agentId,
     query: searchQuery,
@@ -822,10 +905,19 @@ export async function* answerQuestionStream({
   step('retrieve', {
     query: searchQuery,
     mode: features.hybrid_search ? 'hybrid' : 'vector',
-    found: passages.length,
-    bestScore: passages[0]?.similarity ?? null,
+    found: found.length,
+    bestScore: found[0]?.similarity ?? null,
     tookMs: took,
   });
+
+  const live = await liveStep({ tenantId, agentId, question, history, startAt, signal: deadline, step });
+  if (live?.ask) {
+    const result = finish({ ...askResult(live.ask), trace, startedAt });
+    yield { type: 'delta', text: result.answer };
+    yield { type: 'done', result };
+    return;
+  }
+  const passages = live?.passage ? [live.passage, ...found] : found;
 
   if (passages.length === 0) {
     step('decide', { branch: 'fallback', why: 'no passages above the score threshold' });

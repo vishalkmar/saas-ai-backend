@@ -92,6 +92,33 @@ export async function parseXlsx(buffer, { filename } = {}) {
   return builder.withMeta({ rowCount: totalRows }).build();
 }
 
+/**
+ * The first sheet of a workbook as plain rows of cell text — for an import
+ * that wants the cells themselves (questions and answers), not a document.
+ *
+ * @param {Buffer} buffer
+ * @returns {string[][]}
+ */
+export function readXlsxRows(buffer) {
+  const files = unzip(
+    buffer,
+    (path) =>
+      path === 'xl/workbook.xml' ||
+      path === 'xl/sharedStrings.xml' ||
+      path === 'xl/_rels/workbook.xml.rels' ||
+      path.startsWith('xl/worksheets/'),
+  );
+  if (!files['xl/workbook.xml']) {
+    throw new ParseError('This does not look like an Excel workbook. It may be corrupt or renamed.');
+  }
+  const strings = readSharedStrings(decodeXml(files['xl/sharedStrings.xml']));
+  const rels = relationships(decodeXml(files['xl/_rels/workbook.xml.rels']));
+  const [sheet] = readSheetIndex(decodeXml(files['xl/workbook.xml']), rels);
+  const bytes = sheet && (files[sheet.path] ?? files[`xl/${sheet.path}`]);
+  if (!bytes) throw new ParseError('This workbook has no readable sheet.');
+  return readSheetRows(decodeXml(bytes), strings).map((row) => row.map((cell) => String(cell ?? '').trim()));
+}
+
 /** `<si>` entries, each of which may be several `<t>` runs of one string. */
 function readSharedStrings(xml) {
   if (!xml) return [];

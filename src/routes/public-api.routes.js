@@ -30,6 +30,7 @@ import {
   listPublicConversations,
   listPublicDocuments,
   presentAnswer,
+  testModeAnswer,
   publicUsage,
   removePublicDocument,
   resolveAgent,
@@ -153,6 +154,12 @@ router.post(
     const apiKey = req.auth.apiKey;
     const agentId = await resolveAgent(apiKey, req.body.agentId);
 
+    // A test key gets a fixed reply: no model call, no usage, no transcript.
+    if (apiKey.type === 'TEST') {
+      res.json({ data: presentAnswer(await testModeAnswer(apiKey, agentId)) });
+      return;
+    }
+
     const result = await ask({
       tenantId: apiKey.tenantId,
       agentId,
@@ -200,6 +207,16 @@ router.post(
 
     const stream = openEventStream(req, res);
     let answered = false;
+
+    // Test key: the same events a live answer produces, from the fixed reply.
+    if (apiKey.type === 'TEST') {
+      const result = await testModeAnswer(apiKey, agentId);
+      stream.send('meta', { type: 'meta', testMode: true });
+      stream.send('delta', { type: 'delta', text: result.answer });
+      stream.send('done', { type: 'done', result });
+      stream.close();
+      return;
+    }
 
     try {
       for await (const event of askStream({

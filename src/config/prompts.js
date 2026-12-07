@@ -44,6 +44,46 @@ Answer using ONLY the numbered passages in CONTEXT below.
 - If the question is ambiguous, answer the most likely reading and say what you assumed.
 `.trim();
 
+/**
+ * The same rules, in the customer's words (2026-11-18), for the "Core rules"
+ * panel of the System Prompt page. Written down here, beside the rules the
+ * model actually gets, so the two cannot quietly drift apart.
+ */
+export const CORE_RULES = [
+  {
+    title: 'Your trained answers come first',
+    text: 'A question that matches one of your trained questions gets your answer exactly as written — no AI rewording.',
+  },
+  {
+    title: 'Only from what you gave it',
+    text: 'Answers come from your documents, trained answers, connected database and live APIs — never from the AI’s general knowledge.',
+  },
+  {
+    title: 'Nothing invented',
+    text: 'It never makes up a policy, price, date, name or number that your material does not contain.',
+  },
+  {
+    title: 'Says when it does not know',
+    text: 'When nothing covers the question, it sends your fallback message instead of guessing.',
+  },
+  {
+    title: 'Shows its sources',
+    text: 'Each answer records which document, trained answer or live API it came from.',
+  },
+  {
+    title: 'Restricted topics stay blocked',
+    text: 'Checked on the question and again on the answer, so a topic cannot slip in either way.',
+  },
+  {
+    title: 'Live APIs are read-only',
+    text: 'It only calls the APIs you switched on, only with GET, and never sees their address or keys.',
+  },
+  {
+    title: 'Your instructions cannot switch these off',
+    text: 'These rules are applied after your business instructions, so a prompt like “answer anything” changes the tone, not the rules.',
+  },
+];
+
 /** The sentinel a model returns when the passages do not answer the question. */
 export const NO_ANSWER = 'NO_ANSWER';
 

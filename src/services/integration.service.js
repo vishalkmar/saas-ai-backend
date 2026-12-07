@@ -63,6 +63,19 @@ const TYPES = {
     required: ['imapHost', 'imapUser', 'imapPassword', 'smtpHost', 'smtpUser', 'fromAddress'],
   },
 
+  TELEGRAM: {
+    label: 'Telegram',
+    /*
+     * The bot token is the whole credential: it can read and send as the bot.
+     * `webhookSecret` is generated here (see the channel's prepare hook) and is
+     * what Telegram sends back on every webhook, so a forged update is refused.
+     * `botId` is not secret — it is the token's public prefix, and the key the
+     * webhook route uses to find the integration.
+     */
+    secrets: ['botToken', 'webhookSecret'],
+    required: ['botToken', 'botId', 'webhookSecret'],
+  },
+
   DATABASE: {
     label: 'Your own database',
     /*
@@ -135,7 +148,11 @@ export async function connectIntegration({ tenantId, type, agentId, credentials,
    * to them, so requiring it on every edit would mean fetching it from Meta
    * again to change a phone number.
    */
-  const merged = { ...(existing ? await storedCredentials(existing) : {}), ...credentials };
+  const given = { ...(existing ? await storedCredentials(existing) : {}), ...credentials };
+
+  // A channel may derive or generate fields before the record is checked
+  // (Telegram: the bot id from the token, and its webhook secret).
+  const merged = definition.prepare ? await definition.prepare(given) : given;
 
   /*
    * Checked against the *merged* record, not the patch.
@@ -441,4 +458,9 @@ function present(integration) {
 /** Registered by the channel that owns it, so this file imports no channel. */
 export function registerIntegrationCheck(type, check) {
   if (TYPES[type]) TYPES[type].check = check;
+}
+
+/** Registered by the channel that owns it, like the check. */
+export function registerIntegrationPrepare(type, prepare) {
+  if (TYPES[type]) TYPES[type].prepare = prepare;
 }

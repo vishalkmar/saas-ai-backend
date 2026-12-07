@@ -23,12 +23,15 @@ const BODY_EXEMPT = {
   // and the payload shape is the provider's.
   'POST /v1/billing/webhook/cashfree': 'Cashfree signature over the raw body',
   'POST /v1/webhooks/whatsapp/': 'Meta signature, per tenant',
+  'POST /v1/webhooks/telegram/:botId': 'Telegram secret-token header, per bot',
   'POST /v1/voice/telephony/incoming': 'Telephony provider signature',
   'POST /v1/voice/telephony/status': 'Telephony provider signature',
   // Binary uploads: type sniffed, size capped and virus-scanned downstream.
   'POST /v1/tenant/uploads/:id/content': 'Raw file bytes (express.raw, size-capped, scanned)',
   'POST /v1/tenant/voice/calls/:id/utterance': 'Raw audio bytes (express.raw, size-capped)',
   'POST /v1/admin/contracts/:id/upload-signed': 'Raw PDF bytes, checked by contract.service',
+  'POST /v1/training/agents/:agentId/answers/import': 'Raw CSV/XLSX bytes (express.raw 5mb), parsed by trained-answer.service',
+  'POST /v1/bots/media': 'Raw file bytes (express.raw 16mb; type and size checked by storeBotMedia)',
 };
 
 describe('input validation coverage', () => {

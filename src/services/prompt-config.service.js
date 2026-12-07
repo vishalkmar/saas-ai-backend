@@ -1,5 +1,5 @@
 import { PROMPT_GUIDANCE, hintsFor } from '../config/prompt-guidance.js';
-import { buildSystemPrompt, buildUserPrompt } from '../config/prompts.js';
+import { CORE_RULES, buildSystemPrompt, buildUserPrompt } from '../config/prompts.js';
 import { ConflictError, NotFoundError, ValidationError } from '../lib/errors.js';
 import { createLogger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
@@ -69,11 +69,12 @@ const EDITABLE = [
 export async function getPromptWorkspace(tenantId, agentId) {
   const agent = await requireAgent(tenantId, agentId);
 
-  const [draft, versions] = await Promise.all([
+  const [draft, versions, knowledge] = await Promise.all([
     prisma.systemPromptConfig.findFirst({
       where: { tenantId, agentId, version: DRAFT_VERSION },
     }),
     listVersions(tenantId, agentId),
+    whatItKnows(tenantId, agentId),
   ]);
 
   const live = versions.find((version) => version.isLive) ?? null;
@@ -90,6 +91,48 @@ export async function getPromptWorkspace(tenantId, agentId) {
     draft: draft ? withHints(draft) : null,
     versions,
     guidance: PROMPT_GUIDANCE,
+    coreRules: CORE_RULES,
+    knowledge,
+  };
+}
+
+/**
+ * What the agent can answer from (2026-11-18), for the "What it knows" panel:
+ * the instructions only shape *how* it answers; this is *what* it answers with.
+ */
+async function whatItKnows(tenantId, agentId) {
+  const [sources, chunks, answers, liveApis, database] = await Promise.all([
+    prisma.dataSource.groupBy({
+      by: ['status'],
+      where: { tenantId, agentId, deletedAt: null },
+      _count: { _all: true },
+    }),
+    prisma.knowledgeChunk.count({ where: { tenantId, agentId } }),
+    prisma.trainedAnswer.groupBy({ by: ['status'], where: { tenantId, agentId }, _count: { _all: true } }),
+    prisma.liveApi.groupBy({
+      by: ['enabled'],
+      where: { tenantId, agentId, deletedAt: null },
+      _count: { _all: true },
+    }),
+    prisma.integration.count({ where: { tenantId, type: 'DATABASE', status: 'CONNECTED', deletedAt: null } }),
+  ]);
+  const count = (rows, test) => rows.filter(test).reduce((sum, row) => sum + row._count._all, 0);
+  return {
+    documents: {
+      ready: count(sources, (row) => row.status === 'INDEXED'),
+      processing: count(sources, (row) => !['INDEXED', 'FAILED', 'ARCHIVED'].includes(row.status)),
+      failed: count(sources, (row) => row.status === 'FAILED'),
+      chunks,
+    },
+    trainedAnswers: {
+      published: count(answers, (row) => row.status === 'PUBLISHED'),
+      drafts: count(answers, (row) => row.status === 'DRAFT'),
+    },
+    liveApis: {
+      enabled: count(liveApis, (row) => row.enabled),
+      total: count(liveApis, () => true),
+    },
+    databaseConnected: database > 0,
   };
 }
 

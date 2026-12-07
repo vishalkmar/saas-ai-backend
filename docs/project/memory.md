@@ -274,6 +274,15 @@ Nothing above blocks Phase 3.
   `backend/.env` are retired (410) or not available to the account (404). Chat, RAG, voice and
   reports all fail until it is replaced — see open question 5.
 - Two independent git repos: `backend/` and `frontend/`. Nothing deployed.
+- **Phase 38 — Bots (visual flow builder):** ✅ built (2026-11-17), the first of the owner's
+  "Turbodev-style" customer features. See `phase-38-bots.md`.
+- **Phase 39 — Inbox:** ✅ built (2026-11-17), the owner's task 2. See `phase-39-inbox.md`.
+  Intervene and spam both stop the bots and the agent from replying.
+- ⚠️ **Neon dev DB drift (2026-11-17):** it was already missing migrations phase28/31/32; a
+  `prisma db push` during Phase 38 then synced it to the current schema. `migrate deploy` there
+  will now fail on phase28/31/38 (objects exist) — fix with `prisma migrate resolve --applied`
+  for each, then run phase32's SQL by hand. Never `db push` without overriding **both**
+  `DATABASE_URL` and `DIRECT_URL` — the schema's `directUrl` silently wins.
 
 ### Gotchas to remember
 

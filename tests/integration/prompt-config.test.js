@@ -333,6 +333,41 @@ describe('the draft', () => {
     expect(res.body.data.guidance.length).toBeGreaterThan(0);
   });
 
+  it('says what the agent knows and which rules it always follows (2026-11-18)', async () => {
+    const token = await login(ownerA.email);
+    await runAsSystem('a trained answer and a live api', async () => {
+      await prisma.trainedAnswer.create({
+        data: { tenantId: tenantA.id, agentId: agentA.id, question: 'Q?', answer: 'A', status: 'PUBLISHED' },
+      });
+      await prisma.liveApi.create({
+        data: {
+          tenantId: tenantA.id,
+          agentId: agentA.id,
+          name: 'Orders',
+          description: 'Order status by order number.',
+          url: 'https://example.com/orders/{{id}}',
+          enabled: true,
+        },
+      });
+    });
+
+    const res = await as(token).get(`/v1/tenant/agents/${agentA.id}/prompt`);
+    expect(res.body.data.knowledge).toMatchObject({
+      trainedAnswers: { published: 1, drafts: 0 },
+      liveApis: { enabled: 1, total: 1 },
+      databaseConnected: false,
+    });
+    expect(res.body.data.knowledge.documents).toEqual(
+      expect.objectContaining({ ready: expect.any(Number), chunks: expect.any(Number) }),
+    );
+    expect(res.body.data.coreRules.map((rule) => rule.title)).toContain('Only from what you gave it');
+
+    await runAsSystem('clean up', async () => {
+      await prisma.trainedAnswer.deleteMany({ where: { agentId: agentA.id } });
+      await prisma.liveApi.deleteMany({ where: { agentId: agentA.id } });
+    });
+  });
+
   it('is created once and then edited in place', async () => {
     const token = await login(ownerA.email);
 

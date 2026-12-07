@@ -153,8 +153,40 @@ export async function resolveAgent(apiKey, requested) {
 }
 
 /** One answer, in the shape the SDKs are built around (module 26.01). */
+/**
+ * The answer a **test** key gets (owner request, 2026-12-07).
+ *
+ * A test key proves an integration is wired up — the key, the scope, the
+ * agent, the request and response shapes — without spending a model call,
+ * counting against the plan, or writing a transcript. The reply has exactly the
+ * shape of a real one, so code built against a test key works unchanged when
+ * the live key goes in.
+ */
+export async function testModeAnswer(apiKey, agentId) {
+  const agent = await prisma.agent.findFirst({
+    where: { id: agentId, tenantId: apiKey.tenantId },
+    select: { name: true },
+  });
+
+  return {
+    answer:
+      `I am working! Your test key reached "${agent?.name ?? 'your agent'}". ` +
+      'This is a test reply — use a live key (sk_live_…) for real answers from your trained data.',
+    answered: true,
+    reason: 'test_mode',
+    conversationId: null,
+    messageId: null,
+    citations: [],
+    model: 'test-mode',
+    usage: { inputTokens: 0, outputTokens: 0 },
+    testMode: true,
+  };
+}
+
 export function presentAnswer(result) {
   return {
+    // Phase 26 contract plus one additive field: true when a test key answered.
+    testMode: Boolean(result.testMode),
     answer: result.answer,
     /*
      * `answered: false` is not an error, and must never be one. The agent

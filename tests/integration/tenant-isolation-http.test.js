@@ -64,6 +64,11 @@ function idFor(path, param) {
     webhooks: A.webhookId,
     reports: A.reportId,
     tickets: A.ticketId,
+    bots: A.botId,
+    test: A.botSessionId,
+    media: A.messageId,
+    answers: A.trainedAnswerId,
+    'live-apis': A.liveApiId,
   }[segment];
 }
 
@@ -80,16 +85,44 @@ const BODIES = {
   'POST /v1/tenant/email/drafts/:id/send': {},
   'PATCH /v1/webhooks/:id': { isActive: false },
   'POST /v1/tickets/:id/reply': { body: 'Written by another tenant.' },
+  'PATCH /v1/bots/:id': { name: 'Hijacked' },
+  'PUT /v1/bots/:id/flow': {
+    flow: { nodes: [{ id: 'start', type: 'start', position: { x: 0, y: 0 } }], edges: [] },
+  },
+  'POST /v1/bots/:id/test': { text: 'hi' },
+  'POST /v1/bots/:id/test/:sessionId': { text: 'hi' },
+  'PATCH /v1/inbox/conversations/:id': { pinned: true, spam: true },
+  'PATCH /v1/inbox/conversations/:id/contact': { name: 'Hijacked' },
+  'POST /v1/inbox/conversations/:id/messages': { text: 'Written by another tenant.' },
+  'POST /v1/inbox/conversations/:id/notes': { body: 'Written by another tenant.' },
+  'POST /v1/training/agents/:agentId/answers': { question: 'Injected?', answer: 'By another tenant.' },
+  'POST /v1/training/agents/:agentId/answers/bulk': { text: 'Q: Injected? | A: By another tenant.' },
+  'POST /v1/training/agents/:agentId/answers/status': { allDrafts: true, status: 'PUBLISHED' },
+  'POST /v1/training/agents/:agentId/answers/test': { question: 'Secret?' },
+  'PATCH /v1/training/agents/:agentId/answers/:id': { answer: 'Hijacked' },
+  'POST /v1/training/agents/:agentId/live-apis': {
+    name: 'Injected',
+    description: 'Added by another workspace.',
+    url: 'https://example.com/x',
+  },
+  'PATCH /v1/training/agents/:agentId/live-apis/:id': { enabled: true },
+  'POST /v1/training/agents/:agentId/live-apis/:id/test': { values: {} },
 };
 
 /** Raw-body routes. */
-const RAW = new Set(['POST /v1/tenant/uploads/:id/content', 'POST /v1/tenant/voice/calls/:id/utterance']);
+const RAW = new Set([
+  'POST /v1/tenant/uploads/:id/content',
+  'POST /v1/tenant/voice/calls/:id/utterance',
+  'POST /v1/training/agents/:agentId/answers/import',
+]);
 
 /** Routes whose path parameter is not a tenant record. */
 const NOT_TENANT_SCOPED = new Set([
   // The signing token is the credential for a prospect who has no account.
   'GET /v1/contracts/sign/:token',
   'POST /v1/contracts/sign/:token',
+  // Telegram's bot id: the integration is found from it, and the secret header proves the caller.
+  'POST /v1/webhooks/telegram/:botId',
 ]);
 
 async function snapshot() {
@@ -107,6 +140,12 @@ async function snapshot() {
     invoice: await prisma.invoice.findUnique({ where: { id: A.invoiceId } }),
     job: await prisma.ingestionJob.findUnique({ where: { id: A.jobId } }),
     ticket: await prisma.supportTicket.findUnique({ where: { id: A.ticketId }, include: { messages: true } }),
+    bot: await prisma.bot.findUnique({ where: { id: A.botId }, include: { sessions: true } }),
+    trainedAnswers: await prisma.trainedAnswer.findMany({
+      where: { tenantId: A.tenantId },
+      orderBy: { id: 'asc' },
+    }),
+    liveApis: await prisma.liveApi.findMany({ where: { tenantId: A.tenantId }, orderBy: { id: 'asc' } }),
   }));
 }
 
@@ -274,6 +313,58 @@ beforeAll(async () => {
           number: `ISO-T-${suffix}`,
           subject: 'A private ticket',
           description: 'Only A should see this.',
+        },
+      })
+    ).id;
+
+    // Phase 38 — a bot, and a run of it in the editor's test chat.
+    A.botId = (
+      await prisma.bot.create({
+        data: {
+          tenantId: A.tenantId,
+          name: 'A private bot',
+          channelType: 'WHATSAPP',
+          triggers: ['secret'],
+          draftFlow: {
+            nodes: [{ id: 'start', type: 'start', position: { x: 0, y: 0 }, data: {} }],
+            edges: [],
+          },
+        },
+      })
+    ).id;
+    A.botSessionId = (
+      await prisma.botSession.create({
+        data: {
+          tenantId: A.tenantId,
+          botId: A.botId,
+          channel: 'PLAYGROUND',
+          contactId: 'test:a',
+          waitingNodeId: 'x',
+        },
+      })
+    ).id;
+
+    A.trainedAnswerId = (
+      await prisma.trainedAnswer.create({
+        data: {
+          tenantId: A.tenantId,
+          agentId: A.agentId,
+          question: 'Secret price?',
+          answer: 'Rs 1',
+          status: 'DRAFT',
+        },
+      })
+    ).id;
+
+    A.liveApiId = (
+      await prisma.liveApi.create({
+        data: {
+          tenantId: A.tenantId,
+          agentId: A.agentId,
+          name: 'Orders',
+          description: 'Order status by order number.',
+          url: 'https://example.com/orders/{{order_id}}',
+          params: [{ name: 'order_id', required: true }],
         },
       })
     ).id;

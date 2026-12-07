@@ -176,6 +176,8 @@ enum DataSourceStatus {
 enum IntegrationType {
   WEBSITE_WIDGET
   WHATSAPP
+  /// Telegram bot (added 2026-11-18). Free: a token from @BotFather is all it needs.
+  TELEGRAM
   EMAIL
   DATABASE
   VOICE
@@ -200,6 +202,7 @@ enum Channel {
   WEB_WIDGET
   API
   WHATSAPP
+  TELEGRAM
   EMAIL
   VOICE
   PLAYGROUND
@@ -365,6 +368,8 @@ model TenantUser {
   uploadedSources         DataSource[]             @relation("SourceUploader")
   requestedReports        Report[]                 @relation("ReportRequester")
   raisedTickets           SupportTicket[]          @relation("TicketRaiser")
+  assignedConversations   Conversation[]           @relation("ConversationAssignee")
+  conversationNotes       ConversationNote[]       @relation("ConversationNoteAuthor")
   sessions                Session[]
   notifications           Notification[]
   notificationPreferences NotificationPreference[]
@@ -954,6 +959,11 @@ model Tenant {
   tickets           SupportTicket[]
   notifications     Notification[]
   webhookEndpoints  WebhookEndpoint[]
+  bots              Bot[]
+  trainedAnswers    TrainedAnswer[]
+  liveApis          LiveApi[]
+  botSessions       BotSession[]
+  conversationNotes ConversationNote[]
   emailLogs         EmailLog[]
   auditLogs         AuditLog[]
   databaseQueryLogs DatabaseQueryLog[]
@@ -991,6 +1001,8 @@ model Agent {
   apiKeys         ApiKey[]
   usageRecords    UsageRecord[]
   reports         Report[]
+  trainedAnswers  TrainedAnswer[]
+  liveApis        LiveApi[]
 
   /// Which embedding version this agent's retrieval reads (Phase 17).
   ///
@@ -1152,6 +1164,79 @@ enum IngestionJobStatus {
   CANCELLED
 }
 
+/// A question the workspace answered itself, word for word (2026-11-18).
+///
+/// Checked before retrieval: when a visitor's question matches the question or
+/// one of its variations closely enough, this answer is sent as written — no
+/// model, no paraphrase. It is how a business makes sure "what are your
+/// timings?" always gets the timings it typed, not a model's summary of them.
+///
+/// Imported and pasted pairs arrive as DRAFT, so nothing reaches a customer
+/// until somebody has read it and published it.
+model TrainedAnswer {
+  id          String              @id @default(uuid()) @db.Uuid
+  tenantId    String              @map("tenant_id") @db.Uuid
+  agentId     String              @map("agent_id") @db.Uuid
+  question    String
+  variations  String[]            @default([])
+  answer      String
+  status      TrainedAnswerStatus @default(DRAFT)
+  /// manual | import | bulk — where the pair came from, for the review list.
+  source      String              @default("manual")
+  hits        Int                 @default(0)
+  lastUsedAt  DateTime?           @map("last_used_at")
+  createdById String?             @map("created_by_id") @db.Uuid
+  createdAt   DateTime            @default(now()) @map("created_at")
+  updatedAt   DateTime            @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  agent  Agent  @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, agentId, status])
+  @@map("trained_answers")
+}
+
+enum TrainedAnswerStatus {
+  DRAFT
+  PUBLISHED
+}
+
+/// A read-only API the agent may call for live data (2026-11-18).
+///
+/// GET only, and only the URLs listed here: the model picks one of these by
+/// name and fills its parameters — it never writes a URL. Off until switched
+/// on, so a half-configured API is never called for a customer.
+model LiveApi {
+  id           String    @id @default(uuid()) @db.Uuid
+  tenantId     String    @map("tenant_id") @db.Uuid
+  agentId      String    @map("agent_id") @db.Uuid
+  name         String
+  /// When to use it, in the workspace's words. The model reads this.
+  description  String
+  /// https URL; may contain {{param}} placeholders.
+  url          String
+  /// [{ name, description, required, example }]
+  params       Json      @default("[]")
+  /// [{ key, value }] — values encrypted at rest (an API key often lives here).
+  headers      Json      @default("[]")
+  /// Optional dotted path to the part of the response worth reading.
+  responsePath String?   @map("response_path")
+  enabled      Boolean   @default(false)
+  lastTestedAt DateTime? @map("last_tested_at")
+  lastStatus   Int?      @map("last_status")
+  calls        Int       @default(0)
+  createdById  String?   @map("created_by_id") @db.Uuid
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+  deletedAt    DateTime? @map("deleted_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  agent  Agent  @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, agentId, enabled, deletedAt])
+  @@map("live_apis")
+}
+
 /// Metadata for a vectorised chunk. The embedding vector itself lives in the
 /// vector store (pgvector table added in Phase 17); `vectorId` is the handle.
 model KnowledgeChunk {
@@ -1304,14 +1389,34 @@ model Conversation {
   endedAt             DateTime?          @map("ended_at")
   createdAt           DateTime           @default(now()) @map("created_at")
   updatedAt           DateTime           @updatedAt @map("updated_at")
+  /// Phase 38: the teammate handling this thread. Set by a person in the inbox
+  /// or by a bot's "Assign conversation" step.
+  assignedToId        String?            @map("assigned_to_id") @db.Uuid
+  /// Phase 39 — the inbox. Kept on the row so the list sorts and counts
+  /// without reading every message.
+  lastMessageAt       DateTime?          @map("last_message_at")
+  lastMessagePreview  String?            @map("last_message_preview")
+  /// Messages from the contact since a teammate last opened the thread.
+  unreadCount         Int                @default(0) @map("unread_count")
+  /// Null until a teammate first opens it: what makes a conversation "New".
+  lastReadAt          DateTime?          @map("last_read_at")
+  pinnedAt            DateTime?          @map("pinned_at")
+  isSpam              Boolean            @default(false) @map("is_spam")
+  /// A teammate intervened: bots and the AI agent stay silent until released.
+  humanTakeover       Boolean            @default(false) @map("human_takeover")
+  tags                String[]           @default([])
 
-  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  agent    Agent     @relation(fields: [agentId], references: [id], onDelete: Cascade)
-  apiKey   ApiKey?   @relation(fields: [apiKeyId], references: [id], onDelete: SetNull)
-  messages Message[]
+  tenant      Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  agent       Agent              @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  apiKey      ApiKey?            @relation(fields: [apiKeyId], references: [id], onDelete: SetNull)
+  assignedTo  TenantUser?        @relation("ConversationAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  messages    Message[]
+  notes       ConversationNote[]
+  botSessions BotSession[]
 
   @@unique([tenantId, channel, externalId])
   @@index([tenantId, startedAt])
+  @@index([tenantId, lastMessageAt])
   @@index([agentId, status])
   @@map("conversations")
 }
@@ -1338,6 +1443,125 @@ model Message {
   @@index([conversationId, createdAt])
   @@index([tenantId, createdAt])
   @@map("messages")
+}
+
+/// An internal note on a conversation (Phase 38). Never sent to the customer.
+model ConversationNote {
+  id             String   @id @default(uuid()) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  conversationId String   @map("conversation_id") @db.Uuid
+  authorId       String?  @map("author_id") @db.Uuid
+  /// "user" when a teammate wrote it, "bot" when a bot's Add Note step did.
+  source         String   @default("user")
+  body           String
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  author       TenantUser?  @relation("ConversationNoteAuthor", fields: [authorId], references: [id], onDelete: SetNull)
+
+  @@index([conversationId, createdAt])
+  @@map("conversation_notes")
+}
+
+// =============================================================================
+//  6b. BOTS — visual flows that run before the AI agent (Phase 38)
+// =============================================================================
+
+enum BotStatus {
+  DRAFT
+  PUBLISHED
+}
+
+/// What starts a bot.
+enum BotTrigger {
+  /// A message that matches one of the bot's trigger phrases.
+  KEYWORD
+  /// Any message no keyword bot matched — the workspace's catch-all.
+  DEFAULT
+}
+
+enum BotSessionStatus {
+  /// Running, waiting for an answer, or sleeping in a Delay step.
+  ACTIVE
+  COMPLETED
+  /// Waited longer than the bot's completion time for an answer.
+  EXPIRED
+  FAILED
+  /// A person took over the conversation.
+  STOPPED
+}
+
+model Bot {
+  id                    String     @id @default(uuid()) @db.Uuid
+  tenantId              String     @map("tenant_id") @db.Uuid
+  name                  String
+  channelType           Channel    @map("channel_type")
+  triggerType           BotTrigger @default(KEYWORD) @map("trigger_type")
+  /// Phrases that start a KEYWORD bot. Compared case- and space-insensitively.
+  triggers              String[]   @default([])
+  /// "exact" (the whole message) or "contains" (anywhere in it).
+  matchMode             String     @default("exact") @map("match_mode")
+  /// Eligible on every connected channel of `channelType`, or only `integrationIds`.
+  allChannels           Boolean    @default(true) @map("all_channels")
+  integrationIds        String[]   @default([]) @map("integration_ids") @db.Uuid
+  /// How long the bot waits for an answer before the session ends.
+  completionWaitMinutes Int        @default(1) @map("completion_wait_minutes")
+  status                BotStatus  @default(DRAFT)
+  /// What the editor saves: `{ nodes, edges }`.
+  draftFlow             Json       @map("draft_flow")
+  /// What actually runs. Only replaced by Publish, so editing a live bot is safe.
+  publishedFlow         Json?      @map("published_flow")
+  publishedAt           DateTime?  @map("published_at")
+  version               Int        @default(0)
+  createdById           String?    @map("created_by_id") @db.Uuid
+  createdAt             DateTime   @default(now()) @map("created_at")
+  updatedAt             DateTime   @updatedAt @map("updated_at")
+  deletedAt             DateTime?  @map("deleted_at")
+
+  tenant   Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  sessions BotSession[]
+
+  @@index([tenantId, channelType, status, deletedAt])
+  @@map("bots")
+}
+
+/// One run of a bot with one contact.
+model BotSession {
+  id             String           @id @default(uuid()) @db.Uuid
+  tenantId       String           @map("tenant_id") @db.Uuid
+  botId          String           @map("bot_id") @db.Uuid
+  conversationId String?          @map("conversation_id") @db.Uuid
+  channel        Channel
+  integrationId  String?          @map("integration_id") @db.Uuid
+  /// The channel's id for the contact — a WhatsApp number, a widget visitor.
+  contactId      String           @map("contact_id")
+  contactName    String?          @map("contact_name")
+  status         BotSessionStatus @default(ACTIVE)
+  botVersion     Int              @default(0) @map("bot_version")
+  /// The ask step waiting for an answer, if any.
+  waitingNodeId  String?          @map("waiting_node_id")
+  /// The Delay step sleeping, and when it wakes.
+  delayNodeId    String?          @map("delay_node_id")
+  resumeAt       DateTime?        @map("resume_at")
+  /// When an unanswered question gives up.
+  expiresAt      DateTime?        @map("expires_at")
+  variables      Json             @default("{}")
+  /// Every step taken, for the Logs tab. Capped.
+  log            Json             @default("[]")
+  error          String?
+  startedAt      DateTime         @default(now()) @map("started_at")
+  updatedAt      DateTime         @updatedAt @map("updated_at")
+  endedAt        DateTime?        @map("ended_at")
+
+  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  bot          Bot           @relation(fields: [botId], references: [id], onDelete: Cascade)
+  conversation Conversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, channel, contactId, status])
+  @@index([botId, startedAt])
+  @@index([status, resumeAt])
+  @@map("bot_sessions")
 }
 
 // =============================================================================

@@ -35,6 +35,13 @@ export const TENANT_SCOPED_MODELS = new Set([
   'TenantCredit',
   'SupportTicket',
   'WebhookEndpoint',
+  // Phase 38 — bots, their runs, and notes on a conversation.
+  'Bot',
+  'BotSession',
+  'ConversationNote',
+  // 2026-11-18 — answers the workspace wrote, and the APIs the agent may read.
+  'TrainedAnswer',
+  'LiveApi',
   /*
    * A customer's record of what the agent read from their own database. Scoped
    * like any other tenant data — the opposite of `ProcessedWebhook` below,

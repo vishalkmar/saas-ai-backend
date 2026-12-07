@@ -535,3 +535,26 @@ with: every screen reviewed, and developer documentation in every mainstream lan
 - [ ] 37.01 Landing, pricing and contact pages rewritten for clarity
 - [ ] 37.02 Visual review of every route at desktop and phone width
 - [ ] 37.03 Performance budget (bundle size, first load) checked in CI
+
+## Phase 38 — Bots (visual flow builder) — owner request, 2026-11-17
+
+- [x] 38.01 Bots list: search, channel filter, triggers, 7-day sessions, status, row menu, paging
+- [x] 38.02 Create Bot panel: name, channel type, all/selected channels, bot type, triggers, completion wait
+- [x] 38.03 Flow editor: canvas, Flow Elements palette (click or drag), autosaved draft, Publish/Republish
+- [x] 38.04 Steps: Send Text/Media/Template/CTA URL/Location; Ask Text/Media/Button/List/Location; Condition; Delay; API Call; Assign/Unassign; Update Contact; Resolve; Add Note
+- [x] 38.05 API Call: method, URL, headers, query params, JSON body, Test API, sample response, store response in variables (SSRF-guarded)
+- [x] 38.06 Runtime on WhatsApp before the AI agent: trigger match, answers by tapped id, retry, delays (durable), expiry, loop guard
+- [x] 38.07 Editor test chat on the draft; Logs tab with per-session step trace
+- [ ] 38.08 LiveChat (web widget) runtime — bots can be built for it, but the widget does not run them yet
+- [ ] 38.09 Send Collection / Send Products / Send Form / Wait for Order / Ask Form (need a WhatsApp catalogue and Flows; not built)
+
+## Phase 39 — Inbox — owner request, 2026-11-17
+
+- [x] 39.01 Folders with counts (All, New, Open, Resolved, Spam) and views (mine, unassigned)
+- [x] 39.02 Conversation list: search, channel/assignee filter, pinned, unread, owner (teammate or bot), channel
+- [x] 39.03 Thread: date separators, sender marks (bot / AI / teammate), WhatsApp ticks, events, contact media
+- [x] 39.04 Assign, resolve/reopen, spam, pin, tags
+- [x] 39.05 Intervene / hand back; teammate reply on WhatsApp within the 24-hour window
+- [x] 39.06 Contact panel (User Info, editable) and internal Notes
+- [ ] 39.07 Live push instead of polling; unread badge on the sidebar item
+- [ ] 39.08 Replies on LiveChat/email; template send when the window is closed; a real Contact model

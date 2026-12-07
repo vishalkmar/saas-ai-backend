@@ -26,6 +26,7 @@ import {
 import { runRetentionSweep } from '../services/tenant-provisioning.service.js';
 import { expireReports, runReportSweep } from '../services/report.service.js';
 import { runSupportSweep } from '../services/support.service.js';
+import { runDueDelays } from '../services/bot-runtime.service.js';
 import { getPlatformUsage } from '../services/usage-monitor.service.js';
 import { runMarginChecks, runQuotaChecks, runUsageRollup } from '../services/usage-rollup.service.js';
 
@@ -329,6 +330,20 @@ export function registerAllJobs() {
     schedule: '30 6 * * *',
     description: 'Delete generated report files past their retention period',
     handler: () => expireReports({}),
+  });
+
+  // --- bots (Phase 38) --------------------------------------------------------
+
+  registerJob({
+    name: 'bots:wake',
+    /*
+     * Every minute. Short Delay steps are also timed in the process that set
+     * them; this is what wakes the long ones, the ones a deploy interrupted,
+     * and ends sessions whose question was never answered.
+     */
+    schedule: '* * * * *',
+    description: 'Resume bot sessions whose Delay step is due, and expire unanswered ones',
+    handler: () => runDueDelays({}),
   });
 
   // --- housekeeping ----------------------------------------------------------
