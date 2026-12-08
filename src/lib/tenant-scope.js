@@ -74,6 +74,13 @@ export const ADMIN_WIDE_MODELS = new Set([
    * to answer a customer's question; it exists only to say "already handled".
    */
   'ProcessedWebhook',
+  /*
+   * `Role` carries a tenantId only for a workspace's own custom roles (Phase
+   * 40.6); built-in and admin roles have none, so it cannot be auto-scoped.
+   * tenant-role.service.js names the tenant in every query instead, and the
+   * HTTP isolation suite attacks the /tenant/roles/:id routes.
+   */
+  'Role',
 ]);
 
 const systemScope = new AsyncLocalStorage();

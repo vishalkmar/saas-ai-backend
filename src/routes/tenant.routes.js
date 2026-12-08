@@ -7,7 +7,20 @@ import { NotFoundError, ValidationError } from '../lib/errors.js';
 import { synthesise } from '../lib/media/tts.js';
 import { prisma } from '../lib/prisma.js';
 import { identify, requireTenantUser } from '../middleware/authenticate.middleware.js';
-import { requireTenantPermission } from '../middleware/authorize.middleware.js';
+import {
+  blockDuringImpersonation,
+  requireTenantPermission,
+  tenantAccessOf,
+} from '../middleware/authorize.middleware.js';
+import { tenantCatalogue } from '../services/tenant-access.service.js';
+import {
+  createTenantRole,
+  deleteTenantRole,
+  getMemberAccess,
+  getTenantRole,
+  listTenantRoles,
+  updateTenantRole,
+} from '../services/tenant-role.service.js';
 import { chatLimiter } from '../middleware/rate-limit.middleware.js';
 import { noBody, validate } from '../middleware/validate.middleware.js';
 import { configureWidgetSchema } from '../schemas/widget.schemas.js';
@@ -39,6 +52,9 @@ import {
 } from '../schemas/chat.schemas.js';
 import {
   changeRoleSchema,
+  roleIdParam,
+  tenantRoleSchema,
+  updateTenantRoleSchema,
   inviteMemberSchema,
   memberIdParam,
   overviewQuerySchema,
@@ -295,19 +311,37 @@ router.get(
 router.post(
   '/team',
   requireTenantPermission('team:manage'),
+  blockDuringImpersonation,
   validate({ body: inviteMemberSchema }),
   asyncHandler(async (req, res) => {
-    res.status(201).json({ data: await inviteMember(req.auth.tenantId, req.body) });
+    res.status(201).json({ data: await inviteMember(req.auth.tenantId, req.body, await tenantAccessOf(req)) });
+  }),
+);
+
+/** What one member can do, permission by permission (Phase 40.6). */
+router.get(
+  '/team/:id/access',
+  requireTenantPermission('team:read'),
+  validate({ params: memberIdParam }),
+  asyncHandler(async (req, res) => {
+    res.json({ data: await getMemberAccess(req.auth.tenantId, req.params.id) });
   }),
 );
 
 router.patch(
   '/team/:id/role',
   requireTenantPermission('team:manage'),
+  blockDuringImpersonation,
   validate({ params: memberIdParam, body: changeRoleSchema }),
   asyncHandler(async (req, res) => {
     res.json({
-      data: await changeRole(req.auth.tenantId, req.params.id, req.body.role, req.auth.userId),
+      data: await changeRole(
+        req.auth.tenantId,
+        req.params.id,
+        req.body.role,
+        req.auth.userId,
+        await tenantAccessOf(req),
+      ),
     });
   }),
 );
@@ -324,10 +358,78 @@ router.post(
 router.delete(
   '/team/:id',
   requireTenantPermission('team:manage'),
+  blockDuringImpersonation,
   validate({ params: memberIdParam }),
   asyncHandler(async (req, res) => {
-    await removeMember(req.auth.tenantId, req.params.id, req.auth.userId);
+    await removeMember(req.auth.tenantId, req.params.id, req.auth.userId, await tenantAccessOf(req));
     res.status(204).end();
+  }),
+);
+
+// --- roles (Phase 40.6) ---------------------------------------------------------
+
+/**
+ * The workspace's roles: the three built-in ones and its own. Readable by
+ * anyone who can see the team — "what does Support Lead mean?" is a fair
+ * question for the person who holds it.
+ */
+router.get(
+  '/roles',
+  requireTenantPermission('team:read'),
+  asyncHandler(async (req, res) => {
+    res.json({ data: await listTenantRoles(req.auth.tenantId) });
+  }),
+);
+
+/** Every permission there is, by screen: what the roles editor is built from. */
+router.get(
+  '/roles/catalogue',
+  requireTenantPermission('team:read'),
+  asyncHandler(async (req, res) => {
+    res.json({ data: tenantCatalogue() });
+  }),
+);
+
+router.get(
+  '/roles/:id',
+  requireTenantPermission('team:read'),
+  validate({ params: roleIdParam }),
+  asyncHandler(async (req, res) => {
+    res.json({ data: await getTenantRole(req.auth.tenantId, req.params.id) });
+  }),
+);
+
+router.post(
+  '/roles',
+  requireTenantPermission('team:manage'),
+  blockDuringImpersonation,
+  validate({ body: tenantRoleSchema }),
+  asyncHandler(async (req, res) => {
+    res
+      .status(201)
+      .json({ data: await createTenantRole(req.auth.tenantId, await tenantAccessOf(req), req.body) });
+  }),
+);
+
+router.patch(
+  '/roles/:id',
+  requireTenantPermission('team:manage'),
+  blockDuringImpersonation,
+  validate({ params: roleIdParam, body: updateTenantRoleSchema }),
+  asyncHandler(async (req, res) => {
+    res.json({
+      data: await updateTenantRole(req.auth.tenantId, await tenantAccessOf(req), req.params.id, req.body),
+    });
+  }),
+);
+
+router.delete(
+  '/roles/:id',
+  requireTenantPermission('team:manage'),
+  blockDuringImpersonation,
+  validate({ params: roleIdParam }),
+  asyncHandler(async (req, res) => {
+    res.json({ data: await deleteTenantRole(req.auth.tenantId, req.params.id) });
   }),
 );
 

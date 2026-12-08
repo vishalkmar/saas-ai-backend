@@ -16,18 +16,84 @@ import { syncPermissionCatalogue } from './permission-sync.service.js';
  * the team, or moved to another role, is held to it on the next click, not a
  * quarter of an hour later when their token runs out.
  *
- * Today a member's access is their built-in role (`TenantRole`). Custom roles
- * made by the workspace Owner come in Phase 40.6 and resolve here too.
+ * A member holds one role: a built-in one (`TenantRole`), or since Phase 40.6
+ * a custom role the workspace made for itself (`customRoleId`).
  */
 
-/** The permissions of a workspace member. */
+const KNOWN = new Set(TENANT_PERMISSIONS);
+
+/** What `permissionsOfMember` needs to know about a member. */
+export const MEMBER_ACCESS_SELECT = {
+  id: true,
+  tenantId: true,
+  role: true,
+  status: true,
+  customRoleId: true,
+  customRole: {
+    select: {
+      id: true,
+      name: true,
+      tenantId: true,
+      side: true,
+      permissions: { select: { permission: { select: { key: true, side: true } } } },
+    },
+  },
+};
+
+/** Whether the member's custom role (Phase 40.6) is one of this workspace's own. */
+const ownCustomRole = (member) =>
+  member.customRole && member.customRole.side === 'TENANT' && member.customRole.tenantId === member.tenantId
+    ? member.customRole
+    : null;
+
+/**
+ * The role a member holds, as the dashboard names it: a built-in role by its
+ * enum value (`EDITOR`), a custom role by id.
+ */
+export function heldTenantRole(member) {
+  const custom = ownCustomRole(member);
+  if (custom) return { id: custom.id, name: custom.name, system: false };
+  const entry = SYSTEM_TENANT_ROLES[member.role];
+  return { id: member.role, name: entry?.name ?? member.role, system: true };
+}
+
+/**
+ * The permissions of a workspace member, with `customRole` loaded
+ * (MEMBER_ACCESS_SELECT).
+ *
+ * A custom role, when one is given, is the whole of their access: its rows,
+ * filtered through the catalogue so a stale row grants nothing. The `role`
+ * enum then only records the built-in role they last had, and is never Owner.
+ */
 export function permissionsOfMember(member) {
+  const custom = ownCustomRole(member);
+  if (custom) {
+    return new Set(
+      custom.permissions
+        .map((link) => link.permission)
+        .filter((permission) => permission.side === 'TENANT' && KNOWN.has(permission.key))
+        .map((permission) => permission.key),
+    );
+  }
   return tenantRolePermissions(member.role);
 }
 
-/** Sorted, for responses: the dashboard shows and hides by these. */
-export function memberPermissionList(member) {
-  return [...permissionsOfMember(member)].sort();
+async function withAccessFields(member) {
+  if (member.customRoleId === undefined || (member.customRoleId && !member.customRole)) {
+    return runAsSystem('load a member’s role', () =>
+      prisma.tenantUser.findUnique({ where: { id: member.id }, select: MEMBER_ACCESS_SELECT }),
+    );
+  }
+  return member;
+}
+
+/**
+ * For responses about the signed-in member: their permissions (sorted, the
+ * dashboard shows and hides by these) and their role's name.
+ */
+export async function memberFacts(member) {
+  const full = (await withAccessFields(member)) ?? member;
+  return { permissions: [...permissionsOfMember(full)].sort(), roleName: heldTenantRole(full).name };
 }
 
 /**
@@ -41,11 +107,34 @@ export async function loadTenantAccess(userId, tenantId) {
   const member = await runAsSystem('load a member for an access check', () =>
     prisma.tenantUser.findFirst({
       where: { id: userId, tenantId, deletedAt: null },
-      select: { id: true, tenantId: true, role: true, status: true },
+      select: MEMBER_ACCESS_SELECT,
     }),
   );
   if (!member || member.status !== 'ACTIVE') return null;
   return { ...member, permissions: permissionsOfMember(member) };
+}
+
+/**
+ * "What can this person do, and why" (Phase 40.6): the whole catalogue by
+ * screen, each action marked with the role that grants it, or not.
+ */
+export function memberAccess(member) {
+  const role = heldTenantRole(member);
+  const held = permissionsOfMember(member);
+  return {
+    role,
+    permissions: [...held].sort(),
+    resources: tenantCatalogue().resources.map((resource) => ({
+      key: resource.key,
+      label: resource.label,
+      actions: resource.actions.map((action) => ({
+        permission: action.permission,
+        label: action.label,
+        level: action.level,
+        via: held.has(action.permission) ? [role.name] : [],
+      })),
+    })),
+  };
 }
 
 /** The catalogue, for the team screens and (40.6) the roles editor. */

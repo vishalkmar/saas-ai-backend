@@ -73,6 +73,10 @@ const OWNER_ONLY_TENANT = new Set([
   'PATCH /v1/tenant/email/settings',
   'POST /v1/tenant/email/poll',
   'POST /v1/tenant/agents/:id/reindex',
+  // New in Phase 40.6: making roles is team management, which was the Owner's.
+  'POST /v1/tenant/roles',
+  'PATCH /v1/tenant/roles/:id',
+  'DELETE /v1/tenant/roles/:id',
 ]);
 
 function before({ id, method, path }) {

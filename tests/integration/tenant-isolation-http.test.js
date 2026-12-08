@@ -70,6 +70,7 @@ function idFor(path, param) {
     media: A.messageId,
     answers: A.trainedAnswerId,
     'live-apis': A.liveApiId,
+    roles: A.roleId,
   }[segment];
 }
 
@@ -89,6 +90,7 @@ const BODIES = {
   'PATCH /v1/ai-agents/:id': { name: 'Hijacked' },
   'POST /v1/ai-agents/:id/keys': { type: 'LIVE' },
   'PATCH /v1/bots/:id': { name: 'Hijacked' },
+  'PATCH /v1/tenant/roles/:id': { name: 'Hijacked' },
   'PUT /v1/bots/:id/flow': {
     flow: { nodes: [{ id: 'start', type: 'start', position: { x: 0, y: 0 } }], edges: [] },
   },
@@ -149,6 +151,7 @@ async function snapshot() {
       orderBy: { id: 'asc' },
     }),
     liveApis: await prisma.liveApi.findMany({ where: { tenantId: A.tenantId }, orderBy: { id: 'asc' } }),
+    role: await prisma.role.findUnique({ where: { id: A.roleId } }),
   }));
 }
 
@@ -369,6 +372,13 @@ beforeAll(async () => {
           url: 'https://example.com/orders/{{order_id}}',
           params: [{ name: 'order_id', required: true }],
         },
+      })
+    ).id;
+
+    // Phase 40.6: a workspace's own role.
+    A.roleId = (
+      await prisma.role.create({
+        data: { side: 'TENANT', tenantId: A.tenantId, key: `iso_role_${suffix}`, name: 'Iso role' },
       })
     ).id;
 

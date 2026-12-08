@@ -6,6 +6,8 @@ import { prisma } from '../lib/prisma.js';
 import { getContext } from '../lib/request-context.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
 import { recordAudit } from './audit.service.js';
+import { heldTenantRole, permissionsOfMember } from './tenant-access.service.js';
+import { assertMayAssign, assertMayManageMember, resolveRoleChoice } from './tenant-role.service.js';
 import { sendTemplatedEmail } from './email.service.js';
 import { assertFeature, resolvePlanForTenant } from './plan.service.js';
 import { revokeAllSessions } from './token.service.js';
@@ -189,6 +191,7 @@ export async function updateBranding(tenantId, { logoUrl, brandColor }) {
 
 const TEAM_SELECT = {
   id: true,
+  tenantId: true,
   email: true,
   firstName: true,
   lastName: true,
@@ -199,7 +202,20 @@ const TEAM_SELECT = {
   acceptedAt: true,
   lastLoginAt: true,
   createdAt: true,
+  customRoleId: true,
+  customRole: { select: { id: true, name: true, tenantId: true, side: true } },
 };
+
+/**
+ * A member as the team screen shows them (Phase 40.6): `role` stays the
+ * built-in enum, and `roleId` / `roleName` name the role that actually
+ * decides their access — a built-in one, or the workspace's own.
+ */
+function presentMember(row) {
+  const { customRole: _customRole, customRoleId: _customRoleId, tenantId: _tenantId, ...rest } = row;
+  const held = heldTenantRole(row);
+  return { ...rest, roleId: held.id, roleName: held.name, customRole: !held.system };
+}
 
 export async function listTeam(tenantId) {
   const [members, plan] = await Promise.all([
@@ -214,7 +230,7 @@ export async function listTeam(tenantId) {
   ]);
 
   return {
-    data: members,
+    data: members.map(presentMember),
     seats: { used: members.length, limit: plan?.quotas?.maxTeamMembers ?? null },
   };
 }
@@ -225,10 +241,16 @@ export async function listTeam(tenantId) {
  * Carries a **set-password link, never a password** — the same single-use token
  * flow as activation and reset. Nobody, including us, ever knows their password.
  *
+ * The role is a built-in one (`EDITOR`) or the id of one of the workspace's
+ * own (Phase 40.6), and no bigger than the inviter's own access.
+ *
  * @param {string} tenantId
  * @param {{email: string, firstName: string, lastName: string, role: string}} payload
+ * @param {{ permissions: Set<string> }} actor
  */
-export async function inviteMember(tenantId, payload) {
+export async function inviteMember(tenantId, payload, actor) {
+  const choice = await resolveRoleChoice(tenantId, payload.role);
+  assertMayAssign(actor, choice);
   const workspace = await requireWorkspace(tenantId);
   const plan = await resolvePlanForTenant(tenantId);
 
@@ -269,7 +291,8 @@ export async function inviteMember(tenantId, payload) {
           email: payload.email,
           firstName: payload.firstName,
           lastName: payload.lastName,
-          role: payload.role,
+          role: choice.role,
+          customRoleId: choice.customRoleId,
           status: 'INVITED',
           passwordHash: null,
           invitedById: getContext()?.actorId ?? null,
@@ -296,7 +319,7 @@ export async function inviteMember(tenantId, payload) {
     entityType: 'TenantUser',
     entityId: member.id,
     tenantId,
-    after: { email: member.email, role: member.role },
+    after: { email: member.email, role: choice.name },
   });
 
   await sendTemplatedEmail({
@@ -313,34 +336,43 @@ export async function inviteMember(tenantId, payload) {
     },
   }).catch((error) => log.error({ err: error, tenantId }, 'Invite email failed'));
 
-  log.info({ tenantId, memberId: member.id, role: member.role }, 'Team member invited');
-  return member;
+  log.info({ tenantId, memberId: member.id, role: choice.name }, 'Team member invited');
+  return presentMember(member);
 }
 
-/** OWNER > EDITOR > DEVELOPER, for the purpose of "did they lose something". */
-const ROLE_RANK = { OWNER: 3, EDITOR: 2, DEVELOPER: 1 };
-const isDowngrade = (from, to) => (ROLE_RANK[to] ?? 0) < (ROLE_RANK[from] ?? 0);
-
 /**
- * Change somebody's role.
+ * Change somebody's role: a built-in one, or one of the workspace's own.
  *
  * Refuses to remove the **last Owner**. A workspace with no Owner is one where
  * nobody can invite, change billing, or restore the situation — it takes an
  * admin to unlock, which is a support ticket caused entirely by allowing it.
+ *
+ * Refuses, too, to touch someone who can do more than the actor, or to hand
+ * out a role bigger than the actor's own (Phase 40.6).
+ *
+ * @param {{ permissions: Set<string> }} actor
  */
-export async function changeRole(tenantId, memberId, role, actorId) {
+export async function changeRole(tenantId, memberId, roleChoice, actorId, actor) {
+  const target = await assertMayManageMember(actor, tenantId, memberId);
   const member = await requireMember(tenantId, memberId);
+  const choice = await resolveRoleChoice(tenantId, roleChoice, member.role);
+  assertMayAssign(actor, choice);
 
-  if (member.role === role) {
+  const before = heldTenantRole(target);
+  if (before.id === roleChoice) {
     throw new InvalidStateError('That member already has this role.');
   }
 
-  if (member.role === 'OWNER' && role !== 'OWNER') {
+  if (member.role === 'OWNER' && choice.role !== 'OWNER') {
     await assertNotLastOwner(tenantId, memberId);
   }
 
   const updated = await runAsSystem('change a member role', () =>
-    prisma.tenantUser.update({ where: { id: memberId }, data: { role }, select: TEAM_SELECT }),
+    prisma.tenantUser.update({
+      where: { id: memberId },
+      data: { role: choice.role, customRoleId: choice.customRoleId },
+      select: TEAM_SELECT,
+    }),
   );
 
   await recordAudit({
@@ -348,26 +380,27 @@ export async function changeRole(tenantId, memberId, role, actorId) {
     entityType: 'TenantUser',
     entityId: memberId,
     tenantId,
-    before: { role: member.role },
-    after: { role },
+    before: { role: before.name },
+    after: { role: choice.name },
   });
 
   /*
-   * Role is a JWT claim with a fifteen-minute life, so a change otherwise takes
-   * effect on the next refresh. Revoking makes it immediate, which matters on a
-   * **demotion**: leaving somebody Owner rights for a quarter of an hour after
-   * losing them is exactly the window somebody would use.
+   * Permissions are read fresh on every request (Phase 40.5), so the change
+   * already holds on their next click. Sessions are still ended when they
+   * lose anything: a dashboard left open keeps showing what it loaded, and
+   * signing in again is the clean way to see the new access.
    */
-  if (isDowngrade(member.role, role)) {
+  const lost = [...permissionsOfMember(target)].some((key) => !choice.permissions.has(key));
+  if (lost) {
     await revokeAllSessions('TENANT_USER', memberId);
-    log.info({ tenantId, memberId }, 'Sessions revoked after a role downgrade');
+    log.info({ tenantId, memberId }, 'Sessions revoked after a role change took access away');
   }
 
   if (actorId === memberId) {
     log.warn({ tenantId, memberId }, 'A member changed their own role');
   }
 
-  return updated;
+  return presentMember(updated);
 }
 
 /**
@@ -376,7 +409,8 @@ export async function changeRole(tenantId, memberId, role, actorId) {
  * Soft delete, and every session revoked in the same breath. A removal that
  * leaves a live access token is a removal that has not happened yet.
  */
-export async function removeMember(tenantId, memberId, actorId) {
+export async function removeMember(tenantId, memberId, actorId, actor) {
+  await assertMayManageMember(actor, tenantId, memberId);
   const member = await requireMember(tenantId, memberId);
 
   if (memberId === actorId) {

@@ -1,5 +1,5 @@
 import { permissionListOf } from './admin-access.service.js';
-import { memberPermissionList } from './tenant-access.service.js';
+import { memberFacts } from './tenant-access.service.js';
 import { env } from '../config/env.js';
 import * as counters from '../lib/counter-store.js';
 import { hashPassword, verifyPassword } from '../lib/crypto.js';
@@ -337,7 +337,7 @@ export async function changeOwnPassword({ realm, userId, sessionId, currentPassw
     revokedSessions: revoked,
     user: isAdmin
       ? { ...presentAdmin(updated), permissions: await permissionListOf(updated) }
-      : presentTenantUser(updated),
+      : { ...presentTenantUser(updated), ...(await memberFacts(updated)) },
   };
 }
 
@@ -420,7 +420,7 @@ export async function loginTenant({ email, password, tenantSlug, ip, userAgent }
     }),
     refreshToken,
     refreshTokenExpiresAt: expiresAt,
-    user: presentTenantUser(user),
+    user: { ...presentTenantUser(user), ...(await memberFacts(user)) },
     tenant: { id: user.tenant.id, slug: user.tenant.slug, name: user.tenant.name },
   };
 }
@@ -508,7 +508,7 @@ export async function refresh(presentedToken) {
       sid: session.id,
     }),
     refreshToken,
-    user: presentTenantUser(user),
+    user: { ...presentTenantUser(user), ...(await memberFacts(user)) },
     tenant: { id: user.tenant.id, slug: user.tenant.slug, name: user.tenant.name },
   };
 }
@@ -557,8 +557,8 @@ export function presentAdmin(staff) {
 }
 
 /**
- * With the member's permissions (Phase 40.5): the dashboard hides what would
- * only answer 403 — a courtesy; every route checks the same on the server.
+ * Callers add `memberFacts(user)` (Phase 40.5–40.6): permissions and the
+ * role's name, which the dashboard shows and hides by.
  *
  * @param {import('@prisma/client').TenantUser} user
  */
@@ -573,6 +573,5 @@ export function presentTenantUser(user) {
     avatarUrl: user.avatarUrl,
     tenantId: user.tenantId,
     lastLoginAt: user.lastLoginAt,
-    permissions: memberPermissionList(user),
   };
 }

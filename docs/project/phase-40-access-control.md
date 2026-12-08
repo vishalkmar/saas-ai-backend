@@ -16,7 +16,7 @@ Nothing here is a demo or a stub. Each phase ships complete and tested before th
 | 40.3 | Staff accounts: Super Admin creates staff with a Login ID and a temporary password; forced change on first sign-in; disable/enable, reset password, lockout after failed attempts; sessions list and "sign out everywhere" | **Done** |
 | 40.4 | More than one role per person (moved from 40.3); console polish and hardening: route-level page guards, "effective access" view per person, permission-aware buttons on every admin screen, optional authenticator-app 2FA | **Done** |
 | 40.5 | Customer side: tenant permission catalogue (agents, training, bots, inbox, integrations, API keys, billing, team, reports) and permission checks on every tenant route | **Done** |
-| 40.6 | Customer team management: Owner creates custom roles, invites members, assigns roles, sees who can do what | Next |
+| 40.6 | Customer team management: Owner creates custom roles, invites members, assigns roles, sees who can do what | **Done** |
 
 ## 40.1 — what was built
 
@@ -280,3 +280,55 @@ These are exactly what each role could do before. `tests/unit/tenant-access.test
 
 - Run `prisma migrate deploy` (one more migration).
 - Members pick up permissions at their next refresh. No sign-out is needed.
+
+## 40.6 — what was built
+
+**Custom roles per workspace.**
+
+- `roles.tenant_id` (migration `20261208150000_phase40_tenant_roles`, cascade on workspace delete). Built-in and admin roles have no workspace; every query in `tenant-role.service.js` filters by it, so `Role` sits in `ADMIN_WIDE_MODELS`.
+- A workspace can hold up to 20 custom roles. Keys are `custom_<uuid>`; names are unique in the workspace.
+- A member holds one role: a built-in (`role` enum) or a custom one (`customRoleId`). With a custom role, the enum stays at a non-Owner value, so nothing that still reads the enum treats them as an Owner.
+- `permissionsOfMember` resolves a custom role's rows (workspace catalogue only). Sign-in, refresh, `/auth/me` and view-as carry `roleName`.
+
+**Rules that stop escalation.**
+
+| Rule | Answer |
+|---|---|
+| Nobody grants a permission they do not hold (create, edit, invite, assign) | 403, `details.beyond` |
+| Nobody changes or removes a member whose access exceeds their own | 403 |
+| A role somebody holds cannot be deleted | 409, `details.holders` |
+| Editing a role only checks the permissions being added | — |
+| A change that takes a permission away signs the affected members out | — |
+| Role and team writes are refused while viewing as a customer | 403 |
+
+Every create, edit and delete is audited (`tenant.role_created`, `tenant.role_updated`, `tenant.role_deleted`).
+
+**Endpoints** (all under `/v1/tenant`):
+
+| Method | Path | Permission |
+|---|---|---|
+| GET | `/roles`, `/roles/catalogue`, `/roles/:id` | team:read |
+| POST, PATCH, DELETE | `/roles`, `/roles/:id` | team:manage |
+| GET | `/team/:id/access` | team:read |
+| POST, PATCH | `/team/invite`, `/team/:id/role` | team:manage; the role may be built-in or a custom id |
+
+**Dashboard.**
+
+- Team → Roles (`/app/team/roles`): list, create, edit and delete with the same permission matrix as the console. `RolesPage` and `RoleEditor` take a role kit, so both consoles share one editor.
+- `/app/team/:id`: what one member can do and through which role (shared `AccessMatrix`).
+- Invite and role pickers offer custom roles and disable the ones the viewer may not grant.
+- Action buttons on every customer screen follow the viewer's permissions: agents, training (prompt, knowledge, answers, live APIs), bots and the flow editor (view only without `bots:edit`), inbox, integrations, API keys, reports, billing, support.
+
+**Start page.** A role without `workspace:read` (say, inbox only) is sent from `/app` to the first page it may open. The logo and "Go to the start page" point there too. A refused page names who to ask: a Super Admin in the console, an Owner in a workspace.
+
+**Tests:**
+
+- `tests/integration/tenant-roles.test.js` (15).
+- Isolation tests know about roles.
+- Frontend: `team-roles-40-6` (5), plus read-only cases for reports and the bot editor, and the start-page redirect.
+- Backend 1999 tests and frontend 602 tests pass.
+
+**Deploying:**
+
+- Run `prisma migrate deploy` (one more migration).
+- Nothing changes for existing members until an Owner creates a custom role.

@@ -43,17 +43,40 @@ export const updateBrandingSchema = z
   })
   .strict();
 
+/// A built-in role by name, or one of the workspace's own by id (Phase 40.6).
+const roleChoice = z.union([z.enum(['OWNER', 'EDITOR', 'DEVELOPER']), z.string().uuid()], {
+  errorMap: () => ({ message: 'Choose a role' }),
+});
+
 export const inviteMemberSchema = z.object({
   email: z.string().trim().email().max(200),
   firstName: trimmed(80).min(1, 'A first name is required'),
   lastName: trimmed(80).min(1, 'A last name is required'),
   /// OWNER is invitable — a company can have several, and needing an admin to
   /// add a second one is a support ticket for something the customer owns.
-  role: z.enum(['OWNER', 'EDITOR', 'DEVELOPER']),
+  role: roleChoice,
 });
 
 export const changeRoleSchema = z.object({
-  role: z.enum(['OWNER', 'EDITOR', 'DEVELOPER']),
+  role: roleChoice,
+});
+
+/// Phase 40.6: a workspace's own role.
+export const tenantRoleSchema = z
+  .object({
+    name: trimmed(60).min(1, 'A name is required'),
+    description: trimmed(300).optional(),
+    permissions: z.array(z.string().max(60)).max(100),
+  })
+  .strict();
+
+export const updateTenantRoleSchema = tenantRoleSchema
+  .partial()
+  .refine((value) => Object.keys(value).length > 0, { message: 'Nothing to change' });
+
+/// Built-in roles by name, custom roles by id.
+export const roleIdParam = z.object({
+  id: z.union([z.enum(['OWNER', 'EDITOR', 'DEVELOPER']), z.string().uuid()]),
 });
 
 export const memberIdParam = z.object({ id: z.string().uuid() });

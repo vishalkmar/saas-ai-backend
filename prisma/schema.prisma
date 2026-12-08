@@ -422,14 +422,20 @@ model Role {
   side        RoleSide
   description String?
   isSystem    Boolean  @default(false) @map("is_system")
+  /// Phase 40.6: a workspace's own custom role. Null for built-in roles and
+  /// for admin roles. Not in TENANT_SCOPED_MODELS (most rows have no tenant):
+  /// tenant-role.service.js filters by it on every query.
+  tenantId    String?  @map("tenant_id") @db.Uuid
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
 
+  tenant      Tenant?          @relation("TenantRoles", fields: [tenantId], references: [id], onDelete: Cascade)
   permissions RolePermission[]
   adminStaff  AdminStaffRole[]
   tenantUsers TenantUser[]
 
   @@unique([side, key])
+  @@index([tenantId])
   @@map("roles")
 }
 
@@ -974,6 +980,7 @@ model Tenant {
   sourceLead     Lead?       @relation("LeadConversion")
 
   users             TenantUser[]       @relation("TenantMembers")
+  customRoles       Role[]             @relation("TenantRoles")
   agents            Agent[]
   dataSources       DataSource[]
   ingestionJobs     IngestionJob[]

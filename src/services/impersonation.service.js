@@ -3,7 +3,7 @@ import { createLogger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
 import { recordAudit } from './audit.service.js';
-import { memberPermissionList } from './tenant-access.service.js';
+import { memberFacts } from './tenant-access.service.js';
 import { REALM, signAccessToken } from './token.service.js';
 
 const log = createLogger('impersonation');
@@ -95,7 +95,7 @@ export async function startImpersonation({ tenantId, admin, reason }) {
       id: target.id,
       email: target.email,
       role: target.role,
-      permissions: memberPermissionList(target),
+      ...(await memberFacts(target)),
     },
   };
 }
