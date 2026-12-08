@@ -1,13 +1,31 @@
 import { env } from '../config/env.js';
-import { hashSecret, randomToken } from '../lib/crypto.js';
+import { hashPassword, hashSecret, randomToken } from '../lib/crypto.js';
 import { ConflictError, ForbiddenError, InvalidStateError, NotFoundError } from '../lib/errors.js';
 import { createLogger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
 import { getContext } from '../lib/request-context.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
 import { recordAudit } from './audit.service.js';
-import { heldTenantRole, permissionsOfMember } from './tenant-access.service.js';
-import { assertMayAssign, assertMayManageMember, resolveRoleChoice } from './tenant-role.service.js';
+import {
+  heldTenantRole,
+  MEMBER_ACCESS_SELECT,
+  memberOverridesOf,
+  permissionsOfMember,
+} from './tenant-access.service.js';
+import {
+  actorName,
+  MEMBER_SIGN_IN_URL,
+  notifyMember,
+  tellMemberAccessChanged,
+} from './people-notification.service.js';
+import {
+  assertMayAssign,
+  assertMayManageMember,
+  createTenantRole,
+  deleteTenantRole,
+  resolveRoleChoice,
+} from './tenant-role.service.js';
+import { generateTemporaryPassword } from './staff.service.js';
 import { sendTemplatedEmail } from './email.service.js';
 import { assertFeature, resolvePlanForTenant } from './plan.service.js';
 import { revokeAllSessions } from './token.service.js';
@@ -204,6 +222,13 @@ const TEAM_SELECT = {
   createdAt: true,
   customRoleId: true,
   customRole: { select: { id: true, name: true, tenantId: true, side: true } },
+  // Phase 40.8.
+  phone: true,
+  mustChangePassword: true,
+  permissionOverrides: {
+    where: { permission: { side: 'TENANT' } },
+    select: { effect: true, permission: { select: { key: true } } },
+  },
 };
 
 /**
@@ -212,9 +237,17 @@ const TEAM_SELECT = {
  * decides their access — a built-in one, or the workspace's own.
  */
 function presentMember(row) {
-  const { customRole: _customRole, customRoleId: _customRoleId, tenantId: _tenantId, ...rest } = row;
+  const {
+    customRole: _customRole,
+    customRoleId: _customRoleId,
+    tenantId: _tenantId,
+    permissionOverrides: _overrides,
+    ...rest
+  } = row;
   const held = heldTenantRole(row);
-  return { ...rest, roleId: held.id, roleName: held.name, customRole: !held.system };
+  const { allow, deny } = memberOverridesOf(row);
+  // `exceptions` (40.8): how many permissions differ from their role.
+  return { ...rest, roleId: held.id, roleName: held.name, customRole: !held.system, exceptions: allow.size + deny.size };
 }
 
 export async function listTeam(tenantId) {
@@ -249,6 +282,20 @@ export async function listTeam(tenantId) {
  * @param {{ permissions: Set<string> }} actor
  */
 export async function inviteMember(tenantId, payload, actor) {
+  // Phase 40.8: a role typed by name is created here, empty, for them.
+  if (payload.newRoleName) {
+    const role = await createTenantRole(tenantId, actor, { name: payload.newRoleName, permissions: [] });
+    try {
+      return await addMember(tenantId, { ...payload, role: role.id }, actor);
+    } catch (error) {
+      await deleteTenantRole(tenantId, role.id).catch(() => {});
+      throw error;
+    }
+  }
+  return addMember(tenantId, payload, actor);
+}
+
+async function addMember(tenantId, payload, actor) {
   const choice = await resolveRoleChoice(tenantId, payload.role);
   assertMayAssign(actor, choice);
   const workspace = await requireWorkspace(tenantId);
@@ -282,6 +329,10 @@ export async function inviteMember(tenantId, payload, actor) {
   }
 
   const token = randomToken(32);
+  // Phase 40.8: ready at once, with a temporary password shown only now.
+  const withPassword = payload.setup === 'password';
+  const temporaryPassword = withPassword ? (payload.temporaryPassword ?? generateTemporaryPassword()) : null;
+  const passwordHash = withPassword ? await hashPassword(temporaryPassword) : null;
 
   const member = await runAsSystem('invite a team member', () =>
     prisma.$transaction(async (tx) => {
@@ -291,15 +342,19 @@ export async function inviteMember(tenantId, payload, actor) {
           email: payload.email,
           firstName: payload.firstName,
           lastName: payload.lastName,
+          phone: payload.phone ?? null,
           role: choice.role,
           customRoleId: choice.customRoleId,
-          status: 'INVITED',
-          passwordHash: null,
+          status: withPassword ? 'ACTIVE' : 'INVITED',
+          passwordHash,
+          mustChangePassword: withPassword,
           invitedById: getContext()?.actorId ?? null,
           invitedAt: new Date(),
+          ...(withPassword ? { acceptedAt: new Date() } : {}),
         },
         select: TEAM_SELECT,
       });
+      if (withPassword) return created;
 
       await tx.passwordResetToken.create({
         data: {
@@ -315,12 +370,31 @@ export async function inviteMember(tenantId, payload, actor) {
   );
 
   await recordAudit({
-    action: 'tenant.member_invited',
+    action: withPassword ? 'tenant.member_created' : 'tenant.member_invited',
     entityType: 'TenantUser',
     entityId: member.id,
     tenantId,
-    after: { email: member.email, role: choice.name },
+    after: { email: member.email, role: choice.name, setup: withPassword ? 'password' : 'invite' },
   });
+
+  if (withPassword) {
+    log.info({ tenantId, memberId: member.id, role: choice.name }, 'Team member created with a temporary password');
+    // Phase 40.9: where and as whom to sign in. Never the password.
+    await notifyMember(member.id, {
+      templateKey: 'member.account_created',
+      idempotencyKey: `member-created:${member.id}`,
+      data: {
+        email: member.email,
+        roleName: choice.name,
+        signInUrl: MEMBER_SIGN_IN_URL(),
+        createdBy: await actorName(),
+      },
+      title: `Welcome to ${workspace.name}`,
+      body: `You are ${choice.name}.`,
+      link: '/app',
+    });
+    return { ...presentMember(member), temporaryPassword };
+  }
 
   await sendTemplatedEmail({
     templateKey: 'account.welcome',
@@ -352,6 +426,13 @@ export async function inviteMember(tenantId, payload, actor) {
  *
  * @param {{ permissions: Set<string> }} actor
  */
+/** The member's access fields, fresh: after a change, to compare with before. */
+async function reloadAccess(memberId) {
+  return runAsSystem('reload member access', () =>
+    prisma.tenantUser.findUnique({ where: { id: memberId }, select: MEMBER_ACCESS_SELECT }),
+  );
+}
+
 export async function changeRole(tenantId, memberId, roleChoice, actorId, actor) {
   const target = await assertMayManageMember(actor, tenantId, memberId);
   const member = await requireMember(tenantId, memberId);
@@ -390,11 +471,14 @@ export async function changeRole(tenantId, memberId, roleChoice, actorId, actor)
    * lose anything: a dashboard left open keeps showing what it loaded, and
    * signing in again is the clean way to see the new access.
    */
-  const lost = [...permissionsOfMember(target)].some((key) => !choice.permissions.has(key));
+  const was = permissionsOfMember(target);
+  const now = permissionsOfMember(await reloadAccess(memberId));
+  const lost = [...was].some((key) => !now.has(key));
   if (lost) {
     await revokeAllSessions('TENANT_USER', memberId);
     log.info({ tenantId, memberId }, 'Sessions revoked after a role change took access away');
   }
+  await tellMemberAccessChanged(memberId, choice.name, was, now, lost);
 
   if (actorId === memberId) {
     log.warn({ tenantId, memberId }, 'A member changed their own role');
@@ -438,6 +522,12 @@ export async function removeMember(tenantId, memberId, actorId, actor) {
   });
 
   log.warn({ tenantId, memberId, email: member.email }, 'Team member removed');
+  const workspace = await requireWorkspace(tenantId);
+  await notifyMember(memberId, {
+    templateKey: 'account.disabled',
+    data: { placeName: workspace.name, changedBy: await actorName() },
+    inApp: false,
+  });
   return { removed: true };
 }
 

@@ -225,7 +225,6 @@ export function validateTemplate(source) {
 // -----------------------------------------------------------------------------
 
 const INK = '#1f2430';
-const MUTED = '#6b7280';
 const BRAND = '#4f46e5';
 
 /**
@@ -266,18 +265,24 @@ ${
     <td align="center" style="padding:24px 12px">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px">
         <tr>
-          <td style="padding:0 0 16px;font-size:14px;font-weight:600;color:${MUTED}">
-            ${escapeHtml(brandName)}
+          <td style="padding:0 4px 18px">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+              <tr>
+                <td width="32" height="32" align="center" valign="middle" bgcolor="${BRAND}" style="width:32px;height:32px;border-radius:8px;font-size:13px;font-weight:700;color:#ffffff">AI</td>
+                <td style="padding-left:10px;font-size:15px;font-weight:600;color:${INK}">${escapeHtml(brandName)}</td>
+              </tr>
+            </table>
           </td>
         </tr>
         <tr>
-          <td style="background:#ffffff;border-radius:12px;padding:32px;font-size:15px;line-height:1.6">
+          <td style="background:#ffffff;border-radius:14px;border-top:4px solid ${BRAND};padding:32px;font-size:15px;line-height:1.6;box-shadow:0 1px 3px rgba(16,24,40,0.06)">
             ${body}
           </td>
         </tr>
         <tr>
-          <td style="padding:20px 8px 0;font-size:12px;line-height:1.6;color:#9aa1ad">
+          <td style="padding:20px 8px 0;font-size:12px;line-height:1.6;color:#9aa1ad;text-align:center">
             ${footer}
+            <p style="margin:8px 0 0">${escapeHtml(brandName)} · This is an automatic message about your account.</p>
           </td>
         </tr>
       </table>

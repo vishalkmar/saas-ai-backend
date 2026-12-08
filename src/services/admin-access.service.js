@@ -47,14 +47,37 @@ export function heldRoles(staff) {
   }));
 }
 
-/** The select that gives `heldRoles` what it needs. */
+/** The select that gives `heldRoles`, and the per-person exceptions (40.7), what they need. */
 export const HELD_ROLES_SELECT = {
   role: true,
   roles: {
     select: { role: { select: { id: true, key: true, name: true, isSystem: true } } },
     orderBy: { createdAt: 'asc' },
   },
+  permissionOverrides: {
+    where: { permission: { side: 'ADMIN' } },
+    select: { effect: true, permission: { select: { key: true } } },
+  },
 };
+
+/**
+ * One person's exceptions to their roles (Phase 40.7): permissions added for
+ * them alone (`allow`) and permissions taken from them although a role grants
+ * them (`deny`). Filtered through the catalogue; a Super Admin has none.
+ *
+ * @returns {{ allow: Set<string>, deny: Set<string> }}
+ */
+export function overridesOf(staff) {
+  const allow = new Set();
+  const deny = new Set();
+  if (staff.role === 'SUPER_ADMIN') return { allow, deny };
+  const known = new Set(ADMIN_PERMISSIONS);
+  for (const row of staff.permissionOverrides ?? []) {
+    const key = row.permission.key;
+    if (known.has(key)) (row.effect === 'DENY' ? deny : allow).add(key);
+  }
+  return { allow, deny };
+}
 
 /**
  * What each held role grants. Built-in roles resolve from code, so they are
@@ -88,7 +111,8 @@ export async function grantsOf(staff) {
 }
 
 /**
- * Everything a member of staff may do: the union of their roles.
+ * Everything a member of staff may do: the union of their roles, plus what
+ * was added for them, minus what was taken from them (40.7). A denial wins.
  *
  * @param {{ id?: string, role: string, roles?: Array<object> }} staff  with `roles`
  *   loaded (HELD_ROLES_SELECT); without it they are read here by `id`.
@@ -104,6 +128,9 @@ export async function permissionsOf(staff) {
   }
   const union = new Set();
   for (const grant of await grantsOf(subject ?? staff)) for (const key of grant.permissions) union.add(key);
+  const { allow, deny } = overridesOf(subject ?? staff);
+  for (const key of allow) union.add(key);
+  for (const key of deny) union.delete(key);
   return union;
 }
 
@@ -130,6 +157,8 @@ export async function loadAdminAccess(staffId) {
  */
 export async function effectiveAccess(staff) {
   const grants = await grantsOf(staff);
+  const { allow, deny } = overridesOf(staff);
+  // `via`: the roles that grant it. 40.7 adds the person's own exceptions.
   const via = new Map();
   for (const { role, permissions } of grants) {
     for (const key of permissions) {
@@ -137,6 +166,12 @@ export async function effectiveAccess(staff) {
       via.get(key).push(role.name);
     }
   }
+  const granted = (key) => !deny.has(key) && (allow.has(key) || via.has(key));
+  const overrideOf = (key) => {
+    if (deny.has(key)) return 'DENY';
+    return allow.has(key) ? 'ALLOW' : null;
+  };
+  const effective = new Set([...via.keys(), ...allow].filter(granted));
   return {
     roles: grants.map(({ role, permissions }) => ({
       id: role.id,
@@ -144,7 +179,11 @@ export async function effectiveAccess(staff) {
       system: role.system,
       permissionCount: permissions.size,
     })),
-    permissions: [...via.keys()].sort().map((permission) => ({ permission, via: via.get(permission) })),
+    permissions: [...effective].sort().map((permission) => ({
+      permission,
+      via: [...(via.get(permission) ?? []), ...(allow.has(permission) ? [ADDED_FOR_THEM] : [])],
+    })),
+    overrides: { allow: [...allow].sort(), deny: [...deny].sort() },
     // The whole catalogue by screen, each action marked: the "what can they
     // do" matrix, readable without access to the roles editor.
     resources: adminCatalogue().resources.map((resource) => ({
@@ -155,10 +194,15 @@ export async function effectiveAccess(staff) {
         label: action.label,
         level: action.level,
         via: via.get(action.permission) ?? [],
+        granted: granted(action.permission),
+        override: overrideOf(action.permission),
       })),
     })),
   };
 }
+
+/** How the access view names a permission added for one person. */
+export const ADDED_FOR_THEM = 'Added for this person';
 
 /** Sorted, for responses: the UI shows and hides by these. */
 export async function permissionListOf(staff) {

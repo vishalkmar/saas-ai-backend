@@ -3,8 +3,9 @@ import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '.
 import { createLogger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
-import { HELD_ROLES_SELECT, heldRoles, loadAdminAccess } from './admin-access.service.js';
+import { HELD_ROLES_SELECT, heldRoles, loadAdminAccess, permissionsOf } from './admin-access.service.js';
 import { recordAudit } from './audit.service.js';
+import { tellStaffAccessChanged } from './people-notification.service.js';
 
 const log = createLogger('admin-roles');
 
@@ -246,6 +247,11 @@ export async function updateAdminRole({ actorId, id, name, description, permissi
     );
   }
 
+  // Phase 40.9: who holds it, and what each could do before, to tell them.
+  const holders = keys ? await holdersOf(id) : [];
+  const was = new Map();
+  for (const person of holders) was.set(person.id, await permissionsOf(person));
+
   await runAsSystem('update a custom admin role', async () => {
     await prisma.role.update({
       where: { id },
@@ -265,7 +271,29 @@ export async function updateAdminRole({ actorId, id, name, description, permissi
     before: { name: before.name, description: before.description, permissions: before.permissions },
     after: { name: after.name, description: after.description, permissions: after.permissions },
   });
+  for (const person of await holdersOf(id)) {
+    if (!was.has(person.id)) continue;
+    await tellStaffAccessChanged(
+      person.id,
+      heldRoles(person)
+        .map((role) => role.name)
+        .join(' + '),
+      was.get(person.id),
+      await permissionsOf(person),
+      false,
+    );
+  }
   return after;
+}
+
+/** Staff holding a role, with what `permissionsOf` needs. */
+function holdersOf(roleId) {
+  return runAsSystem('find role holders', () =>
+    prisma.adminStaff.findMany({
+      where: { deletedAt: null, status: 'ACTIVE', roles: { some: { roleId } } },
+      select: { id: true, ...HELD_ROLES_SELECT },
+    }),
+  );
 }
 
 /**

@@ -28,7 +28,13 @@ export const MEMBER_ACCESS_SELECT = {
   tenantId: true,
   role: true,
   status: true,
+  mustChangePassword: true,
   customRoleId: true,
+  // Phase 40.8: permissions added for, or taken from, this one member.
+  permissionOverrides: {
+    where: { permission: { side: 'TENANT' } },
+    select: { effect: true, permission: { select: { key: true } } },
+  },
   customRole: {
     select: {
       id: true,
@@ -65,7 +71,7 @@ export function heldTenantRole(member) {
  * filtered through the catalogue so a stale row grants nothing. The `role`
  * enum then only records the built-in role they last had, and is never Owner.
  */
-export function permissionsOfMember(member) {
+function rolePermissionsOfMember(member) {
   const custom = ownCustomRole(member);
   if (custom) {
     return new Set(
@@ -78,8 +84,41 @@ export function permissionsOfMember(member) {
   return tenantRolePermissions(member.role);
 }
 
+/**
+ * One member's exceptions to their role (Phase 40.8), filtered through the
+ * catalogue. An Owner has none: an Owner holds everything.
+ *
+ * @returns {{ allow: Set<string>, deny: Set<string> }}
+ */
+export function memberOverridesOf(member) {
+  const allow = new Set();
+  const deny = new Set();
+  if (member.role === 'OWNER' && !ownCustomRole(member)) return { allow, deny };
+  for (const row of member.permissionOverrides ?? []) {
+    const key = row.permission.key;
+    if (KNOWN.has(key)) (row.effect === 'DENY' ? deny : allow).add(key);
+  }
+  return { allow, deny };
+}
+
+/**
+ * Everything a member may do: their role, plus what was added for them, minus
+ * what was taken from them (40.8). A denial wins.
+ */
+export function permissionsOfMember(member) {
+  const held = new Set(rolePermissionsOfMember(member));
+  const { allow, deny } = memberOverridesOf(member);
+  for (const key of allow) held.add(key);
+  for (const key of deny) held.delete(key);
+  return held;
+}
+
 async function withAccessFields(member) {
-  if (member.customRoleId === undefined || (member.customRoleId && !member.customRole)) {
+  if (
+    member.customRoleId === undefined ||
+    member.permissionOverrides === undefined ||
+    (member.customRoleId && !member.customRole)
+  ) {
     return runAsSystem('load a member’s role', () =>
       prisma.tenantUser.findUnique({ where: { id: member.id }, select: MEMBER_ACCESS_SELECT }),
     );
@@ -93,7 +132,11 @@ async function withAccessFields(member) {
  */
 export async function memberFacts(member) {
   const full = (await withAccessFields(member)) ?? member;
-  return { permissions: [...permissionsOfMember(full)].sort(), roleName: heldTenantRole(full).name };
+  return {
+    permissions: [...permissionsOfMember(full)].sort(),
+    roleName: heldTenantRole(full).name,
+    mustChangePassword: Boolean(full.mustChangePassword),
+  };
 }
 
 /**
@@ -120,10 +163,17 @@ export async function loadTenantAccess(userId, tenantId) {
  */
 export function memberAccess(member) {
   const role = heldTenantRole(member);
+  const fromRole = rolePermissionsOfMember(member);
+  const { allow, deny } = memberOverridesOf(member);
   const held = permissionsOfMember(member);
+  const overrideOf = (key) => {
+    if (deny.has(key)) return 'DENY';
+    return allow.has(key) ? 'ALLOW' : null;
+  };
   return {
     role,
     permissions: [...held].sort(),
+    overrides: { allow: [...allow].sort(), deny: [...deny].sort() },
     resources: tenantCatalogue().resources.map((resource) => ({
       key: resource.key,
       label: resource.label,
@@ -131,7 +181,9 @@ export function memberAccess(member) {
         permission: action.permission,
         label: action.label,
         level: action.level,
-        via: held.has(action.permission) ? [role.name] : [],
+        via: fromRole.has(action.permission) ? [role.name] : [],
+        granted: held.has(action.permission),
+        override: overrideOf(action.permission),
       })),
     })),
   };

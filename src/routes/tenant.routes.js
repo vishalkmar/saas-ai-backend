@@ -19,6 +19,7 @@ import {
   getMemberAccess,
   getTenantRole,
   listTenantRoles,
+  setMemberPermissions,
   updateTenantRole,
 } from '../services/tenant-role.service.js';
 import { chatLimiter } from '../middleware/rate-limit.middleware.js';
@@ -57,6 +58,7 @@ import {
   updateTenantRoleSchema,
   inviteMemberSchema,
   memberIdParam,
+  memberPermissionsSchema,
   overviewQuerySchema,
   searchQuerySchema,
   updateBrandingSchema,
@@ -314,7 +316,22 @@ router.post(
   blockDuringImpersonation,
   validate({ body: inviteMemberSchema }),
   asyncHandler(async (req, res) => {
+    // Phase 40.8: the answer may carry a temporary password; never cache it.
+    res.set('Cache-Control', 'no-store');
     res.status(201).json({ data: await inviteMember(req.auth.tenantId, req.body, await tenantAccessOf(req)) });
+  }),
+);
+
+/** Permissions added for, or taken from, one member (Phase 40.8). */
+router.put(
+  '/team/:id/permissions',
+  requireTenantPermission('team:manage'),
+  blockDuringImpersonation,
+  validate({ params: memberIdParam, body: memberPermissionsSchema }),
+  asyncHandler(async (req, res) => {
+    res.json({
+      data: await setMemberPermissions(req.auth.tenantId, req.params.id, await tenantAccessOf(req), req.body),
+    });
   }),
 );
 

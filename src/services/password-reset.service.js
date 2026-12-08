@@ -165,7 +165,11 @@ export async function confirmPasswordReset({ token, password }) {
           })
         : prisma.tenantUser.update({
             where: { id: subjectId },
-            data: { passwordHash, ...(accepting ? { status: 'ACTIVE', acceptedAt: new Date() } : {}) },
+            data: {
+              passwordHash,
+              mustChangePassword: false,
+              ...(accepting ? { status: 'ACTIVE', acceptedAt: new Date() } : {}),
+            },
           }),
     ]);
   });

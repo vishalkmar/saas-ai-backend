@@ -100,6 +100,38 @@ password.
 | `support.ticket_update`          | a public staff reply (Phase 31)       | transactional | Workspace members |
 | `support.ticket_raised_internal` | a ticket raised (Phase 31)            | transactional | Staff             |
 
+### People and access (Phase 40.9)
+
+Sent to the **one person** something happened to, with a line in their bell
+menu as well (`src/services/people-notification.service.js`). All
+transactional. None of them ever contains a password.
+
+| Template key                      | Fired by                                                                         |   Category    | To                              |
+| --------------------------------- | -------------------------------------------------------------------------------- | :-----------: | ------------------------------- |
+| `staff.account_created`           | `inviteStaff` with a Login ID and temporary password                             | transactional | The new member of staff         |
+| `member.account_created`          | `inviteMember` with a temporary password                                         | transactional | The new workspace member        |
+| `account.access_changed`          | a role change, a change to their own permissions, or an edit to a role they hold | transactional | The person whose access changed |
+| `account.disabled`                | `updateStaff` (disabled), `removeMember`                                         | transactional | The person turned off           |
+| `account.enabled`                 | `updateStaff` (enabled again)                                                    | transactional | The person turned back on       |
+| `account.password_reset_by_admin` | `resetStaffPassword`                                                             | transactional | The member of staff             |
+| `account.two_factor_reset`        | `resetStaffTwoFactor`                                                            | transactional | The member of staff             |
+| `account.login_id_changed`        | `updateStaff` (Login ID)                                                         | transactional | The member of staff             |
+| `account.password_changed`        | `changeOwnPassword`, either side                                                 | transactional | Whoever changed it              |
+| `account.locked`                  | the sign-in lockout, either side                                                 | transactional | The locked account              |
+| `lead.assigned`                   | `createLead` / `updateLead` giving a lead to somebody else                       | transactional | The new owner                   |
+| `support.ticket_assigned`         | `updateTicket` giving a ticket to somebody else                                  | transactional | The new assignee                |
+
+Nothing is sent to the person who made the change about their own action
+(taking a lead yourself, for instance), except `account.password_changed`,
+which is a security notice.
+
+**Who hears about business events** follows permissions since Phase 40.9: a
+new lead goes to staff who hold `leads:read` (its email to whoever holds
+`leads:update`, or the owner), a failed payment to `invoices:read`, and so on —
+the same permission the linked page needs. See `audiencePermission` in
+`notification.service.js`. `lead.acknowledged` is now sent to whoever filled in
+the public form.
+
 ### Notifications
 
 | Template key          | Fired by                              |   Category    | To                                           |
@@ -109,9 +141,8 @@ password.
 The digest only ever contains items the recipient has **not already read** — see
 `docs/events.md` for which events are batched rather than sent immediately.
 
-Two templates above are **defined but not yet fired** — `account.activated`
-and `lead.acknowledged`. They exist so the copy can be written and reviewed
-before anything triggers them.
+One template above is **defined but not yet fired** — `account.activated`. It
+exists so the copy can be written and reviewed before anything triggers it.
 
 ---
 

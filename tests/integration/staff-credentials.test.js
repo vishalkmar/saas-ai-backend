@@ -74,7 +74,9 @@ afterAll(async () => {
   await runAsSystem('credential teardown', async () => {
     const ids = [...Object.values(staff).map((s) => s.id), ...createdIds];
     await prisma.session.deleteMany({ where: { adminStaffId: { in: ids } } });
-    await prisma.auditLog.deleteMany({ where: { OR: [{ actorId: { in: ids } }, { entityId: { in: ids } }] } });
+    await prisma.auditLog.deleteMany({
+      where: { OR: [{ actorId: { in: ids } }, { entityId: { in: ids } }] },
+    });
     await prisma.passwordResetToken.deleteMany({ where: { adminStaffId: { in: ids } } });
     await prisma.adminStaff.deleteMany({ where: { id: { in: ids } } });
     await prisma.role.deleteMany({ where: { id: { in: roleIds } } });
@@ -110,14 +112,30 @@ describe('an account made with a Login ID and a temporary password', () => {
     expect(row.passwordHash).toBeUndefined();
   });
 
-  it('needs a Login ID, and refuses one already taken', async () => {
+  it('makes a Login ID from the name when none is given (40.8), and refuses one already taken', async () => {
     const body = { email: email('x'), firstName: 'X', lastName: 'Y', role: 'SALES', setup: 'password' };
-    expect((await as('root').post(base).send(body)).status).toBe(422);
+    const made = await as('root')
+      .post(base)
+      .send({ ...body, email: email('auto'), firstName: 'Auto', lastName: `Made${suffix}` });
+    expect(made.status).toBe(201);
+    expect(made.body.data.loginId).toBe(`auto.made${suffix}`);
+    staff.auto = made.body.data;
+    const again = await as('root')
+      .post(base)
+      .send({ ...body, email: email('auto2'), firstName: 'Auto', lastName: `Made${suffix}` });
+    expect(again.body.data.loginId).toBe(`auto.made${suffix}2`);
+    staff.auto2 = again.body.data;
     const taken = await as('root')
       .post(base)
       .send({ ...body, loginId: loginId('new') });
     expect(taken.status).toBe(409);
-    expect((await as('root').post(base).send({ ...body, loginId: 'has@sign' })).status).toBe(422);
+    expect(
+      (
+        await as('root')
+          .post(base)
+          .send({ ...body, loginId: 'has@sign' })
+      ).status,
+    ).toBe(422);
   });
 
   it('signs in with the Login ID, but opens nothing until the password is changed', async () => {
@@ -270,9 +288,7 @@ describe('who may do it', () => {
         permissions: ['staff:read', 'staff:reset_password', 'staff:sessions'],
       });
     roleIds.push(role.body.data.id);
-    await as('root')
-      .patch(`${base}/${staff.helper.id}`)
-      .send({ customRoleId: role.body.data.id });
+    await as('root').patch(`${base}/${staff.helper.id}`).send({ customRoleId: role.body.data.id });
     tokens.helper = (await signIn(email('helper'), PASSWORD)).body.accessToken;
 
     const res = await as('helper').post(`${base}/${staff.peer.id}/reset-password`).send({});

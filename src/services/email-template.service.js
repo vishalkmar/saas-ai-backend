@@ -300,6 +300,25 @@ export function sampleData(key) {
     endsAt: new Date(Date.now() + 21 * 86_400_000),
     expiresAt: new Date(Date.now() + 14 * 86_400_000),
     effectiveAt: null,
+    // Phase 40.9: people and access.
+    signInUrl: 'https://app.example.com/admin/login',
+    loginId: 'priya.sharma',
+    email: 'priya@acmeretail.example',
+    roleNames: 'Sales',
+    roleName: 'Editor',
+    createdBy: 'Ravi Shah',
+    changedBy: 'Ravi Shah',
+    assignedBy: 'Ravi Shah',
+    placeName: 'the admin console',
+    gained: ['Usage and AI cost: View usage and AI cost'],
+    lost: ['Leads: Delete leads'],
+    signedOut: true,
+    changedAt: new Date(),
+    attempts: 5,
+    minutes: 15,
+    contactName: 'Priya Sharma',
+    stage: 'NEW',
+    leadUrl: 'https://app.example.com/admin/leads/sample',
   };
 
   // A couple of templates read better with a specific shape.

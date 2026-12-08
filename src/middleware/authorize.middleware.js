@@ -43,7 +43,12 @@ export function requireAdminRole(...roles) {
  * a member removed from the team, or given another role, is held to it on the
  * next request. One who is no longer active is treated as signed out (401).
  */
-export async function tenantAccessOf(req) {
+/**
+ * @param {import('express').Request} req
+ * @param {{ allowPasswordChange?: boolean }} [options]  as for `adminAccessOf`
+ *   (Phase 40.8): a temporary password opens nothing but the change form.
+ */
+export async function tenantAccessOf(req, { allowPasswordChange = false } = {}) {
   if (req.auth?.kind !== 'user' || req.auth.realm !== 'TENANT_USER') {
     throw new UnauthorizedError('Authentication is required.');
   }
@@ -51,6 +56,10 @@ export async function tenantAccessOf(req) {
   req.tenantAccess ??= loadTenantAccess(req.auth.userId, req.auth.tenantId);
   const access = await req.tenantAccess;
   if (!access) throw new UnauthorizedError('Your account is no longer active in this workspace.');
+  // Somebody viewing as them is not held to their password.
+  if (access.mustChangePassword && !allowPasswordChange && !req.auth.impersonator) {
+    throw new PasswordChangeRequiredError();
+  }
   return access;
 }
 

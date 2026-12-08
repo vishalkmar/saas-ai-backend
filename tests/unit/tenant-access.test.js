@@ -56,6 +56,7 @@ const OWNER_ONLY_TENANT = new Set([
   'PATCH /v1/tenant/branding',
   'POST /v1/tenant/team',
   'PATCH /v1/tenant/team/:id/role',
+  'PUT /v1/tenant/team/:id/permissions',
   'POST /v1/tenant/team/:id/resend-invite',
   'DELETE /v1/tenant/team/:id',
   'PUT /v1/tenant/agents/:id/prompt/draft',

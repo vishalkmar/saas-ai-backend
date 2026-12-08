@@ -55,6 +55,12 @@ enum RoleSide {
   TENANT
 }
 
+/// Phase 40.7: a per-person exception to what their roles grant.
+enum PermissionEffect {
+  ALLOW
+  DENY
+}
+
 enum AccountStatus {
   INVITED
   ACTIVE
@@ -320,6 +326,8 @@ model AdminStaff {
   passwordHash       String        @map("password_hash")
   firstName          String        @map("first_name")
   lastName           String        @map("last_name")
+  /// Phase 40.8: a contact number, for the staff list. Never used to sign in.
+  phone              String?
   role               AdminRole
   status             AccountStatus @default(INVITED)
   avatarUrl          String?       @map("avatar_url")
@@ -343,6 +351,8 @@ model AdminStaff {
 
   /// Phase 40.4: the roles held, built-in and custom. Empty means `role` alone.
   roles                   AdminStaffRole[]
+  /// Phase 40.7: permissions added for, or taken from, this one person.
+  permissionOverrides     AdminStaffPermission[]
   ownedLeads              Lead[]                   @relation("LeadOwner")
   managedTenants          Tenant[]                 @relation("TenantAccountManager")
   assignedTickets         SupportTicket[]          @relation("TicketAssignee")
@@ -372,25 +382,63 @@ model AdminStaffRole {
   @@map("admin_staff_roles")
 }
 
+/// Phase 40.8: the same exceptions for a member of a workspace.
+/// Effective access = (their role's permissions + ALLOW) - DENY.
+model TenantUserPermission {
+  tenantUserId String           @map("tenant_user_id") @db.Uuid
+  permissionId String           @map("permission_id") @db.Uuid
+  effect       PermissionEffect
+  createdAt    DateTime         @default(now()) @map("created_at")
+
+  tenantUser TenantUser @relation(fields: [tenantUserId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([tenantUserId, permissionId])
+  @@index([permissionId])
+  @@map("tenant_user_permissions")
+}
+
+/// Phase 40.7: one person's exceptions to their roles. ALLOW adds a permission
+/// none of their roles grants; DENY takes one away even though a role grants it.
+/// Effective access = (every role's permissions + ALLOW) - DENY.
+model AdminStaffPermission {
+  adminStaffId String           @map("admin_staff_id") @db.Uuid
+  permissionId String           @map("permission_id") @db.Uuid
+  effect       PermissionEffect
+  createdAt    DateTime         @default(now()) @map("created_at")
+
+  adminStaff AdminStaff @relation(fields: [adminStaffId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([adminStaffId, permissionId])
+  @@index([permissionId])
+  @@map("admin_staff_permissions")
+}
+
 /// A human login belonging to a Tenant.
 model TenantUser {
-  id           String        @id @default(uuid()) @db.Uuid
-  tenantId     String        @map("tenant_id") @db.Uuid
-  email        String        @db.Citext
-  passwordHash String?       @map("password_hash")
-  firstName    String        @map("first_name")
-  lastName     String        @map("last_name")
-  role         TenantRole
-  status       AccountStatus @default(INVITED)
-  avatarUrl    String?       @map("avatar_url")
-  customRoleId String?       @map("custom_role_id") @db.Uuid
-  invitedById  String?       @map("invited_by_id") @db.Uuid
-  invitedAt    DateTime?     @map("invited_at")
-  acceptedAt   DateTime?     @map("accepted_at")
-  lastLoginAt  DateTime?     @map("last_login_at")
-  createdAt    DateTime      @default(now()) @map("created_at")
-  updatedAt    DateTime      @updatedAt @map("updated_at")
-  deletedAt    DateTime?     @map("deleted_at")
+  id                 String        @id @default(uuid()) @db.Uuid
+  tenantId           String        @map("tenant_id") @db.Uuid
+  email              String        @db.Citext
+  passwordHash       String?       @map("password_hash")
+  firstName          String        @map("first_name")
+  lastName           String        @map("last_name")
+  role               TenantRole
+  status             AccountStatus @default(INVITED)
+  avatarUrl          String?       @map("avatar_url")
+  customRoleId       String?       @map("custom_role_id") @db.Uuid
+  /// Phase 40.8: a contact number, for the team list. Never used to sign in.
+  phone              String?
+  /// Phase 40.8: set when an Owner created the account with a temporary
+  /// password; nothing else works until they choose their own.
+  mustChangePassword Boolean       @default(false) @map("must_change_password")
+  invitedById        String?       @map("invited_by_id") @db.Uuid
+  invitedAt          DateTime?     @map("invited_at")
+  acceptedAt         DateTime?     @map("accepted_at")
+  lastLoginAt        DateTime?     @map("last_login_at")
+  createdAt          DateTime      @default(now()) @map("created_at")
+  updatedAt          DateTime      @updatedAt @map("updated_at")
+  deletedAt          DateTime?     @map("deleted_at")
 
   tenant                  Tenant                   @relation("TenantMembers", fields: [tenantId], references: [id], onDelete: Cascade)
   customRole              Role?                    @relation(fields: [customRoleId], references: [id], onDelete: SetNull)
@@ -404,6 +452,8 @@ model TenantUser {
   sessions                Session[]
   notifications           Notification[]
   notificationPreferences NotificationPreference[]
+  /// Phase 40.8: permissions added for, or taken from, this one member.
+  permissionOverrides     TenantUserPermission[]
 
   @@unique([tenantId, email])
   @@index([tenantId])
@@ -448,7 +498,9 @@ model Permission {
   description String?
   createdAt   DateTime @default(now()) @map("created_at")
 
-  roles RolePermission[]
+  roles        RolePermission[]
+  staffGrants  AdminStaffPermission[]
+  memberGrants TenantUserPermission[]
 
   @@unique([side, key])
   @@index([group])

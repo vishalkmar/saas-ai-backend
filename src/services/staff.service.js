@@ -1,6 +1,6 @@
 import { randomInt } from 'node:crypto';
 
-import { SYSTEM_ADMIN_ROLES } from '../config/admin-access.js';
+import { ADMIN_PERMISSIONS, SYSTEM_ADMIN_ROLES } from '../config/admin-access.js';
 import { env } from '../config/env.js';
 import { hashPassword, hashSecret, randomToken } from '../lib/crypto.js';
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '../lib/errors.js';
@@ -8,13 +8,26 @@ import { createLogger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
 import { getContext } from '../lib/request-context.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
-import { effectiveAccess, HELD_ROLES_SELECT, heldRoles, permissionsOf } from './admin-access.service.js';
-import { assertMayGrant } from './admin-role.service.js';
+import {
+  effectiveAccess,
+  HELD_ROLES_SELECT,
+  heldRoles,
+  loadAdminAccess,
+  overridesOf,
+  permissionsOf,
+} from './admin-access.service.js';
+import { assertMayGrant, createAdminRole, deleteAdminRole } from './admin-role.service.js';
 import { recordAudit } from './audit.service.js';
 import { clearAdminLoginAttempts } from './auth.service.js';
 import { sendTemplatedEmail } from './email.service.js';
 import { listSessions } from './session.service.js';
 import { clearTwoFactor } from './two-factor.service.js';
+import {
+  actorName,
+  ADMIN_SIGN_IN_URL,
+  notifyStaff,
+  tellStaffAccessChanged,
+} from './people-notification.service.js';
 import { REALM, revokeAllSessions, revokeSession } from './token.service.js';
 
 const log = createLogger('staff');
@@ -43,6 +56,7 @@ const STAFF_SELECT = {
   loginId: true,
   firstName: true,
   lastName: true,
+  phone: true,
   ...HELD_ROLES_SELECT,
   status: true,
   lastLoginAt: true,
@@ -55,12 +69,15 @@ const STAFF_SELECT = {
 
 /** What the Staff screen shows; `locked` is worked out so the client never compares clocks. */
 function present(staff) {
-  const { lockedUntil, roles, totpEnabledAt, ...rest } = staff;
+  const { lockedUntil, roles, totpEnabledAt, permissionOverrides, ...rest } = staff;
+  const { allow, deny } = overridesOf(staff);
   const locked = Boolean(lockedUntil && lockedUntil > new Date());
   return {
     ...rest,
     // Phase 40.4: every role they hold, as the Roles screen names them.
     roles: heldRoles({ role: staff.role, roles }).map(({ id, name, system }) => ({ id, name, system })),
+    // Phase 40.7: how many permissions differ from their roles, for the list.
+    exceptions: allow.size + deny.size,
     locked,
     lockedUntil: locked ? lockedUntil : null,
     twoFactorEnabled: Boolean(totpEnabledAt),
@@ -134,7 +151,12 @@ async function resolveRoles(ids, current) {
 }
 
 /** The resolved roles in the shape `heldRoles` / `permissionsOf` read. */
-const asHeld = (next) => ({ role: next.role, roles: next.rows.map((row) => ({ role: row })) });
+const asHeld = (next, target) => ({
+  role: next.role,
+  roles: next.rows.map((row) => ({ role: row })),
+  // Their own exceptions (40.7) stay with them across a role change.
+  permissionOverrides: target?.permissionOverrides ?? [],
+});
 
 const sameRoles = (staff, next) =>
   staff.role === next.role &&
@@ -150,6 +172,31 @@ export function generateTemporaryPassword() {
     Array.from({ length: 4 }, () => alphabet[randomInt(alphabet.length)]).join(''),
   );
   return groups.join('-');
+}
+
+/** `Ravi Shah` → `ravi.shah`, or `ravi.shah2` when taken (Phase 40.8). */
+async function freeLoginId(firstName, lastName) {
+  const base =
+    [firstName, lastName]
+      .map((part) =>
+        part
+          .toLowerCase()
+          .normalize('NFKD')
+          .replace(/[^a-z0-9]+/g, ''),
+      )
+      .filter(Boolean)
+      .join('.')
+      .slice(0, 36) || 'staff';
+  const padded = base.length >= 3 ? base : `${base}.staff`;
+  const taken = new Set(
+    (
+      await runAsSystem('find free login ids', () =>
+        prisma.adminStaff.findMany({ where: { loginId: { startsWith: padded } }, select: { loginId: true } }),
+      )
+    ).map((row) => row.loginId),
+  );
+  if (!taken.has(padded)) return padded;
+  for (let n = 2; ; n += 1) if (!taken.has(`${padded}${n}`)) return `${padded}${n}`;
 }
 
 async function assertLoginIdFree(loginId, exceptId) {
@@ -226,7 +273,8 @@ async function issueInvite(staff) {
  *   temporaryPassword?: string}} payload
  */
 export async function inviteStaff(payload) {
-  const { setup = 'invite', temporaryPassword: chosen, ...person } = payload;
+  const { setup = 'invite', temporaryPassword: chosen, ...asked } = payload;
+  const person = { ...asked };
   const existing = await runAsSystem('check for existing staff', () =>
     prisma.adminStaff.findUnique({ where: { email: person.email } }),
   );
@@ -234,8 +282,38 @@ export async function inviteStaff(payload) {
     throw new ConflictError('Somebody with that email is already on the staff.');
   }
   if (person.loginId) await assertLoginIdFree(person.loginId);
+  // Phase 40.8: with a password set-up and no Login ID, one is made from the name.
+  const loginId =
+    setup === 'password' && !person.loginId ? await freeLoginId(person.firstName, person.lastName) : person.loginId;
 
-  const { role: _role, roles: _roles, customRoleId: _custom, ...identity } = person;
+  // Phase 40.8: a role typed by name is created here, empty. Making a role is
+  // a roles:manage action, whoever is adding the person.
+  let createdRoleId = null;
+  if (person.newRoleName) {
+    const actorId = getContext()?.actorId;
+    const actor = actorId ? await loadAdminAccess(actorId) : null;
+    if (actorId && !actor?.permissions.has('roles:manage')) {
+      throw new ForbiddenError('Making a new role needs the Manage roles permission. Choose an existing role.');
+    }
+    const role = await createAdminRole({ actorId, name: person.newRoleName, permissions: [] });
+    createdRoleId = role.id;
+  }
+
+  const { role: _role, roles: _roles, customRoleId: _custom, newRoleName: _new, ...rest } = person;
+  const identity = { ...rest, ...(loginId ? { loginId } : {}) };
+  const asks = createdRoleId ? { roles: [createdRoleId] } : person;
+  let staff;
+  try {
+    staff = await createStaffRow(asks, identity, setup, chosen);
+  } catch (error) {
+    // The role was only for them: do not leave it behind.
+    if (createdRoleId) await deleteAdminRole(createdRoleId).catch(() => {});
+    throw error;
+  }
+  return staff;
+}
+
+async function createStaffRow(person, identity, setup, chosen) {
   const next = await resolveRoles(requestedRoles(person, { role: 'SUPPORT_AGENT' }) ?? [], null);
   await assertMayAssign(null, next);
 
@@ -269,6 +347,22 @@ export async function inviteStaff(payload) {
   if (!withPassword) await issueInvite(staff);
 
   log.info({ staffId: staff.id, role: staff.role, setup }, 'Staff added');
+  if (withPassword) {
+    // Phase 40.9: tell them where and as whom to sign in. Never the password.
+    await notifyStaff(staff.id, {
+      templateKey: 'staff.account_created',
+      idempotencyKey: `staff-created:${staff.id}`,
+      data: {
+        loginId: staff.loginId ?? staff.email,
+        signInUrl: ADMIN_SIGN_IN_URL(),
+        roleNames: roleNames(staff).join(' + '),
+        createdBy: await actorName(),
+      },
+      title: 'Welcome to the admin console',
+      body: `You are ${roleNames(staff).join(' + ')}.`,
+      link: '/admin',
+    });
+  }
   return withPassword ? { ...present(staff), temporaryPassword } : present(staff);
 }
 
@@ -302,7 +396,7 @@ async function assertMayAssign(target, next) {
   const actorId = getContext()?.actorId;
   if (!actorId) return; // system jobs and the seed
   if (target) await assertMayGrant(actorId, await permissionsOf(target));
-  if (next) await assertMayGrant(actorId, await permissionsOf(asHeld(next)));
+  if (next) await assertMayGrant(actorId, await permissionsOf(asHeld(next, target)));
 }
 
 const activeSuperAdmins = (exceptId) =>
@@ -349,6 +443,7 @@ export async function updateStaff(id, patch) {
     ...(rolesChange ? { role: next.role } : {}),
     ...(patch.status ? { status: patch.status } : {}),
     ...(patch.loginId !== undefined ? { loginId: patch.loginId } : {}),
+    ...(patch.phone !== undefined ? { phone: patch.phone } : {}),
   };
   const updated = await runAsSystem('update a member of staff', async () => {
     if (rolesChange) {
@@ -367,9 +462,9 @@ export async function updateStaff(id, patch) {
   const revoked =
     patch.status === 'DISABLED' || rolesChange ? await revokeAllSessions(REALM.ADMIN, id) : 0;
 
-  const action =
-    { DISABLED: 'staff.disabled', ACTIVE: 'staff.enabled' }[patch.status] ??
-    (next || patch.loginId === undefined ? 'staff.role_changed' : 'staff.login_id_changed');
+  await tellAboutUpdate(staff, updated, patch, rolesChange, revoked);
+
+  const action = auditActionOf(patch, next);
   await recordAudit({
     action,
     entityType: 'AdminStaff',
@@ -379,17 +474,72 @@ export async function updateStaff(id, patch) {
       roles: roleNames(staff),
       status: staff.status,
       loginId: staff.loginId,
+      phone: staff.phone,
     },
     after: {
       role: updated.role,
       roles: roleNames(updated),
       status: updated.status,
       loginId: updated.loginId,
+      phone: updated.phone,
       revokedSessions: revoked,
     },
   });
 
   return present(updated);
+}
+
+/**
+ * Phase 40.9: the person hears about what was done to their account: turned
+ * off or back on, a different role, a different Login ID. A phone number
+ * change is not worth an email.
+ */
+async function tellAboutUpdate(before, after, patch, rolesChange, revoked) {
+  const changedBy = await actorName();
+  const place = { placeName: 'the admin console', changedBy, signInUrl: ADMIN_SIGN_IN_URL() };
+  if (patch.status === 'DISABLED' && before.status !== 'DISABLED') {
+    await notifyStaff(after.id, { templateKey: 'account.disabled', data: place, inApp: false });
+    return;
+  }
+  if (patch.status === 'ACTIVE' && before.status === 'DISABLED') {
+    await notifyStaff(after.id, {
+      templateKey: 'account.enabled',
+      data: place,
+      title: 'Your access is back',
+      level: 'SUCCESS',
+      link: '/admin',
+    });
+  }
+  if (rolesChange) await tellAccessChanged(before, after, revoked);
+  if (patch.loginId !== undefined && (patch.loginId ?? null) !== (before.loginId ?? null)) {
+    await notifyStaff(after.id, {
+      templateKey: 'account.login_id_changed',
+      data: { ...place, loginId: after.loginId },
+      title: after.loginId ? `Your Login ID is now ${after.loginId}` : 'Your Login ID was removed',
+      link: '/admin/account',
+    });
+  }
+}
+
+/** "Your access has changed", with what they gained and lost, in words. */
+async function tellAccessChanged(before, after, revoked) {
+  await tellStaffAccessChanged(
+    after.id,
+    roleNames(after).join(' + '),
+    await permissionsOf(before),
+    await permissionsOf(after),
+    revoked > 0,
+  );
+}
+
+/** What an update is called in the audit log: the most significant change it made. */
+function auditActionOf(patch, next) {
+  if (patch.status === 'DISABLED') return 'staff.disabled';
+  if (patch.status === 'ACTIVE') return 'staff.enabled';
+  if (next) return 'staff.role_changed';
+  if (patch.loginId !== undefined) return 'staff.login_id_changed';
+  if (patch.phone !== undefined) return 'staff.phone_changed';
+  return 'staff.role_changed';
 }
 
 // -----------------------------------------------------------------------------
@@ -443,6 +593,11 @@ export async function resetStaffPassword(id, { temporaryPassword: chosen } = {})
     after: { revokedSessions: revoked, unlocked: Boolean(staff.lockedUntil) },
   });
   log.info({ staffId: id }, 'Staff password reset by an admin');
+  await notifyStaff(id, {
+    templateKey: 'account.password_reset_by_admin',
+    data: { changedBy: await actorName(), signInUrl: ADMIN_SIGN_IN_URL() },
+    inApp: false,
+  });
   return { id, temporaryPassword, revokedSessions: revoked };
 }
 
@@ -461,6 +616,14 @@ export async function resetStaffTwoFactor(id) {
     entityId: id,
     before: { enabled: Boolean(staff.totpEnabledAt) },
     after: { revokedSessions: revoked },
+  });
+  await notifyStaff(id, {
+    templateKey: 'account.two_factor_reset',
+    data: { changedBy: await actorName(), signInUrl: `${ADMIN_SIGN_IN_URL().replace(/\/login$/, '')}/account` },
+    title: 'Two-step sign-in was turned off',
+    body: 'Set it up again from your account page.',
+    level: 'WARNING',
+    link: '/admin/account',
   });
   return { id, twoFactorEnabled: false, revokedSessions: revoked };
 }
@@ -523,4 +686,87 @@ export async function revokeStaffSessions(id, sessionId) {
 export async function getStaffMember(id) {
   const staff = await requireStaff(id);
   return { ...present(staff), access: await effectiveAccess(staff) };
+}
+
+// -----------------------------------------------------------------------------
+// One person's exceptions to their roles (Phase 40.7)
+// -----------------------------------------------------------------------------
+
+/**
+ * Three people can share the Sales role and still need different access. This
+ * sets, for one person, the permissions added on top of their roles (`allow`)
+ * and the ones taken away although a role grants them (`deny`). The whole set
+ * is replaced each time.
+ *
+ * The 40.2 rules hold: nobody edits their own access, only someone whose
+ * access is within theirs, and nobody adds a permission they do not hold.
+ * Taking one away needs nothing extra. Losing a permission signs them out
+ * everywhere, as a role change does.
+ *
+ * @param {string} id
+ * @param {{ allow: string[], deny: string[] }} body
+ */
+export async function setStaffPermissions(id, { allow, deny }) {
+  const staff = await requireStaff(id);
+  const actorId = getContext()?.actorId;
+  if (id === actorId) {
+    throw new ForbiddenError('You cannot change your own permissions. Ask another Super Admin.');
+  }
+
+  const known = new Set(ADMIN_PERMISSIONS);
+  const unknown = [...allow, ...deny].filter((key) => !known.has(key));
+  if (unknown.length) {
+    throw new ValidationError([{ path: 'allow', message: `Unknown permission(s): ${[...new Set(unknown)].join(', ')}` }]);
+  }
+  const wanted = { allow: [...new Set(allow)].sort(), deny: [...new Set(deny)].sort() };
+  const both = wanted.allow.filter((key) => wanted.deny.includes(key));
+  if (both.length) {
+    throw new ValidationError([{ path: 'deny', message: `Both added and taken away: ${both.join(', ')}` }]);
+  }
+
+  if (actorId) {
+    await assertMayGrant(actorId, await permissionsOf(staff));
+    await assertMayGrant(actorId, wanted.allow);
+  }
+  if (staff.role === 'SUPER_ADMIN') {
+    throw new ConflictError('A Super Admin has every permission. Give them another role first.');
+  }
+
+  const before = await permissionsOf(staff);
+  const previous = overridesOf(staff);
+
+  const updated = await runAsSystem('set staff permission exceptions', async () => {
+    const rows = await prisma.permission.findMany({
+      where: { side: 'ADMIN', key: { in: [...wanted.allow, ...wanted.deny] } },
+      select: { id: true, key: true },
+    });
+    const idOf = new Map(rows.map((row) => [row.key, row.id]));
+    await prisma.$transaction([
+      prisma.adminStaffPermission.deleteMany({ where: { adminStaffId: id } }),
+      prisma.adminStaffPermission.createMany({
+        data: [
+          ...wanted.allow.map((key) => ({ adminStaffId: id, permissionId: idOf.get(key), effect: 'ALLOW' })),
+          ...wanted.deny.map((key) => ({ adminStaffId: id, permissionId: idOf.get(key), effect: 'DENY' })),
+        ],
+      }),
+    ]);
+    return prisma.adminStaff.findUnique({ where: { id }, select: STAFF_SELECT });
+  });
+
+  const after = await permissionsOf(updated);
+  const lost = [...before].filter((key) => !after.has(key)).sort();
+  const gained = [...after].filter((key) => !before.has(key)).sort();
+  const revoked = lost.length ? await revokeAllSessions(REALM.ADMIN, id) : 0;
+
+  await recordAudit({
+    action: 'staff.permissions_changed',
+    entityType: 'AdminStaff',
+    entityId: id,
+    before: { allow: [...previous.allow].sort(), deny: [...previous.deny].sort() },
+    after: { ...wanted, gained, lost, revokedSessions: revoked },
+  });
+
+  if (gained.length || lost.length) await tellAccessChanged(staff, updated, revoked);
+
+  return { ...present(updated), access: await effectiveAccess(updated), revokedSessions: revoked };
 }

@@ -10,8 +10,11 @@ import {
   MEMBER_ACCESS_SELECT,
   heldTenantRole,
   memberAccess,
+  memberOverridesOf,
   permissionsOfMember,
 } from './tenant-access.service.js';
+import { revokeAllSessions } from './token.service.js';
+import { tellMemberAccessChanged } from './people-notification.service.js';
 
 const log = createLogger('tenant-roles');
 
@@ -168,7 +171,7 @@ async function loadMember(tenantId, memberId) {
   const member = await runAsSystem('load a member', () =>
     prisma.tenantUser.findFirst({
       where: { id: memberId, tenantId, deletedAt: null },
-      select: { ...MEMBER_ACCESS_SELECT, firstName: true, lastName: true, email: true },
+      select: { ...MEMBER_ACCESS_SELECT, firstName: true, lastName: true, email: true, phone: true },
     }),
   );
   if (!member) throw new NotFoundError('Team member');
@@ -272,6 +275,10 @@ export async function updateTenantRole(tenantId, actor, id, { name, description,
     );
   }
 
+  // Phase 40.9: who holds it, and what each could do before, to tell them.
+  const holders = keys ? await memberHoldersOf(tenantId, id) : [];
+  const was = new Map(holders.map((member) => [member.id, permissionsOfMember(member)]));
+
   await runAsSystem('update a workspace role', () =>
     prisma.$transaction(async (tx) => {
       await tx.role.update({
@@ -294,7 +301,20 @@ export async function updateTenantRole(tenantId, actor, id, { name, description,
     before: { name: before.name, description: before.description, permissions: before.permissions },
     after: { name: after.name, description: after.description, permissions: after.permissions },
   });
+  for (const member of await memberHoldersOf(tenantId, id)) {
+    if (!was.has(member.id)) continue;
+    await tellMemberAccessChanged(member.id, after.name, was.get(member.id), permissionsOfMember(member), false);
+  }
   return after;
+}
+
+function memberHoldersOf(tenantId, roleId) {
+  return runAsSystem('find workspace role holders', () =>
+    prisma.tenantUser.findMany({
+      where: { tenantId, customRoleId: roleId, deletedAt: null, status: 'ACTIVE' },
+      select: MEMBER_ACCESS_SELECT,
+    }),
+  );
 }
 
 /**
@@ -368,7 +388,78 @@ export async function getMemberAccess(tenantId, memberId) {
     id: member.id,
     name: `${member.firstName} ${member.lastName}`.trim(),
     email: member.email,
+    phone: member.phone,
     status: member.status,
     ...memberAccess(member),
   };
+}
+
+/**
+ * One member's exceptions to their role (Phase 40.8): permissions added for
+ * them alone (`allow`), and permissions taken from them although their role
+ * grants them (`deny`). The whole set is replaced each time; the role itself,
+ * and everybody else holding it, is untouched.
+ *
+ * The 40.6 rules hold: not your own access, not someone who can do more than
+ * you, and nothing added that you do not hold. An Owner has no exceptions.
+ * Losing a permission signs them out everywhere.
+ *
+ * @param {string} tenantId
+ * @param {string} memberId
+ * @param {{ userId?: string, id?: string, permissions: Set<string> }} actor  from `tenantAccessOf`
+ * @param {{ allow: string[], deny: string[] }} body
+ */
+export async function setMemberPermissions(tenantId, memberId, actor, { allow, deny }) {
+  if (memberId === actor.id) {
+    throw new ForbiddenError('You cannot change your own permissions. Ask another Owner.');
+  }
+  const wanted = { allow: cleanPermissions(allow), deny: cleanPermissions(deny) };
+  const both = wanted.allow.filter((key) => wanted.deny.includes(key));
+  if (both.length) {
+    throw new ValidationError([{ path: 'deny', message: `Both added and taken away: ${both.join(', ')}` }]);
+  }
+
+  const member = await assertMayManageMember(actor, tenantId, memberId);
+  assertMayGrant(actor, wanted.allow);
+  if (member.role === 'OWNER' && !member.customRoleId) {
+    throw new ConflictError('An Owner can do everything. Give them another role first.');
+  }
+
+  const before = permissionsOfMember(member);
+  const previous = memberOverridesOf(member);
+
+  await runAsSystem('set member permission exceptions', async () => {
+    const rows = await prisma.permission.findMany({
+      where: { side: 'TENANT', key: { in: [...wanted.allow, ...wanted.deny] } },
+      select: { id: true, key: true },
+    });
+    const idOf = new Map(rows.map((row) => [row.key, row.id]));
+    await prisma.$transaction([
+      prisma.tenantUserPermission.deleteMany({ where: { tenantUserId: memberId } }),
+      prisma.tenantUserPermission.createMany({
+        data: [
+          ...wanted.allow.map((key) => ({ tenantUserId: memberId, permissionId: idOf.get(key), effect: 'ALLOW' })),
+          ...wanted.deny.map((key) => ({ tenantUserId: memberId, permissionId: idOf.get(key), effect: 'DENY' })),
+        ],
+      }),
+    ]);
+  });
+
+  const after = permissionsOfMember(await loadMember(tenantId, memberId));
+  const lost = [...before].filter((key) => !after.has(key)).sort();
+  const gained = [...after].filter((key) => !before.has(key)).sort();
+  const revoked = lost.length ? await revokeAllSessions('TENANT_USER', memberId) : 0;
+
+  await recordAudit({
+    action: 'tenant.member_permissions_changed',
+    entityType: 'TenantUser',
+    entityId: memberId,
+    tenantId,
+    before: { allow: [...previous.allow].sort(), deny: [...previous.deny].sort() },
+    after: { ...wanted, gained, lost, revokedSessions: revoked },
+  });
+  log.info({ tenantId, memberId, gained: gained.length, lost: lost.length }, 'Member permissions changed');
+  await tellMemberAccessChanged(memberId, heldTenantRole(member).name, before, after, revoked > 0);
+
+  return { ...(await getMemberAccess(tenantId, memberId)), revokedSessions: revoked };
 }

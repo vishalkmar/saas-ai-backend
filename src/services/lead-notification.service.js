@@ -2,6 +2,7 @@ import { env } from '../config/env.js';
 import { createLogger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
+import { HELD_ROLES_SELECT, permissionsOf } from './admin-access.service.js';
 import { sendTemplatedEmail } from './email.service.js';
 
 const log = createLogger('lead-notification');
@@ -53,15 +54,35 @@ export async function notifySalesOfNewLead(lead) {
   return { sent: true, recipients: recipients.length };
 }
 
+/**
+ * Phase 40.9: "the Sales team" is whoever may work a lead (`leads:update`),
+ * from any role, built-in or custom — not the people whose old role column
+ * happens to say SALES.
+ */
 async function resolveRecipients(lead) {
   if (lead.owner?.email) return [lead.owner.email];
 
-  const salesTeam = await runAsSystem('find sales staff to notify', () =>
+  const staff = await runAsSystem('find staff who work leads', () =>
     prisma.adminStaff.findMany({
-      where: { role: { in: ['SALES', 'SUPER_ADMIN'] }, status: 'ACTIVE', deletedAt: null },
-      select: { email: true },
+      where: { status: 'ACTIVE', deletedAt: null },
+      select: { email: true, ...HELD_ROLES_SELECT },
     }),
   );
+  const team = [];
+  for (const person of staff) if ((await permissionsOf(person)).has('leads:update')) team.push(person.email);
+  return team;
+}
 
-  return salesTeam.map((staff) => staff.email);
+/**
+ * The enquirer hears that we have it (Phase 40.9; the template was reserved
+ * until now). Once per lead.
+ */
+export async function acknowledgeLead(lead) {
+  if (!lead.email) return;
+  await sendTemplatedEmail({
+    templateKey: 'lead.acknowledged',
+    to: lead.email,
+    idempotencyKey: `lead-ack:${lead.id}`,
+    data: { firstName: String(lead.contactName ?? '').split(' ')[0] || 'there', companyName: lead.companyName },
+  });
 }

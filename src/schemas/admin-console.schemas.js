@@ -20,6 +20,13 @@ const roleIds = z
   .min(1, 'Give them at least one role.')
   .max(10, 'At most 10 roles per person.');
 
+/** Phase 40.8: a contact number. Digits, spaces, dashes, brackets and a leading +. */
+export const phoneSchema = z
+  .string()
+  .trim()
+  .max(30)
+  .regex(/^\+?[0-9 ()-]{6,}$/, 'Enter a phone number, e.g. +91 98765 43210.');
+
 export const staffIdParam = z.object({ id: z.string().uuid() }).strict();
 
 export const inviteStaffSchema = z
@@ -27,7 +34,13 @@ export const inviteStaffSchema = z
     email: z.string().trim().toLowerCase().email('That is not an email address.').max(254),
     firstName: name,
     lastName: name,
+    phone: phoneSchema.optional(),
     roles: roleIds.optional(),
+    /**
+     * Phase 40.8: a role typed by name in the add form. It is created, empty,
+     * and given to them; their permissions are then set on their page.
+     */
+    newRoleName: z.string().trim().min(2, 'Give the role a name of at least 2 characters.').max(60).optional(),
     // The single-role shapes from before 40.4, still accepted.
     role: z.enum(ADMIN_ROLES).optional(),
     customRoleId: z.string().uuid().nullable().optional(),
@@ -42,13 +55,13 @@ export const inviteStaffSchema = z
     temporaryPassword: passwordSchema.optional(),
   })
   .strict()
-  .refine((value) => value.roles || value.role || value.customRoleId, {
+  .refine((value) => value.roles || value.role || value.customRoleId || value.newRoleName, {
     message: 'Give them at least one role.',
     path: ['roles'],
   })
-  .refine((value) => value.setup !== 'password' || value.loginId, {
-    message: 'Give them a Login ID to sign in with.',
-    path: ['loginId'],
+  .refine((value) => !value.newRoleName || !(value.roles || value.role || value.customRoleId), {
+    message: 'Choose a role, or name a new one — not both.',
+    path: ['newRoleName'],
   })
   .refine((value) => value.setup === 'password' || !value.temporaryPassword, {
     message: 'An invited member of staff chooses their own password.',
@@ -69,11 +82,24 @@ export const updateStaffSchema = z
     // Disable and re-enable. Deleting staff is not offered: their name stays on
     // the leads, tickets and audit records they touched.
     status: z.enum(['ACTIVE', 'DISABLED']).optional(),
+    // Phase 40.8. null removes it.
+    phone: phoneSchema.nullable().optional(),
     // Phase 40.3. null removes it; they then sign in with their email.
     loginId: loginIdSchema.nullable().optional(),
   })
   .strict()
   .refine((value) => Object.keys(value).length > 0, { message: 'Nothing to change.' });
+
+/**
+ * Phase 40.7: one person's exceptions to their roles. The whole set is sent
+ * each time; what is not listed is no longer an exception.
+ */
+export const staffPermissionsSchema = z
+  .object({
+    allow: z.array(z.string().max(80)).max(200),
+    deny: z.array(z.string().max(80)).max(200),
+  })
+  .strict();
 
 export const auditQuerySchema = z
   .object({

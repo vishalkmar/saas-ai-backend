@@ -1,3 +1,4 @@
+import { env } from '../config/env.js';
 import { ConflictError, InvalidStateError, NotFoundError } from '../lib/errors.js';
 import { createLogger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
@@ -5,7 +6,8 @@ import { getContext } from '../lib/request-context.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
 import { auditSnapshot, recordAudit } from './audit.service.js';
 import { emitEvent } from './notification.service.js';
-import { notifySalesOfNewLead } from './lead-notification.service.js';
+import { acknowledgeLead, notifySalesOfNewLead } from './lead-notification.service.js';
+import { actorName, notifyStaff } from './people-notification.service.js';
 
 const log = createLogger('lead');
 
@@ -159,6 +161,9 @@ export async function captureLead({ payload, referrer }) {
   notifySalesOfNewLead(lead).catch((error) =>
     log.error({ err: error, leadId: lead.id }, 'Failed to notify sales of a new lead'),
   );
+  acknowledgeLead(lead).catch((error) =>
+    log.error({ err: error, leadId: lead.id }, 'Failed to acknowledge a new lead'),
+  );
 
   log.info({ leadId: lead.id, company: lead.companyName }, 'Lead captured');
   return { id: lead.id, created: true };
@@ -193,7 +198,26 @@ export async function createLead(payload) {
     after: auditSnapshot(lead, AUDITED_FIELDS),
   });
 
+  if (lead.ownerId && lead.ownerId !== getContext()?.actorId) await tellLeadOwner(lead);
   return lead;
+}
+
+/** Phase 40.9: a lead given to somebody is theirs to hear about. */
+async function tellLeadOwner(lead) {
+  await notifyStaff(lead.ownerId, {
+    templateKey: 'lead.assigned',
+    data: {
+      assignedBy: await actorName(),
+      companyName: lead.companyName,
+      contactName: lead.contactName,
+      email: lead.email,
+      stage: lead.stage,
+      leadUrl: `${env.APP_PUBLIC_URL}/admin/leads/${lead.id}`,
+    },
+    title: `Lead assigned to you: ${lead.companyName}`,
+    body: `${lead.contactName} <${lead.email}>`,
+    link: `/admin/leads/${lead.id}`,
+  });
 }
 
 // -----------------------------------------------------------------------------
@@ -381,6 +405,11 @@ export async function updateLead(id, patch) {
       before: auditSnapshot(before, AUDITED_FIELDS),
       after: auditSnapshot(lead, AUDITED_FIELDS),
     });
+  }
+
+  // Phase 40.9: a lead given to somebody else is theirs to hear about.
+  if (changed.includes('ownerId') && lead.ownerId && lead.ownerId !== getContext()?.actorId) {
+    await tellLeadOwner(lead);
   }
 
   return lead;

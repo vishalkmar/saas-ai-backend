@@ -17,6 +17,9 @@ Nothing here is a demo or a stub. Each phase ships complete and tested before th
 | 40.4 | More than one role per person (moved from 40.3); console polish and hardening: route-level page guards, "effective access" view per person, permission-aware buttons on every admin screen, optional authenticator-app 2FA | **Done** |
 | 40.5 | Customer side: tenant permission catalogue (agents, training, bots, inbox, integrations, API keys, billing, team, reports) and permission checks on every tenant route | **Done** |
 | 40.6 | Customer team management: Owner creates custom roles, invites members, assigns roles, sees who can do what | **Done** |
+| 40.7 | Per-person permissions for staff: add or take away single permissions for one person without changing their role | **Done** |
+| 40.8 | One add-person form on both sides (name, phone, email, Login ID, role or a new role by name, password); a Permissions action on every row; per-member permissions and temporary passwords for workspaces | **Done** |
+| 40.9 | Emails and bell notifications for every account and access step; business events reach people by permission; email layout polish; sidebar polish | **Done** |
 
 ## 40.1 — what was built
 
@@ -332,3 +335,135 @@ Every create, edit and delete is audited (`tenant.role_created`, `tenant.role_up
 
 - Run `prisma migrate deploy` (one more migration).
 - Nothing changes for existing members until an Owner creates a custom role.
+
+## 40.7 — what was built
+
+**Why.** Three people can share the Sales role and still need different access. Before this, the only way was a separate custom role for each person.
+
+**Model.** `admin_staff_permissions` (migration `20261208180000_phase40_staff_permission_overrides`): one row per exception, `effect` ALLOW or DENY. Both foreign keys cascade.
+
+- Effective access = (every role's permissions + ALLOW) − DENY. A denial wins over every role.
+- A Super Admin has no exceptions.
+- Exceptions belong to the person: they survive a role change, and the role itself is never touched.
+
+**Endpoint.** `PUT /v1/admin/console/staff/:id/permissions` with `{ allow, deny }`. It needs `staff:update` and replaces the whole set; an empty set puts them back to their roles only.
+
+| Rule | Answer |
+|---|---|
+| Unknown permission, or the same one in both lists | 422 |
+| Your own account | 403 |
+| Someone whose access exceeds yours | 403 |
+| Adding a permission you do not hold | 403, `details.beyond` |
+| A Super Admin | 409 |
+| A change that takes a permission away | signs them out everywhere |
+
+Every change is audited as `staff.permissions_changed`, with before, after, gained and lost.
+
+**Console.**
+
+- On the person's page, "Change for <name>" turns the access table into checkboxes. Unticking a role permission takes it from them; ticking another adds it. Rows show "Added for …" or "Taken from …".
+- Permissions the viewer does not hold cannot be ticked. "Back to the role only" clears every exception.
+- Saving a loss asks first, because it signs them out.
+- The staff list shows how many changes each person has.
+
+**Tests.**
+
+- `tests/integration/staff-permissions.test.js` (11).
+- Four cases in the frontend `access-control-40-4` test.
+- Backend 2010 tests and frontend 606 tests pass.
+
+**Deploying.** Run `prisma migrate deploy` (one more migration).
+
+## 40.8 — what was built
+
+**Why.** The owner asked for one place to manage people: add a person in a single form, give them a role (or type a new one), hand over an ID and password, then set exactly what they may do from the same list. The same was asked for the customer dashboard.
+
+**Migration** `20261208200000_phase40_people_and_member_permissions`:
+
+- `admin_staff.phone`, `tenant_users.phone`.
+- `tenant_users.must_change_password`.
+- `tenant_user_permissions`: the workspace twin of 40.7's table (ALLOW / DENY per member).
+
+**Console: Add staff** (`POST /v1/admin/console/staff`):
+
+- New fields: `phone` and `newRoleName`.
+- A role typed by name is created empty and given to them. This needs `roles:manage`. If the person then cannot be added, the role is removed again.
+- With a password set-up and no Login ID, one is made from the name (`ravi.shah`, then `ravi.shah2`).
+- The adder may type the temporary password or have one generated.
+- After creating, "Set their permissions" opens the person's page ready to edit.
+- Each row of the staff list has **Permissions** (`/admin/staff/:id?edit=permissions`) and shows the phone.
+
+**Workspace: Add member** (`POST /v1/tenant/team`):
+
+- The same fields, plus `setup`: `password` (ready now, temporary password shown once, `Cache-Control: no-store`) or `invite` (email, as before).
+- A member with a temporary password can open only `/auth/me` and the change-password form. Every other workspace request answers 403 `PASSWORD_CHANGE_REQUIRED`, and the dashboard sends them to `/app/change-password`. Viewing as them is not blocked.
+- `PUT /v1/tenant/team/:id/permissions` (`team:manage`): one member's exceptions, with the 40.6 rules.
+
+| Rule | Answer |
+|---|---|
+| Your own account | 403 |
+| Someone who can do more than you | 403 |
+| Adding a permission you do not hold | 403 |
+| An Owner | 409 |
+| Unknown permission, or the same one in both lists | 422 |
+| A change that takes a permission away | signs them out |
+
+Every change is audited as `tenant.member_permissions_changed`.
+
+- The team list shows the phone and how many changes each member has. Each row has **Permissions**.
+- The member page edits exceptions with the same shared component as the console (`PermissionExceptions`).
+
+**Tests.**
+
+- `tests/integration/people-setup.test.js` (13).
+- Login IDs made from the name (`staff-credentials`).
+- Frontend: staff form (2 new cases) and team form and member page (5 new cases).
+- Backend 2023 tests and frontend 613 tests pass.
+
+**Deploying.** Run `prisma migrate deploy` (one more migration).
+
+## 40.9 — what was built
+
+**Why.** The owner asked that every step, small or large, tell the right person: a new lead, a role changed, an account created, and so on.
+
+**To the one person something happened to.** `src/services/people-notification.service.js` sends an email and a bell line to that person. It never throws into the action that called it. No email ever carries a password.
+
+| Step | Template |
+|---|---|
+| Staff created with a Login ID | `staff.account_created` |
+| Workspace member created with a password | `member.account_created` |
+| Role changed, own permissions changed, or a held role edited (either side) | `account.access_changed` (gained and lost, in words) |
+| Staff disabled / member removed | `account.disabled` |
+| Staff enabled | `account.enabled` |
+| Staff password reset by an admin | `account.password_reset_by_admin` |
+| Two-step sign-in reset | `account.two_factor_reset` |
+| Login ID changed | `account.login_id_changed` |
+| Own password changed (either side) | `account.password_changed` |
+| Sign-in locked (either side) | `account.locked` |
+| Lead given to somebody else | `lead.assigned` |
+| Ticket given to somebody else | `support.ticket_assigned` |
+
+**Business events by permission.** The bell and emails for events now go only to people whose permissions open the linked page. For example:
+
+- `lead.submitted` goes to `leads:read`.
+- Payments go to `invoices:read`, or `billing:read` in a workspace.
+- Tickets go to `tickets:read`.
+
+See `audiencePermission` in `notification.service.js`.
+
+**Fixes.**
+
+- The new-lead email went twice to Sales, once from the event and once from the lead notifier. It is now sent once, to the owner or to whoever holds `leads:update`, from any role.
+- The public enquirer now gets `lead.acknowledged`.
+
+**Look.**
+
+- Emails have a logo header, a brand-coloured top edge and a footer line.
+- The console sidebar has a clearer active item and quieter icons.
+
+**Tests.**
+
+- `tests/integration/people-emails.test.js` (9).
+- Backend 2032 tests and frontend 613 tests pass.
+
+**Note for local testing.** `backend/.env` has a real Brevo key, so these emails are really sent from a local machine too.

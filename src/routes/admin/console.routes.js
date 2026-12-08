@@ -11,6 +11,7 @@ import {
   resetStaffPasswordSchema,
   roleIdParam,
   staffIdParam,
+  staffPermissionsSchema,
   staffSessionParams,
   updateRoleSchema,
   updateStaffSchema,
@@ -33,6 +34,7 @@ import {
   resetStaffPassword,
   resetStaffTwoFactor,
   revokeStaffSessions,
+  setStaffPermissions,
   unlockStaff,
   updateStaff,
 } from '../../services/staff.service.js';
@@ -43,6 +45,7 @@ import {
  *   GET   /v1/admin/console/staff                     staff and their roles
  *   POST  /v1/admin/console/staff                     invite a member of staff
  *   PATCH /v1/admin/console/staff/:id                 change a role; disable or re-enable
+ *   PUT   /v1/admin/console/staff/:id/permissions     permissions added for, or taken from, one person (40.7)
  *   POST  /v1/admin/console/staff/:id/resend-invite   a fresh invitation link
  *   GET   /v1/admin/console/staff/:id                 one person, their roles and effective access (40.4)
  *   POST  /v1/admin/console/staff/:id/reset-password  a new temporary password, shown once (40.3)
@@ -102,6 +105,15 @@ router.patch(
   validate({ params: staffIdParam, body: updateStaffSchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: await updateStaff(req.params.id, req.body) });
+  }),
+);
+
+router.put(
+  '/staff/:id/permissions',
+  can('staff:update'),
+  validate({ params: staffIdParam, body: staffPermissionsSchema }),
+  asyncHandler(async (req, res) => {
+    res.json({ data: await setStaffPermissions(req.params.id, req.body) });
   }),
 );
 

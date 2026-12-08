@@ -31,6 +31,14 @@ import { button } from '../lib/email-template.js';
 const h1 = (text) => `<h1 style="margin:0 0 16px;font-size:20px;font-weight:600">${text}</h1>`;
 const p = (text) => `<p style="margin:0 0 16px">${text}</p>`;
 const muted = (text) => `<p style="margin:16px 0 0;font-size:13px;color:#6b7280">${text}</p>`;
+/** A small two-column box of facts (Phase 40.9): label on the left, value on the right. */
+const detailRows = (rows) =>
+  `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 16px;background:#f6f7f9;border-radius:8px">${rows
+    .map(
+      ([label, value]) =>
+        `<tr><td style="padding:8px 14px;font-size:13px;color:#6b7280;width:110px">${label}</td><td style="padding:8px 14px;font-size:14px">${value}</td></tr>`,
+    )
+    .join('')}</table>`;
 
 export const EMAIL_TEMPLATES = {
   // ---------------------------------------------------------------- accounts
@@ -442,6 +450,206 @@ export const EMAIL_TEMPLATES = {
       `<blockquote style="margin:0 0 16px;padding:12px 16px;border-left:3px solid #d8dbe2;color:#4b5563">{{message}}</blockquote>`,
       button('{{ticketUrl}}', 'View the ticket'),
       muted('Ticket {{ticketNumber}} · {{ticketStatus}}'),
+    ].join('\n'),
+  },
+
+  // ------------------------------------------- people and access (Phase 40.9)
+  // Sent to the one person something happened to. All transactional: these
+  // are about their own account and their own access, never optional.
+
+  'staff.account_created': {
+    name: 'Staff account created',
+    category: 'transactional',
+    subject: 'Your admin console account is ready',
+    description: 'Sent when a member of staff is created with a Login ID and a temporary password. Never contains the password.',
+    body: [
+      h1('Your account is ready'),
+      p('Hi {{firstName}},'),
+      p('{{createdBy}} has given you access to the admin console as <strong>{{roleNames}}</strong>.'),
+      detailRows([
+        ['Sign in at', '{{signInUrl}}'],
+        ['Login ID', '<span style="font-family:monospace">{{loginId}}</span>'],
+      ]),
+      p('{{createdBy}} will hand you a temporary password. You choose your own the first time you sign in.'),
+      button('{{signInUrl}}', 'Sign in'),
+      muted('We never send passwords by email. If you were not expecting this, tell your administrator.'),
+    ].join('\n'),
+  },
+
+  'member.account_created': {
+    name: 'Workspace member account created',
+    category: 'transactional',
+    subject: 'You have been added to {{tenantName}}',
+    description: 'Sent when an Owner adds somebody with a temporary password. Never contains the password.',
+    body: [
+      h1('Welcome to {{tenantName}}'),
+      p('Hi {{firstName}},'),
+      p('{{createdBy}} has added you to <strong>{{tenantName}}</strong> as <strong>{{roleName}}</strong>.'),
+      detailRows([
+        ['Sign in at', '{{signInUrl}}'],
+        ['Email', '{{email}}'],
+      ]),
+      p('{{createdBy}} will hand you a temporary password. You choose your own the first time you sign in.'),
+      button('{{signInUrl}}', 'Sign in'),
+      muted('We never send passwords by email. If you were not expecting this, you can ignore it.'),
+    ].join('\n'),
+  },
+
+  'account.access_changed': {
+    name: 'Your access changed',
+    category: 'transactional',
+    subject: 'Your access to {{placeName}} has changed',
+    description: 'Sent when somebody changes a person\'s role or their own permissions, on either side.',
+    body: [
+      h1('Your access has changed'),
+      p('Hi {{firstName}},'),
+      p('{{changedBy}} changed what you can do in {{placeName}}. Your role is now <strong>{{roleNames}}</strong>.'),
+      `{{#if gained.length}}<p style="margin:0 0 6px;font-weight:600;color:#047857">You can now</p>
+<ul style="margin:0 0 16px;padding-left:20px">{{#each gained}}<li>{{this}}</li>{{/each}}</ul>{{/if}}
+{{#if lost.length}}<p style="margin:0 0 6px;font-weight:600;color:#b91c1c">You can no longer</p>
+<ul style="margin:0 0 16px;padding-left:20px">{{#each lost}}<li>{{this}}</li>{{/each}}</ul>{{/if}}`,
+      `{{#if signedOut}}${p('For safety you were signed out everywhere. Sign in again to carry on.')}{{/if}}`,
+      button('{{signInUrl}}', 'Open {{placeName}}'),
+      muted('If this looks wrong, ask {{changedBy}} or another administrator.'),
+    ].join('\n'),
+  },
+
+  'account.disabled': {
+    name: 'Account disabled',
+    category: 'transactional',
+    subject: 'Your access to {{placeName}} has been turned off',
+    description: 'Sent when a member of staff is disabled, or a member is removed from a workspace.',
+    body: [
+      h1('Your access has been turned off'),
+      p('Hi {{firstName}},'),
+      p('{{changedBy}} turned off your access to <strong>{{placeName}}</strong>. You have been signed out.'),
+      muted('If you think this is a mistake, contact {{changedBy}} or your administrator.'),
+    ].join('\n'),
+  },
+
+  'account.enabled': {
+    name: 'Account re-enabled',
+    category: 'transactional',
+    subject: 'Your access to {{placeName}} is back',
+    description: 'Sent when a disabled member of staff is enabled again.',
+    body: [
+      h1('Welcome back'),
+      p('Hi {{firstName}},'),
+      p('{{changedBy}} turned your access to <strong>{{placeName}}</strong> back on.'),
+      button('{{signInUrl}}', 'Sign in'),
+    ].join('\n'),
+  },
+
+  'account.password_reset_by_admin': {
+    name: 'Password reset by an administrator',
+    category: 'transactional',
+    subject: 'Your password was reset',
+    description: 'Security notice when an administrator issues a new temporary password. Never contains it.',
+    body: [
+      h1('Your password was reset'),
+      p('Hi {{firstName}},'),
+      p(
+        '{{changedBy}} reset your password and signed you out everywhere. They will give you a ' +
+          'temporary password; you choose your own when you next sign in.',
+      ),
+      button('{{signInUrl}}', 'Sign in'),
+      muted('If you did not ask for this, tell another administrator straight away.'),
+    ].join('\n'),
+  },
+
+  'account.two_factor_reset': {
+    name: 'Two-step sign-in turned off',
+    category: 'transactional',
+    subject: 'Two-step sign-in was turned off on your account',
+    description: 'Security notice when an administrator removes somebody\'s authenticator app.',
+    body: [
+      h1('Two-step sign-in is off'),
+      p('Hi {{firstName}},'),
+      p(
+        '{{changedBy}} turned off two-step sign-in on your account, usually because a phone was ' +
+          'lost. Set it up again from your account page.',
+      ),
+      button('{{signInUrl}}', 'Set it up again'),
+      muted('If you did not ask for this, tell another administrator straight away.'),
+    ].join('\n'),
+  },
+
+  'account.login_id_changed': {
+    name: 'Login ID changed',
+    category: 'transactional',
+    subject: 'Your Login ID has changed',
+    description: 'Sent when an administrator changes or removes somebody\'s Login ID.',
+    body: [
+      h1('Your Login ID has changed'),
+      p('Hi {{firstName}},'),
+      `{{#if loginId}}${p('{{changedBy}} changed your Login ID to <strong style="font-family:monospace">{{loginId}}</strong>. Your password is unchanged.')}{{else}}${p('{{changedBy}} removed your Login ID. Sign in with your email address; your password is unchanged.')}{{/if}}`,
+      button('{{signInUrl}}', 'Sign in'),
+    ].join('\n'),
+  },
+
+  'account.password_changed': {
+    name: 'Password changed',
+    category: 'transactional',
+    subject: 'Your password was changed',
+    description: 'Security notice after somebody changes their own password, on either side.',
+    body: [
+      h1('Your password was changed'),
+      p('Hi {{firstName}},'),
+      p('The password for your account was changed on {{date changedAt}}. Every other device was signed out.'),
+      muted(
+        'If this was you, there is nothing to do. If it was not, reset your password now and tell ' +
+          'your administrator: {{resetUrl}}',
+      ),
+    ].join('\n'),
+  },
+
+  'account.locked': {
+    name: 'Account locked after failed sign-ins',
+    category: 'transactional',
+    subject: 'Your account was locked',
+    description: 'Security notice when repeated wrong passwords lock an account for a while.',
+    body: [
+      h1('Your account is locked for now'),
+      p('Hi {{firstName}},'),
+      p(
+        'Somebody typed a wrong password for your account {{attempts}} times, so sign-in is locked ' +
+          'for {{minutes}} minutes.',
+      ),
+      p('If it was you, wait and try again, or reset your password.'),
+      button('{{resetUrl}}', 'Reset my password'),
+      muted('If it was not you, your password still kept them out. Consider changing it.'),
+    ].join('\n'),
+  },
+
+  'lead.assigned': {
+    name: 'Lead assigned to you',
+    category: 'transactional',
+    subject: 'Lead assigned to you: {{companyName}}',
+    description: 'Sent to the member of staff a lead is given to.',
+    body: [
+      h1('A lead is yours'),
+      p('Hi {{firstName}},'),
+      p('{{assignedBy}} gave you <strong>{{companyName}}</strong>.'),
+      detailRows([
+        ['Contact', '{{contactName}}'],
+        ['Email', '{{email}}'],
+        ['Stage', '{{stage}}'],
+      ]),
+      button('{{leadUrl}}', 'Open the lead'),
+    ].join('\n'),
+  },
+
+  'support.ticket_assigned': {
+    name: 'Ticket assigned to you',
+    category: 'transactional',
+    subject: '[{{priority}}] {{ticketNumber}} is yours: {{ticketSubject}}',
+    description: 'Sent to the member of staff a support ticket is given to.',
+    body: [
+      h1('A ticket is yours'),
+      p('Hi {{firstName}},'),
+      p('{{assignedBy}} gave you {{ticketNumber}} from <strong>{{tenantName}}</strong> at {{priority}} priority.'),
+      p('<strong>{{ticketSubject}}</strong>'),
+      button('{{ticketUrl}}', 'Open the ticket'),
     ].join('\n'),
   },
 };

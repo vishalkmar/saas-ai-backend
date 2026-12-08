@@ -9,9 +9,11 @@ import {
 import { ConflictError, InvalidStateError, NotFoundError, ValidationError } from '../lib/errors.js';
 import { createLogger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
+import { getContext } from '../lib/request-context.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
 import { recordAudit } from './audit.service.js';
 import { emitEvent } from './notification.service.js';
+import { actorName, notifyStaff } from './people-notification.service.js';
 import { hasFeature } from './plan.service.js';
 
 const log = createLogger('support');
@@ -447,7 +449,27 @@ export async function updateTicket({ ticketId, patch }) {
     after: patch,
   });
 
-  return getTicketForStaff(ticket.id);
+  const fresh = await getTicketForStaff(ticket.id);
+  // Phase 40.9: whoever it was given to hears about it, unless they took it themselves.
+  const actorId = getContext()?.actorId;
+  if (reassigning && patch.assignedToId && patch.assignedToId !== actorId) {
+    await notifyStaff(patch.assignedToId, {
+      templateKey: 'support.ticket_assigned',
+      data: {
+        assignedBy: await actorName(),
+        ticketNumber: fresh.number,
+        ticketSubject: fresh.subject,
+        priority: fresh.priority,
+        tenantName: fresh.tenant?.name ?? '',
+        ticketUrl: `${env.APP_PUBLIC_URL}/admin/tickets/${ticket.id}`,
+      },
+      title: `Ticket ${fresh.number} is yours`,
+      body: fresh.subject,
+      link: `/admin/tickets/${ticket.id}`,
+      level: fresh.priority === 'URGENT' ? 'WARNING' : 'INFO',
+    });
+  }
+  return fresh;
 }
 
 /** Staff a ticket can be given to. */

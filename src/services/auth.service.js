@@ -1,4 +1,5 @@
 import { permissionListOf } from './admin-access.service.js';
+import { notifyMember, notifyStaff, RESET_URL } from './people-notification.service.js';
 import { memberFacts } from './tenant-access.service.js';
 import { env } from '../config/env.js';
 import * as counters from '../lib/counter-store.js';
@@ -69,6 +70,10 @@ async function assertNotLockedOut(realm, email) {
 /** @param {'ADMIN_STAFF'|'TENANT_USER'} realm @param {string} email */
 async function noteFailedAttempt(realm, email) {
   const count = await counters.increment(attemptKey(realm, email), LOCKOUT_WINDOW_MS());
+  // Phase 40.9: the moment a workspace sign-in locks, its owner hears about it
+  // (staff are told by noteFailedStaffAttempt). Once per lock, never for an
+  // address nobody uses.
+  if (count === env.LOGIN_MAX_ATTEMPTS && realm === REALM.TENANT) await tellMemberLocked(email);
   if (count >= env.LOGIN_MAX_ATTEMPTS) {
     log.warn({ realm, email }, 'Account locked after repeated failed sign-in attempts');
     await recordAudit({
@@ -245,6 +250,19 @@ async function completeAdminSignIn(staff, { ip, userAgent, secondFactor = null }
   };
 }
 
+async function tellMemberLocked(email) {
+  const member = await runAsSystem('find the locked member', () =>
+    prisma.tenantUser.findFirst({ where: { email, deletedAt: null, status: 'ACTIVE' }, select: { id: true } }),
+  );
+  if (!member) return;
+  await notifyMember(member.id, {
+    templateKey: 'account.locked',
+    idempotencyKey: `locked:member:${member.id}:${Math.floor(Date.now() / LOCKOUT_WINDOW_MS())}`,
+    data: { attempts: env.LOGIN_MAX_ATTEMPTS, minutes: env.LOGIN_LOCKOUT_MIN, resetUrl: RESET_URL('TENANT') },
+    inApp: false,
+  });
+}
+
 /** One more wrong password against a real account; locks it at the limit. */
 async function noteFailedStaffAttempt(staff) {
   const count = staff.failedLoginCount + 1;
@@ -259,6 +277,12 @@ async function noteFailedStaffAttempt(staff) {
   );
   if (locks) {
     log.warn({ staffId: staff.id }, 'Staff account locked after repeated failed sign-in attempts');
+    await notifyStaff(staff.id, {
+      templateKey: 'account.locked',
+      idempotencyKey: `locked:staff:${staff.id}:${Date.now()}`,
+      data: { attempts: count, minutes: env.LOGIN_LOCKOUT_MIN, resetUrl: RESET_URL('ADMIN') },
+      inApp: false,
+    });
     await recordAudit({
       action: 'staff.locked',
       entityType: 'AdminStaff',
@@ -322,7 +346,7 @@ export async function changeOwnPassword({ realm, userId, sessionId, currentPassw
             lockedUntil: null,
           },
         })
-      : prisma.tenantUser.update({ where: { id: userId }, data: { passwordHash } }),
+      : prisma.tenantUser.update({ where: { id: userId }, data: { passwordHash, mustChangePassword: false } }),
   );
 
   const revoked = await revokeAllSessions(realm, userId, sessionId);
@@ -332,6 +356,15 @@ export async function changeOwnPassword({ realm, userId, sessionId, currentPassw
     entityId: userId,
     after: { wasTemporary: Boolean(subject.mustChangePassword), revokedSessions: revoked },
   });
+
+  // Phase 40.9: a security notice, in case it was not them.
+  const notice = {
+    templateKey: 'account.password_changed',
+    data: { changedAt: new Date().toISOString(), resetUrl: RESET_URL(isAdmin ? 'ADMIN' : 'TENANT') },
+    inApp: false,
+  };
+  if (isAdmin) await notifyStaff(userId, notice);
+  else await notifyMember(userId, notice);
 
   return {
     revokedSessions: revoked,

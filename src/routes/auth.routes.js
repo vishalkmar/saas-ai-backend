@@ -364,12 +364,18 @@ router.get(
       // What the console may show (Phase 40.1). Fresh, not from the token.
       ...(req.auth.realm === 'ADMIN_STAFF' ? await adminFacts(req) : {}),
       // A workspace member's permissions (Phase 40.5), fresh as well.
-      ...(req.auth.realm === 'TENANT_USER'
-        ? { permissions: [...(await tenantAccessOf(req)).permissions].sort() }
-        : {}),
+      ...(req.auth.realm === 'TENANT_USER' ? await memberMeFacts(req) : {}),
     });
   }),
 );
+
+async function memberMeFacts(req) {
+  const access = await tenantAccessOf(req, { allowPasswordChange: true });
+  return {
+    permissions: [...access.permissions].sort(),
+    mustChangePassword: Boolean(access.mustChangePassword) && !req.auth.impersonator,
+  };
+}
 
 async function adminFacts(req) {
   const access = await adminAccessOf(req, { allowPasswordChange: true });

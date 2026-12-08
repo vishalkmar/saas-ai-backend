@@ -3,7 +3,9 @@ import { createLogger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
 import { publish } from '../lib/notification-stream.js';
+import { HELD_ROLES_SELECT, permissionsOf } from './admin-access.service.js';
 import { sendTemplatedEmail } from './email.service.js';
+import { MEMBER_ACCESS_SELECT, permissionsOfMember } from './tenant-access.service.js';
 import { queueWebhookDeliveries } from './webhook.service.js';
 
 const log = createLogger('notification');
@@ -225,7 +227,9 @@ async function fanOutEmail(event, definition, payload, tenantId) {
  * email about them.
  */
 const EVENT_EMAIL_TEMPLATE = {
-  'lead.submitted': 'lead.new_internal',
+  // `lead.submitted` is emailed by lead-notification.service.js, which picks
+  // the owner or the people who work leads; mapping it here as well sent the
+  // Sales team two copies of every new lead (fixed in Phase 40.9).
   'support.ticket_raised': 'support.ticket_raised_internal',
   'support.ticket_updated': 'support.ticket_update',
   'usage.quota_warning': 'usage.quota_warning',
@@ -261,16 +265,65 @@ async function fanOutWebhook(event, definition, payload, tenantId) {
  * through" without asking someone. Preferences let individuals opt out, which
  * is the same outcome by consent rather than by decree.
  */
+/**
+ * Phase 40.9: who is told about an event is who may see what it is about. A
+ * new lead goes to people who can open leads, a failed payment to people who
+ * can open invoices — not to everybody on the staff. The same permission the
+ * page needs, so the link in the notification always opens.
+ */
+const ADMIN_PERMISSION_OF_EVENT = {
+  'lead.submitted': 'leads:read',
+  'contract.sent': 'contracts:read',
+  'contract.signed': 'contracts:read',
+  'tenant.activated': 'customers:read',
+  'tenant.suspended': 'customers:read',
+  'billing.payment_succeeded': 'invoices:read',
+  'billing.payment_failed': 'invoices:read',
+  'billing.invoice_overdue': 'invoices:read',
+  'subscription.plan_changed': 'subscriptions:read',
+  'subscription.expiring': 'subscriptions:read',
+  'subscription.cancelled': 'subscriptions:read',
+  'usage.quota_exceeded': 'usage:read',
+  'usage.margin_low': 'usage:read',
+  'support.ticket_raised': 'tickets:read',
+  'support.ticket_customer_replied': 'tickets:read',
+  'support.sla_breached': 'tickets:read',
+};
+
+const TENANT_PERMISSION_OF_EVENT = {
+  'tenant.activated': 'workspace:read',
+  'tenant.suspended': 'workspace:read',
+  'billing.payment_succeeded': 'billing:read',
+  'billing.payment_failed': 'billing:read',
+  'billing.invoice_overdue': 'billing:read',
+  'subscription.plan_changed': 'billing:read',
+  'subscription.expiring': 'billing:read',
+  'usage.quota_warning': 'workspace:read',
+  'usage.quota_exceeded': 'workspace:read',
+  'support.ticket_updated': 'support:read',
+  'agent.training_completed': 'agents:read',
+  'agent.training_failed': 'agents:read',
+  'report.completed': 'reports:read',
+  'report.failed': 'reports:read',
+  'voice.transfer_requested': 'inbox:read',
+};
+
+/** The permission an event's audience needs on each side; exported for tests. */
+export const audiencePermission = (eventType, side) =>
+  (side === 'ADMIN' ? ADMIN_PERMISSION_OF_EVENT : TENANT_PERMISSION_OF_EVENT)[eventType] ?? null;
+
 async function adminRecipients(eventType, channel = 'IN_APP') {
+  const needed = audiencePermission(eventType, 'ADMIN');
   const staff = await runAsSystem('find staff to notify', () =>
     prisma.adminStaff.findMany({
       where: { status: 'ACTIVE', deletedAt: null },
-      select: { id: true, email: true },
+      select: { id: true, email: true, ...HELD_ROLES_SELECT },
     }),
   );
 
   const allowed = [];
   for (const person of staff) {
+    if (needed && !(await permissionsOf(person)).has(needed)) continue;
     if (await isChannelEnabled({ adminStaffId: person.id }, eventType, channel)) {
       allowed.push(person);
     }
@@ -286,15 +339,17 @@ async function adminRecipients(eventType, channel = 'IN_APP') {
  * learning that training failed on the agent they are building.
  */
 async function tenantRecipients(tenantId, eventType, channel = 'IN_APP') {
+  const needed = audiencePermission(eventType, 'TENANT');
   const users = await runAsSystem('find tenant users to notify', () =>
     prisma.tenantUser.findMany({
       where: { tenantId, status: 'ACTIVE', deletedAt: null },
-      select: { id: true, email: true },
+      select: { ...MEMBER_ACCESS_SELECT, email: true },
     }),
   );
 
   const allowed = [];
   for (const user of users) {
+    if (needed && !permissionsOfMember(user).has(needed)) continue;
     if (await isChannelEnabled({ tenantUserId: user.id }, eventType, channel)) {
       allowed.push(user);
     }

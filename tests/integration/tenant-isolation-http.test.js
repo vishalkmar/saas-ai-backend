@@ -77,6 +77,7 @@ function idFor(path, param) {
 /** A body each route accepts, so the request gets past validation. */
 const BODIES = {
   'PATCH /v1/tenant/team/:id/role': { role: 'DEVELOPER' },
+  'PUT /v1/tenant/team/:id/permissions': { allow: [], deny: ['inbox:read'] },
   'PUT /v1/tenant/agents/:id/prompt/draft': { personaName: 'Hijacked' },
   'POST /v1/tenant/agents/:id/prompt/preview': { question: 'hi', run: false },
   'POST /v1/tenant/voice/calls/:id/consent': { consented: true },
