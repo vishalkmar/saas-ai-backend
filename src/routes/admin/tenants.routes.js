@@ -172,6 +172,7 @@ router.post(
 
 router.post(
   '/:id/impersonate/end',
+  can('customers:impersonate'),
   validate({ body: noBody, params: tenantIdParam }),
   asyncHandler(async (req, res) => {
     res.json(

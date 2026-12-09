@@ -6,6 +6,7 @@ import { prisma } from '../lib/prisma.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
 import { recordAudit } from './audit.service.js';
 import { sendTemplatedEmail } from './email.service.js';
+import { maskEmail } from '../lib/pii.js';
 import { REALM, revokeAllSessions } from './token.service.js';
 
 const log = createLogger('password-reset');
@@ -39,7 +40,7 @@ export async function requestPasswordReset({ email, realm }) {
   if (!subject) {
     // Same shape, same timing profile, no hint. Logged so a spike in resets for
     // unknown addresses is still visible to us.
-    log.info({ realm, email }, 'Password reset requested for an unknown address');
+    log.info({ realm, email: maskEmail(email) }, 'Password reset requested for an unknown address');
     return { sent: true };
   }
 
@@ -141,38 +142,59 @@ export async function confirmPasswordReset({ token, password }) {
   const passwordHash = await hashPassword(password);
   const accepting = subject.status === 'INVITED';
 
-  await runAsSystem('apply password reset', async () => {
-    // The token is burned in the same transaction as the password change, so a
-    // link raced against itself cannot be spent twice.
-    await prisma.$transaction([
-      prisma.passwordResetToken.update({
-        where: { id: record.id },
+  /*
+   * Security phase: the link is spent with a **conditional** update — only if
+   * it is still unused and unexpired — inside the same transaction as the
+   * password change. The old version checked `usedAt` first and wrote it
+   * afterwards, so two submissions of one link racing each other could both
+   * pass the check and both set a password. Now the second finds nothing to
+   * update and the whole transaction is thrown away.
+   */
+  const spent = await runAsSystem('apply password reset', () =>
+    prisma.$transaction(async (tx) => {
+      const claim = await tx.passwordResetToken.updateMany({
+        where: { id: record.id, usedAt: null, expiresAt: { gt: new Date() } },
         data: { usedAt: new Date() },
-      }),
-      isAdmin
-        ? prisma.adminStaff.update({
-            where: { id: subjectId },
-            // A reset link proves the inbox, so the password they chose is
-            // theirs: no forced change, and any lockout ends (Phase 40.3).
-            data: {
-              passwordHash,
-              mustChangePassword: false,
-              passwordChangedAt: new Date(),
-              failedLoginCount: 0,
-              lockedUntil: null,
-              ...(accepting ? { status: 'ACTIVE' } : {}),
-            },
-          })
-        : prisma.tenantUser.update({
-            where: { id: subjectId },
-            data: {
-              passwordHash,
-              mustChangePassword: false,
-              ...(accepting ? { status: 'ACTIVE', acceptedAt: new Date() } : {}),
-            },
-          }),
-    ]);
-  });
+      });
+      if (claim.count !== 1) return false;
+      // Every other outstanding link for this account dies with this one.
+      await tx.passwordResetToken.updateMany({
+        where: {
+          ...(isAdmin ? { adminStaffId: subjectId } : { tenantUserId: subjectId }),
+          usedAt: null,
+        },
+        data: { usedAt: new Date() },
+      });
+      if (isAdmin) {
+        await tx.adminStaff.update({
+          where: { id: subjectId },
+          // A reset link proves the inbox, so the password they chose is
+          // theirs: no forced change, and any lockout ends (Phase 40.3).
+          data: {
+            passwordHash,
+            mustChangePassword: false,
+            passwordChangedAt: new Date(),
+            failedLoginCount: 0,
+            lockedUntil: null,
+            ...(accepting ? { status: 'ACTIVE' } : {}),
+          },
+        });
+      } else {
+        await tx.tenantUser.update({
+          where: { id: subjectId },
+          data: {
+            passwordHash,
+            mustChangePassword: false,
+            ...(accepting ? { status: 'ACTIVE', acceptedAt: new Date() } : {}),
+          },
+        });
+      }
+      return true;
+    }),
+  );
+  if (!spent) {
+    throw new ValidationError(null, 'This reset link is invalid or has expired. Request a new one.');
+  }
 
   const revoked = await revokeAllSessions(record.subjectType, subjectId);
 

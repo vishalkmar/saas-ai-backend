@@ -85,10 +85,10 @@ export class InvalidStateError extends AppError {
 }
 
 export class RateLimitError extends AppError {
-  constructor(retryAfterSeconds) {
+  constructor(retryAfterSeconds, message = 'Too many requests. Please slow down.') {
     super({
       code: 'RATE_LIMITED',
-      message: 'Too many requests. Please slow down.',
+      message,
       status: 429,
       details: { retryAfterSeconds },
     });

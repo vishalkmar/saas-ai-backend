@@ -100,6 +100,13 @@ const login = async (email) => {
   return res.body.accessToken;
 };
 
+/**
+ * Bytes that start like a real MP4/M4A container ('ftyp' at offset 4), so the
+ * upload's type check (security phase) passes; the decoder itself is mocked.
+ */
+const fakeMedia = (size) =>
+  Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from('ftypmp42', 'latin1'), Buffer.alloc(size - 12, 1)]);
+
 const as = (token) => ({
   get: (path) => request(app).get(path).set('Authorization', `Bearer ${token}`),
   post: (path) => request(app).post(path).set('Authorization', `Bearer ${token}`),
@@ -279,7 +286,7 @@ describe('audio through the pipeline', () => {
     const { dataSourceId, outcome } = await ingest(token, {
       filename: 'standup.mp3',
       mimeType: 'audio/mpeg',
-      content: Buffer.alloc(4096, 1),
+      content: fakeMedia(4096),
     });
 
     expect(outcome.outcome).toBe('succeeded');
@@ -305,7 +312,7 @@ describe('audio through the pipeline', () => {
     const { dataSourceId, outcome } = await ingest(token, {
       filename: 'meeting.mp3',
       mimeType: 'audio/mpeg',
-      content: Buffer.alloc(1024, 1),
+      content: fakeMedia(1024),
     });
 
     expect(outcome.outcome).toBe('dead');
@@ -326,7 +333,7 @@ describe('video without ffmpeg', () => {
     const { dataSourceId } = await ingest(token, {
       filename: 'demo.mp4',
       mimeType: 'video/mp4',
-      content: Buffer.alloc(2048, 1),
+      content: fakeMedia(2048),
     });
 
     const source = await runAsSystem('read source', () =>
@@ -348,7 +355,7 @@ describe('the per-plan duration limit', () => {
     const { dataSourceId, outcome } = await ingest(token, {
       filename: 'long-webinar.mp3',
       mimeType: 'audio/mpeg',
-      content: Buffer.alloc(4096, 1),
+      content: fakeMedia(4096),
     });
 
     expect(outcome.outcome).toBe('dead');
@@ -370,7 +377,7 @@ describe('the per-plan duration limit', () => {
     const { outcome } = await ingest(token, {
       filename: 'short.mp3',
       mimeType: 'audio/mpeg',
-      content: Buffer.alloc(4096, 1),
+      content: fakeMedia(4096),
     });
 
     expect(outcome.outcome).toBe('succeeded');
@@ -387,7 +394,7 @@ describe('the per-plan duration limit', () => {
     const { outcome } = await ingest(token, {
       filename: 'unknown-length.mp3',
       mimeType: 'audio/mpeg',
-      content: Buffer.alloc(4096, 1),
+      content: fakeMedia(4096),
     });
 
     expect(outcome.outcome).toBe('succeeded');
@@ -402,7 +409,7 @@ describe('progress', () => {
     const { jobId } = await ingest(token, {
       filename: 'progress.mp3',
       mimeType: 'audio/mpeg',
-      content: Buffer.alloc(4096, 1),
+      content: fakeMedia(4096),
     });
 
     const job = await runAsSystem('read job', () => prisma.ingestionJob.findUnique({ where: { id: jobId } }));
@@ -423,7 +430,7 @@ describe('correcting a transcript', () => {
     const { dataSourceId } = await ingest(token, {
       filename: 'interview.mp3',
       mimeType: 'audio/mpeg',
-      content: Buffer.alloc(4096, 1),
+      content: fakeMedia(4096),
     });
     return { token, dataSourceId };
   };

@@ -95,6 +95,25 @@ const schema = z.object({
   LOGIN_MAX_ATTEMPTS: z.coerce.number().int().positive().default(8),
   LOGIN_LOCKOUT_MIN: z.coerce.number().int().positive().default(15),
 
+  // --- Security phase: token keys, MFA, one-time codes, bot guard -------------
+  /// Optional separate signing keys per realm. Unset, each realm's key is
+  /// derived from JWT_ACCESS_SECRET with HKDF, so the two never share a key
+  /// either way: a staff token can never verify as a workspace token or back.
+  JWT_ADMIN_ACCESS_SECRET: z.string().min(32, 'JWT_ADMIN_ACCESS_SECRET must be at least 32 characters').optional(),
+  JWT_TENANT_ACCESS_SECRET: z.string().min(32, 'JWT_TENANT_ACCESS_SECRET must be at least 32 characters').optional(),
+  /// Staff always need a second step at sign-in: the emailed code by default,
+  /// the authenticator app once they turn it on. Production refuses `false`.
+  ADMIN_MFA_REQUIRED: bool('true'),
+  OTP_TTL_MIN: z.coerce.number().int().min(1).max(30).default(10),
+  OTP_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(10).default(5),
+  /// The shortest gap between two emailed codes for the same thing.
+  OTP_RESEND_SECONDS: z.coerce.number().int().min(10).max(600).default(60),
+  /// Proof-of-work challenge on anonymous browser forms (sign-in, reset,
+  /// contact) once a client looks automated or too busy.
+  BOT_GUARD_ENABLED: bool('true'),
+  /// Leading zero bits the browser must find: 16 ≈ 65k hashes, about a second.
+  BOT_GUARD_DIFFICULTY: z.coerce.number().int().min(8).max(26).default(16),
+
   // --- Phase 7: payments -----------------------------------------------------
   CASHFREE_APP_ID: z.string().optional(),
   CASHFREE_SECRET_KEY: z.string().optional(),
@@ -431,7 +450,45 @@ export function productionProblems(config) {
   if (config.JWT_ACCESS_SECRET && config.JWT_ACCESS_SECRET === config.JWT_REFRESH_SECRET) {
     problems.push('JWT_ACCESS_SECRET and JWT_REFRESH_SECRET must differ.');
   }
+
+  // Security phase: a secret that is long but guessable is not a secret.
+  const secrets = {
+    JWT_ACCESS_SECRET: 32,
+    JWT_REFRESH_SECRET: 32,
+    JWT_ADMIN_ACCESS_SECRET: 32,
+    JWT_TENANT_ACCESS_SECRET: 32,
+    API_KEY_PEPPER: 32,
+    FIELD_ENCRYPTION_KEY: 32,
+  };
+  for (const [name, minLength] of Object.entries(secrets)) {
+    const problem = weakSecret(config[name], minLength);
+    if (problem) problems.push(`${name} ${problem}`);
+  }
+  const keys = ['JWT_ACCESS_SECRET', 'JWT_ADMIN_ACCESS_SECRET', 'JWT_TENANT_ACCESS_SECRET', 'API_KEY_PEPPER']
+    .map((name) => config[name])
+    .filter(Boolean);
+  if (new Set(keys).size !== keys.length) {
+    problems.push('JWT_*_SECRET and API_KEY_PEPPER must all be different values.');
+  }
+  if (config.ADMIN_MFA_REQUIRED === false) {
+    problems.push('ADMIN_MFA_REQUIRED must stay true in production: every staff sign-in needs a second step.');
+  }
   return problems;
+}
+
+const PLACEHOLDER = /change.?me|replace|example|placeholder|secret123|password|your[-_]|xxxx|test[-_]/i;
+
+/**
+ * Why a secret is weak, or null. Unset optional secrets are not judged here.
+ * Low variety catches `aaaa…` and a repeated word; the placeholder list
+ * catches the value copied from `.env.example` and never changed.
+ */
+export function weakSecret(value, minLength) {
+  if (!value) return null;
+  if (value.length < minLength) return `must be at least ${minLength} characters.`;
+  if (new Set(value).size < 12) return 'has too little variety to be random; generate one (openssl rand -base64 48).';
+  if (PLACEHOLDER.test(value)) return 'looks like a placeholder; generate a real random value.';
+  return null;
 }
 
 const productionIssues = productionProblems(parsed.data);

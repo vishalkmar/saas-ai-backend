@@ -16,7 +16,9 @@ import {
   updateRoleSchema,
   updateStaffSchema,
 } from '../../schemas/admin-console.schemas.js';
+import { siteLogoSchema, updateSiteSchema } from '../../schemas/site.schemas.js';
 import { adminCatalogue } from '../../services/admin-access.service.js';
+import { getSiteConfig, removeSiteLogo, setSiteLogo, updateSiteConfig } from '../../services/site.service.js';
 import {
   createAdminRole,
   deleteAdminRole,
@@ -38,6 +40,11 @@ import {
   unlockStaff,
   updateStaff,
 } from '../../services/staff.service.js';
+import { ForbiddenError } from '../../lib/errors.js';
+import { staffTwoFactorResetSchema } from '../../schemas/auth.schemas.js';
+import { OTP_PURPOSE } from '../../services/one-time-code.service.js';
+import { REALM } from '../../services/token.service.js';
+import { assertStepUp } from '../../services/two-factor.service.js';
 
 /**
  * The admin console's own administration (Phase 36). Super Admin only.
@@ -136,11 +143,19 @@ router.post(
   }),
 );
 
+/*
+ * Security phase: turning somebody else's two-step sign-in off needs a code
+ * emailed to the *acting* admin's own address (POST /v1/auth/2fa/email-code,
+ * purpose `staff.mfa_reset`). A hijacked console session alone cannot strip a
+ * colleague's protection.
+ */
 router.post(
   '/staff/:id/2fa/reset',
   can('staff:reset_password'),
-  validate({ params: staffIdParam, body: noBody }),
+  validate({ params: staffIdParam, body: staffTwoFactorResetSchema }),
   asyncHandler(async (req, res) => {
+    if (req.auth.impersonator) throw new ForbiddenError('Not while viewing as someone else.');
+    await assertStepUp(REALM.ADMIN, req.auth.userId, OTP_PURPOSE.STAFF_MFA_RESET, req.body.emailCode, req.auth.sessionId);
     res.json({ data: await resetStaffTwoFactor(req.params.id) });
   }),
 );
@@ -178,6 +193,42 @@ router.delete(
   validate({ params: staffSessionParams }),
   asyncHandler(async (req, res) => {
     res.json({ data: await revokeStaffSessions(req.params.id, req.params.sessionId) });
+  }),
+);
+
+// --- the public website (Phase 41) ------------------------------------------
+
+router.get(
+  '/site',
+  can('site:manage'),
+  asyncHandler(async (req, res) => {
+    res.json({ data: await getSiteConfig() });
+  }),
+);
+
+router.patch(
+  '/site',
+  can('site:manage'),
+  validate({ body: updateSiteSchema }),
+  asyncHandler(async (req, res) => {
+    res.json({ data: await updateSiteConfig(req.body) });
+  }),
+);
+
+router.put(
+  '/site/logo',
+  can('site:manage'),
+  validate({ body: siteLogoSchema }),
+  asyncHandler(async (req, res) => {
+    res.json({ data: await setSiteLogo(req.body.dataUrl) });
+  }),
+);
+
+router.delete(
+  '/site/logo',
+  can('site:manage'),
+  asyncHandler(async (req, res) => {
+    res.json({ data: await removeSiteLogo() });
   }),
 );
 

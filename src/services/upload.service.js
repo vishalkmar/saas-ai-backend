@@ -17,6 +17,7 @@ import {
 } from '../lib/errors.js';
 import { createLogger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
+import { contentMatchesType } from '../lib/file-signature.js';
 import { storage } from '../lib/storage.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
 import { queueIngestion } from './ingestion.service.js';
@@ -363,6 +364,14 @@ export async function receiveDirectUpload(tenantId, dataSourceId, buffer) {
     throw new ValidationError(
       { maxMb: ceilingMb },
       `That file is ${formatMb(buffer.length)}MB. ${entry?.label ?? 'These'} files can be up to ${ceilingMb}MB.`,
+    );
+  }
+
+  // Security phase: the bytes must be what the name claims (magic numbers).
+  if (!contentMatchesType(dataSource.type, buffer)) {
+    throw new ValidationError(
+      { type: dataSource.type },
+      `That file's contents do not match its type (${entry?.label ?? dataSource.type}). Upload the original file.`,
     );
   }
 

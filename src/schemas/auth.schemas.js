@@ -122,8 +122,25 @@ export const secondFactorLoginSchema = z
   .object({ challenge: z.string().min(20).max(2000), code: secondFactorCode })
   .strict();
 
-export const twoFactorPasswordSchema = z.object({ password: z.string().min(1).max(200) }).strict();
-export const twoFactorCodeSchema = z.object({ code: secondFactorCode }).strict();
-export const twoFactorDisableSchema = z
-  .object({ password: z.string().min(1).max(200), code: secondFactorCode })
+/** A 6-digit code emailed to the account's own address (security phase). */
+const emailCode = z
+  .string()
+  .trim()
+  .regex(/^\d{6}$/, 'Enter the 6-digit code we emailed you');
+
+export const twoFactorPasswordSchema = z
+  .object({ password: z.string().min(1).max(200), emailCode })
   .strict();
+export const twoFactorCodeSchema = z.object({ code: secondFactorCode }).strict();
+export const twoFactorRecoverySchema = z.object({ code: secondFactorCode, emailCode }).strict();
+export const twoFactorDisableSchema = z
+  .object({ password: z.string().min(1).max(200), code: secondFactorCode, emailCode })
+  .strict();
+export const twoFactorEmailMethodSchema = z
+  .object({ enabled: z.boolean(), password: z.string().min(1).max(200), emailCode })
+  .strict();
+export const stepUpCodeSchema = z
+  .object({ purpose: z.enum(['mfa.enable', 'mfa.disable', 'mfa.recovery', 'staff.mfa_reset']) })
+  .strict();
+export const challengeResendSchema = z.object({ challenge: z.string().min(20).max(2000) }).strict();
+export const staffTwoFactorResetSchema = z.object({ emailCode }).strict();

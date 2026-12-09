@@ -160,7 +160,9 @@ export const authLimiter = rateLimit(
       // bucket, so colleagues behind one office IP do not share 20 tries.
       if (req.auth?.kind === 'user') return `user:${req.auth.userId}`;
       // The second sign-in step carries a challenge, earned with a password.
-      if (typeof req.body?.challenge === 'string') {
+      // Only on those routes (security phase): anywhere else a made-up
+      // `challenge` field would buy a fresh bucket per request.
+      if (/\/2fa(\/resend)?$/.test(req.path) && typeof req.body?.challenge === 'string') {
         const digest = createHash('sha256').update(req.body.challenge).digest('hex').slice(0, 32);
         return `${ipKeyGenerator(req.ip ?? '')}:challenge:${digest}`;
       }
@@ -170,6 +172,15 @@ export const authLimiter = rateLimit(
       return `${ipKeyGenerator(req.ip ?? '')}:${who}`;
     },
   }),
+);
+
+/**
+ * Security phase: a ceiling per address across *all* names, on top of
+ * `authLimiter`. Keyed by IP + name alone, one client could try one password
+ * against thousands of accounts (password spraying), 20 each.
+ */
+export const authIpLimiter = rateLimit(
+  baseOptions({ windowMs: 15 * 60_000, limit: 60, prefix: 'rl:authip:', keyGenerator: (req) => `ip:${ipKeyGenerator(req.ip ?? '')}` }),
 );
 
 /** Password reset is more expensive than a login — it sends mail. */

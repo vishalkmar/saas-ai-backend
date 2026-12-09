@@ -1,15 +1,23 @@
 import { permissionListOf } from './admin-access.service.js';
 import { notifyMember, notifyStaff, RESET_URL } from './people-notification.service.js';
 import { memberFacts } from './tenant-access.service.js';
+import { maskEmail } from '../lib/pii.js';
 import { env } from '../config/env.js';
 import * as counters from '../lib/counter-store.js';
-import { hashPassword, verifyPassword } from '../lib/crypto.js';
+import { hashPassword, randomToken, verifyPassword } from '../lib/crypto.js';
 import { ForbiddenError, NotFoundError, UnauthorizedError, ValidationError } from '../lib/errors.js';
 import { createLogger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
 import { recordAudit } from './audit.service.js';
-import { issueChallenge, readChallenge, spendSecondFactor } from './two-factor.service.js';
+import {
+  countChallengeAttempt,
+  issueChallenge,
+  readChallenge,
+  secondFactorMethod,
+  spendChallenge,
+  verifyChallengeCode,
+} from './two-factor.service.js';
 import {
   REALM,
   issueRefreshToken,
@@ -57,6 +65,25 @@ function invalidCredentials() {
   return new UnauthorizedError('Email or password is incorrect.');
 }
 
+/*
+ * Security phase: the same work whether or not the account exists.
+ *
+ * `verifyPassword('', …)` returns at once, while a real check costs an argon2
+ * run (~50–100 ms). That difference alone told an attacker which addresses
+ * have accounts, however carefully the error messages matched. An unknown
+ * name is now checked against a throwaway hash of the same cost.
+ */
+let dummyHash = null;
+function dummyPasswordHash() {
+  dummyHash ??= hashPassword(randomToken(24));
+  return dummyHash;
+}
+async function checkPassword(storedHash, password) {
+  return verifyPassword(storedHash || (await dummyPasswordHash()), password).then((result) =>
+    storedHash ? result : { valid: false, needsRehash: false },
+  );
+}
+
 /**
  * @param {'ADMIN_STAFF'|'TENANT_USER'} realm
  * @param {string} email
@@ -75,7 +102,7 @@ async function noteFailedAttempt(realm, email) {
   // address nobody uses.
   if (count === env.LOGIN_MAX_ATTEMPTS && realm === REALM.TENANT) await tellMemberLocked(email);
   if (count >= env.LOGIN_MAX_ATTEMPTS) {
-    log.warn({ realm, email }, 'Account locked after repeated failed sign-in attempts');
+    log.warn({ realm, email: maskEmail(email) }, 'Account locked after repeated failed sign-in attempts');
     await recordAudit({
       action: 'auth.login.locked_out',
       entityType: realm === REALM.ADMIN ? 'AdminStaff' : 'TenantUser',
@@ -141,7 +168,7 @@ export async function loginAdmin({ login, email, password, ip, userAgent }) {
     throw lockedOut((staff.lockedUntil.getTime() - Date.now()) / 1000);
   }
 
-  const result = await verifyPassword(staff?.passwordHash ?? '', password);
+  const result = await checkPassword(staff?.passwordHash, password);
 
   if (!staff || !result.valid || staff.deletedAt) {
     await noteFailedAttempt(REALM.ADMIN, name);
@@ -170,10 +197,11 @@ export async function loginAdmin({ login, email, password, ip, userAgent }) {
   await counters.reset(attemptKey(REALM.ADMIN, name));
   await upgradeHashIfNeeded(REALM.ADMIN, staff.id, password, result.needsRehash);
 
-  // Phase 40.4: with two-step sign-in on, the password earns a challenge, not
-  // a session. The account's failed-attempt count stays until the code is in.
-  if (staff.totpEnabledAt) {
-    return { requiresTwoFactor: true, challenge: issueChallenge(staff.id) };
+  // Phase 40.4 / security phase: the password earns a challenge, not a
+  // session. Staff always have a second step — an emailed code by default, the
+  // authenticator app once they set it up.
+  if (secondFactorMethod(REALM.ADMIN, staff)) {
+    return issueChallenge(REALM.ADMIN, staff);
   }
 
   return completeAdminSignIn(staff, { ip, userAgent });
@@ -187,28 +215,32 @@ export async function loginAdmin({ login, email, password, ip, userAgent }) {
  * @param {{challenge: string, code: string, ip?: string, userAgent?: string}} params
  */
 export async function loginAdminSecondFactor({ challenge, code, ip, userAgent }) {
-  const staffId = readChallenge(challenge);
+  const pending = await readChallenge(challenge, REALM.ADMIN);
   const staff = await runAsSystem('admin second factor', () =>
-    prisma.adminStaff.findFirst({ where: { id: staffId, deletedAt: null } }),
+    prisma.adminStaff.findFirst({ where: { id: pending.sub, deletedAt: null } }),
   );
-  if (!staff || staff.status !== 'ACTIVE' || !staff.totpEnabledAt) {
+  // The way they confirm must still be the way the challenge was issued for.
+  if (!staff || staff.status !== 'ACTIVE' || secondFactorMethod(REALM.ADMIN, staff) !== pending.method) {
     throw new UnauthorizedError('That sign-in has expired. Enter your password again.');
   }
   if (staff.lockedUntil && staff.lockedUntil > new Date()) {
     throw lockedOut((staff.lockedUntil.getTime() - Date.now()) / 1000);
   }
 
-  const used = await spendSecondFactor(staff, code);
+  const used = await verifyChallengeCode(REALM.ADMIN, staff, pending, code);
   if (!used) {
+    await countChallengeAttempt(pending.jti);
     await noteFailedStaffAttempt(staff);
     await recordAudit({
       action: 'auth.2fa.failed',
       entityType: 'AdminStaff',
       entityId: staff.id,
+      reason: pending.method,
       actor: { type: REALM.ADMIN, id: staff.id, email: staff.email },
     });
     throw new UnauthorizedError('That code is not right.');
   }
+  await spendChallenge(pending.jti);
   return completeAdminSignIn(staff, { ip, userAgent, secondFactor: used });
 }
 
@@ -265,16 +297,25 @@ async function tellMemberLocked(email) {
 
 /** One more wrong password against a real account; locks it at the limit. */
 async function noteFailedStaffAttempt(staff) {
-  const count = staff.failedLoginCount + 1;
-  const locks = count >= env.LOGIN_MAX_ATTEMPTS;
-  await runAsSystem('count a failed staff sign-in', () =>
+  // Security phase: counted in the database, not from the copy read earlier —
+  // parallel wrong passwords all read the same count and the lock came late.
+  const counted = await runAsSystem('count a failed staff sign-in', () =>
     prisma.adminStaff.update({
       where: { id: staff.id },
-      data: locks
-        ? { failedLoginCount: 0, lockedUntil: new Date(Date.now() + LOCKOUT_WINDOW_MS()) }
-        : { failedLoginCount: { increment: 1 } },
+      data: { failedLoginCount: { increment: 1 } },
+      select: { failedLoginCount: true },
     }),
   );
+  const count = counted.failedLoginCount;
+  const locks = count >= env.LOGIN_MAX_ATTEMPTS;
+  if (locks) {
+    await runAsSystem('lock a staff account', () =>
+      prisma.adminStaff.update({
+        where: { id: staff.id },
+        data: { failedLoginCount: 0, lockedUntil: new Date(Date.now() + LOCKOUT_WINDOW_MS()) },
+      }),
+    );
+  }
   if (locks) {
     log.warn({ staffId: staff.id }, 'Staff account locked after repeated failed sign-in attempts');
     await notifyStaff(staff.id, {
@@ -393,26 +434,39 @@ export async function loginTenant({ email, password, tenantSlug, ip, userAgent }
     }),
   );
 
-  if (candidates.length > 1 && !tenantSlug) {
-    // Do not guess. Ask which workspace — without revealing anything about the
-    // password, which has not been checked yet.
+  /*
+   * Security phase: the password is checked **before** anything about the
+   * address is said. The workspace list used to come back for any password —
+   * so typing somebody's email with `x` as the password named every company
+   * they worked for. Now only the workspaces this password opens are listed,
+   * and a wrong password gets the same answer as an unknown address.
+   */
+  const checks = candidates.length
+    ? await Promise.all(candidates.map((candidate) => checkPassword(candidate.passwordHash, password)))
+    : [await checkPassword(null, password)];
+  const matching = candidates
+    .map((candidate, index) => ({ user: candidate, result: checks[index] }))
+    .filter((entry) => entry.result.valid);
+
+  if (matching.length > 1 && !tenantSlug) {
     return {
       requiresTenantSelection: true,
-      tenants: candidates.map((u) => ({ slug: u.tenant.slug, name: u.tenant.name })),
+      tenants: matching.map(({ user: u }) => ({ slug: u.tenant.slug, name: u.tenant.name })),
     };
   }
 
-  const user = candidates[0];
-  const result = await verifyPassword(user?.passwordHash ?? '', password);
+  const user = matching[0]?.user;
+  const result = matching[0]?.result;
 
   if (!user || !result.valid) {
+    const known = candidates[0];
     await noteFailedAttempt(REALM.TENANT, email);
     await recordAudit({
       action: 'auth.login.failed',
       entityType: 'TenantUser',
-      entityId: user?.id,
-      tenantId: user?.tenantId,
-      reason: user ? 'bad_password' : 'unknown_email',
+      entityId: known?.id,
+      tenantId: known?.tenantId,
+      reason: known ? 'bad_password' : 'unknown_email',
       actor: { type: REALM.TENANT, email },
     });
     throw invalidCredentials();
@@ -423,6 +477,52 @@ export async function loginTenant({ email, password, tenantSlug, ip, userAgent }
   await counters.reset(attemptKey(REALM.TENANT, email));
   await upgradeHashIfNeeded(REALM.TENANT, user.id, password, result.needsRehash);
 
+  // Security phase: workspace people who turned two-step sign-in on get a
+  // challenge here, exactly like staff.
+  if (secondFactorMethod(REALM.TENANT, user)) {
+    return issueChallenge(REALM.TENANT, user);
+  }
+
+  return completeTenantSignIn(user, { ip, userAgent });
+}
+
+/**
+ * The second step of a workspace sign-in. Wrong codes count towards the same
+ * lockout as wrong passwords, and kill the challenge after a few.
+ *
+ * @param {{challenge: string, code: string, ip?: string, userAgent?: string}} params
+ */
+export async function loginTenantSecondFactor({ challenge, code, ip, userAgent }) {
+  const pending = await readChallenge(challenge, REALM.TENANT);
+  const user = await runAsSystem('tenant second factor', () =>
+    prisma.tenantUser.findFirst({ where: { id: pending.sub, deletedAt: null }, include: { tenant: true } }),
+  );
+  if (!user || secondFactorMethod(REALM.TENANT, user) !== pending.method) {
+    throw new UnauthorizedError('That sign-in has expired. Enter your password again.');
+  }
+  assertTenantUsable(user);
+  await assertNotLockedOut(REALM.TENANT, user.email);
+
+  const used = await verifyChallengeCode(REALM.TENANT, user, pending, code);
+  if (!used) {
+    await countChallengeAttempt(pending.jti);
+    await noteFailedAttempt(REALM.TENANT, user.email);
+    await recordAudit({
+      action: 'auth.2fa.failed',
+      entityType: 'TenantUser',
+      entityId: user.id,
+      tenantId: user.tenantId,
+      reason: pending.method,
+      actor: { type: REALM.TENANT, id: user.id, email: user.email },
+    });
+    throw new UnauthorizedError('That code is not right.');
+  }
+  await spendChallenge(pending.jti);
+  return completeTenantSignIn(user, { ip, userAgent, secondFactor: used });
+}
+
+/** A session for a workspace member who has proved who they are. */
+async function completeTenantSignIn(user, { ip, userAgent, secondFactor = null }) {
   const { sessionId, refreshToken, expiresAt } = await issueRefreshToken({
     subjectType: REALM.TENANT,
     subjectId: user.id,
@@ -440,6 +540,7 @@ export async function loginTenant({ email, password, tenantSlug, ip, userAgent }
     entityId: user.id,
     tenantId: user.tenantId,
     actor: { type: REALM.TENANT, id: user.id, email: user.email },
+    ...(secondFactor ? { after: { secondFactor } } : {}),
   });
 
   return {
@@ -606,5 +707,6 @@ export function presentTenantUser(user) {
     avatarUrl: user.avatarUrl,
     tenantId: user.tenantId,
     lastLoginAt: user.lastLoginAt,
+    twoFactorMethod: user.totpEnabledAt ? 'app' : user.mfaEmailEnabledAt ? 'email' : null,
   };
 }

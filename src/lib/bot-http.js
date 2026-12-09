@@ -1,5 +1,5 @@
 import { HTTP_METHODS, LIMITS, getPath, interpolate } from './bot-flow.js';
-import { assertPublicUrl, readCapped } from './url-guard.js';
+import { assertPublicUrl, publicDispatcher, readCapped } from './url-guard.js';
 
 /**
  * The API Call step (Phase 38): one HTTP request a workspace configured,
@@ -48,7 +48,8 @@ export async function executeApiCall(data, scope) {
   if (!['GET', 'DELETE'].includes(method) && typeof data?.body === 'string' && data.body.trim()) {
     const isJson = (headers['content-type'] ?? 'application/json').includes('json');
     body = interpolate(data.body, scope, {
-      encode: isJson ? (value) => JSON.stringify(value).slice(1, -1) : undefined,
+      // Form bodies are form-encoded, so a value cannot add `&field=` pairs.
+      encode: isJson ? (value) => JSON.stringify(value).slice(1, -1) : (value) => encodeURIComponent(value),
     });
     headers['content-type'] ??= 'application/json';
   }
@@ -64,6 +65,7 @@ export async function executeApiCall(data, scope) {
         body,
         redirect: 'manual',
         signal: AbortSignal.timeout(LIMITS.apiTimeoutMs),
+        dispatcher: publicDispatcher(),
       });
 
       const location = response.headers.get('location');
@@ -121,16 +123,34 @@ function pick(result, path) {
   return getPath(result.body, path.replace(/^body\.?/, ''));
 }
 
+/*
+ * Security phase: values typed by a visitor are encoded before they go into
+ * the URL, may not be a `.`/`..` path step, and the finished URL must keep the
+ * template's own origin. Before, an answer of `../../admin/users/1?x=` turned
+ * `/api/orders/{{order_id}}/cancel` into `/admin/users/1`, with the customer's
+ * API key attached.
+ */
+function encodeUrlValue(text) {
+  if (/^\.{1,2}$/.test(text.trim()) || /^(%2e|\.){1,2}$/i.test(text.trim())) {
+    throw new Error('A value in the URL cannot be a path step.');
+  }
+  return encodeURIComponent(text);
+}
+
 function buildUrl(data, scope) {
-  const raw = interpolate(String(data?.url ?? '').trim(), scope);
+  const template = String(data?.url ?? '').trim();
+  const raw = interpolate(template, scope, { encode: encodeUrlValue });
   if (!raw) throw new Error('The URL is empty.');
 
   let url;
+  let shape;
   try {
     url = new URL(raw);
+    shape = new URL(template.replace(/\{\{[^}]*\}\}/g, 'x'));
   } catch {
     throw new Error('The URL is not valid.');
   }
+  if (url.origin !== shape.origin) throw new Error('A value cannot change where the request goes.');
 
   for (const param of data?.params ?? []) {
     const key = String(param?.key ?? '').trim();

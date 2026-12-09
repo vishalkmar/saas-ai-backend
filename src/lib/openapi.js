@@ -27,6 +27,7 @@ import {
   addDocumentSchema,
   addWebsiteSchema,
   askSchema,
+  closeConversationSchema,
   listConversationsQuerySchema,
   listDocumentsQuerySchema,
 } from '../schemas/public-api.schemas.js';
@@ -113,7 +114,7 @@ export function toJsonSchema(schema) {
       return described({});
 
     case 'ZodLiteral':
-      return described({ const: def.value });
+      return described({ type: typeof def.value, enum: [def.value] });
 
     /*
      * Wrappers. Optionality is expressed by absence from `required`, and a
@@ -142,9 +143,7 @@ export function toJsonSchema(schema) {
        * publish a spec saying "this field accepts anything", and somebody
        * would build against it.
        */
-      throw new Error(
-        `openapi: no JSON Schema mapping for ${def.typeName}. Add one in src/lib/openapi.js.`,
-      );
+      throw new Error(`openapi: no JSON Schema mapping for ${def.typeName}. Add one in src/lib/openapi.js.`);
   }
 }
 
@@ -196,17 +195,48 @@ const CITATION = {
 const RESPONSES = {
   Answer: {
     type: 'object',
-    required: ['answer', 'answered', 'reason', 'conversationId', 'messageId', 'citations', 'usage'],
+    required: [
+      'answer',
+      'answered',
+      'reason',
+      'conversationId',
+      'messageId',
+      'citations',
+      'usage',
+      'testMode',
+    ],
     properties: {
-      answer: { type: 'string' },
+      testMode: {
+        type: 'boolean',
+        example: false,
+        description:
+          'True only for a simulated test-key chat. Test chat does not call a model, meter a message or persist a transcript.',
+      },
+      answer: {
+        type: 'string',
+        description: 'Answer text, or the fallback text when answered is false. Render as untrusted text.',
+      },
       answered: {
         type: 'boolean',
         description:
           'false means the agent declined to guess. This is a 200 and is not an error — see reason.',
       },
-      reason: { type: ['string', 'null'] },
-      conversationId: { type: ['string', 'null'], format: 'uuid' },
-      messageId: { type: ['string', 'null'], format: 'uuid' },
+      reason: {
+        type: ['string', 'null'],
+        example: null,
+        description:
+          'Diagnostic reason; null when no reason applies. test_mode for a test reply. Values can be added.',
+      },
+      conversationId: {
+        type: ['string', 'null'],
+        format: 'uuid',
+        description: 'Persistent thread ID; null for test chat.',
+      },
+      messageId: {
+        type: ['string', 'null'],
+        format: 'uuid',
+        description: 'Persistent assistant message ID; null for test chat.',
+      },
       citations: { type: 'array', items: CITATION },
       usage: {
         type: 'object',
@@ -294,7 +324,8 @@ const RESPONSES = {
       type: { type: 'string' },
       status: {
         type: 'string',
-        description: 'INDEXED means the agent can answer from it. Anything else means not yet.',
+        description:
+          'INDEXED means ready for retrieval. FAILED and ARCHIVED are not pending success states. Other states may be added.',
       },
       statusMessage: { type: ['string', 'null'] },
       sourceUrl: { type: ['string', 'null'] },
@@ -351,6 +382,7 @@ const RESPONSES = {
       },
       metrics: {
         type: 'object',
+        example: { messages: { used: 12, limit: 100, remaining: 88 } },
         additionalProperties: {
           type: 'object',
           required: ['used', 'limit', 'remaining'],
@@ -384,13 +416,14 @@ const SCOPE_NOTE = (scope) => `Requires the \`${scope}\` scope.`;
 /** Every failure an endpoint can produce, in the shape they all share. */
 function errors(...codes) {
   const catalogue = {
-    400: 'The body was not valid JSON.',
+    400: 'The HTTP request was rejected.',
     401: 'No credential, an invalid one, or a dashboard session where a key is required.',
     403: 'A valid key without the scope, or reaching outside what the key is bound to.',
     404: 'No such record — or one belonging to somebody else. The two are deliberately indistinguishable.',
-    422: 'The body parsed but did not validate. `details` lists the fields.',
+    422: 'Invalid JSON or failed field validation. `details` lists field problems when available.',
     402: 'The plan’s message allowance for this period is used up (`QUOTA_EXCEEDED`). Only on plans without an overage price; it resets with the next billing period.',
     429: 'Rate limited. Honour `Retry-After`.',
+    500: 'Internal failure. A write may already have had effects; do not assume retrying is safe.',
   };
 
   return Object.fromEntries(
@@ -457,7 +490,7 @@ const ID_PARAM = {
  * @param {string} [options.serverUrl]  the public base URL of this deployment
  */
 export function buildOpenApiDocument({ serverUrl = '/v1' } = {}) {
-  return {
+  const document = {
     openapi: '3.0.3',
     info: {
       title: 'AI-Agent SaaS Platform API',
@@ -541,11 +574,14 @@ export function buildOpenApiDocument({ serverUrl = '/v1' } = {}) {
           description: [
             SCOPE_NOTE('chat'),
             '',
-            'Server-sent events. Each event is a JSON object with a `type`: `conversation` first',
+            'Server-sent events. A persisted live turn emits `conversation` first',
             '(the thread id), then `meta` (which agent), then `delta` repeatedly (each carries the',
-            'next piece of the answer in `text`), then `done` (the full answer, as `POST /chat`',
-            'returns it) and `saved` (the stored message id). A failure part-way through arrives as',
-            'an `error` event, because the 200 has already been sent.',
+            'next piece of the answer in `text`), then `done` (the answer pipeline result in `result`)',
+            'and `saved` (the stored messageId). The pipeline result is not the projected REST Answer:',
+            'keep conversationId and messageId from their separate events; model and citation fields',
+            'may differ from the REST projection. A test key emits only meta, delta and done, with',
+            'testMode: true and no persisted conversation. An error event carries code and message',
+            '(without a type field) after HTTP 200; inspect it even when the HTTP status is successful.',
           ].join('\n'),
           requestBody: jsonBody(toJsonSchema(askSchema)),
           responses: {
@@ -574,7 +610,7 @@ export function buildOpenApiDocument({ serverUrl = '/v1' } = {}) {
         get: {
           tags: ['Conversations'],
           summary: 'List conversations',
-          description: `${SCOPE_NOTE('read')} Newest first.`,
+          description: `${SCOPE_NOTE('read')} Newest first, bounded by limit. No cursor, offset or next-page token is provided.`,
           parameters: queryParams(listConversationsQuerySchema),
           responses: {
             200: jsonResponse('Conversation', 'Conversations, newest first.', { array: true }),
@@ -628,6 +664,7 @@ export function buildOpenApiDocument({ serverUrl = '/v1' } = {}) {
           tags: ['Conversations'],
           summary: 'Close a conversation',
           description: `${SCOPE_NOTE('chat')} Closing writes, so it takes the scope that writes.`,
+          requestBody: jsonBody(toJsonSchema(closeConversationSchema), 'Send an empty JSON object.'),
           parameters: [ID_PARAM],
           responses: {
             200: jsonResponse('Conversation', 'The closed conversation.'),
@@ -640,7 +677,7 @@ export function buildOpenApiDocument({ serverUrl = '/v1' } = {}) {
         get: {
           tags: ['Training'],
           summary: 'List documents',
-          description: SCOPE_NOTE('train'),
+          description: `${SCOPE_NOTE('train')} Newest matching sources first. No cursor or document-by-ID GET is exposed. Test keys read real workspace sources.`,
           parameters: queryParams(listDocumentsQuerySchema),
           responses: {
             200: jsonResponse('Document', 'What this agent has learned from.', { array: true }),
@@ -655,6 +692,7 @@ export function buildOpenApiDocument({ serverUrl = '/v1' } = {}) {
             '',
             'Returns **202**, not 201: the document is accepted, not yet searchable. Parsing, chunking',
             'and embedding happen afterwards — poll `GET /documents` for a `status` of `INDEXED`.',
+            'The complete JSON body must fit the 1 MiB transport ceiling. Test keys perform real ingestion.',
           ].join('\n'),
           requestBody: jsonBody(toJsonSchema(addDocumentSchema)),
           responses: {
@@ -708,4 +746,30 @@ export function buildOpenApiDocument({ serverUrl = '/v1' } = {}) {
       },
     },
   };
+
+  // Documentation metadata only; the router remains the authority for execution.
+  for (const [path, operations] of Object.entries(document.paths)) {
+    for (const [method, operation] of Object.entries(operations)) {
+      operation.operationId = `${method}_${path}`.replace(/[^a-zA-Z0-9]+/g, '_').replace(/_$/, '');
+      const scope = operation.description.match(/Requires the `([^`]+)` scope/);
+      if (scope) operation['x-required-scope'] = scope[1];
+      Object.assign(operation.responses, errors(500));
+      // Malformed JSON is a ValidationError (422) in the current middleware.
+      delete operation.responses[400];
+    }
+  }
+  return openApi30(document);
+}
+
+/** OpenAPI 3.0 uses nullable, not JSON Schema type arrays. Keep exports usable by importers. */
+function openApi30(value) {
+  if (Array.isArray(value)) return value.map(openApi30);
+  if (!value || typeof value !== 'object') return value;
+  const result = Object.fromEntries(Object.entries(value).map(([key, item]) => [key, openApi30(item)]));
+  if (Array.isArray(result.type)) {
+    const types = result.type.filter((type) => type !== 'null');
+    result.type = types[0];
+    if (value.type.includes('null')) result.nullable = true;
+  }
+  return result;
 }

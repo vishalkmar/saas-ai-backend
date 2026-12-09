@@ -29,6 +29,7 @@ import { generateTemporaryPassword } from './staff.service.js';
 import { sendTemplatedEmail } from './email.service.js';
 import { assertFeature, resolvePlanForTenant } from './plan.service.js';
 import { revokeAllSessions } from './token.service.js';
+import { maskEmail } from '../lib/pii.js';
 
 const log = createLogger('workspace');
 
@@ -521,7 +522,7 @@ export async function removeMember(tenantId, memberId, actorId, actor) {
     after: { status: 'DISABLED' },
   });
 
-  log.warn({ tenantId, memberId, email: member.email }, 'Team member removed');
+  log.warn({ tenantId, memberId, email: maskEmail(member.email) }, 'Team member removed');
   const workspace = await requireWorkspace(tenantId);
   await notifyMember(memberId, {
     templateKey: 'account.disabled',

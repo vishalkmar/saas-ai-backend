@@ -5,6 +5,7 @@ import { byIp, createLimiter } from '../middleware/rate-limit.middleware.js';
 import { validate } from '../middleware/validate.middleware.js';
 import { publicLeadSchema } from '../schemas/lead.schemas.js';
 import { captureLead } from '../services/lead.service.js';
+import { botGuard } from '../middleware/bot-guard.middleware.js';
 
 const router = Router();
 
@@ -26,6 +27,7 @@ const captureLimiter = createLimiter({ windowMs: 60 * 60_000, limit: 5, prefix: 
 
 router.post(
   '/',
+  botGuard('contact'),
   captureLimiter,
   validate({ body: publicLeadSchema }),
   asyncHandler(async (req, res) => {

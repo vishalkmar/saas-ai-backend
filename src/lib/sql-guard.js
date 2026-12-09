@@ -81,6 +81,40 @@ const FORBIDDEN_IDENTIFIERS = [
 ];
 
 /**
+ * Security phase: functions are now an **allow-list**. The deny-list above
+ * missed whole families that run SQL from a string (`query_to_xml`,
+ * `table_to_xml`, `ts_stat`), reach other servers (`dblink_exec`), read
+ * server settings (`current_setting`) or hold locks — and a deny-list always
+ * will. These are the functions an analytical answer actually needs; anything
+ * else, or anything schema-qualified, is refused. The deny-list stays as a
+ * second, explicit "never" in case one of these names is ever added here.
+ */
+const ALLOWED_FUNCTIONS = new Set([
+  // aggregates
+  'count', 'sum', 'avg', 'min', 'max', 'string_agg', 'array_agg', 'group_concat', 'bool_and', 'bool_or',
+  'every', 'stddev', 'stddev_pop', 'stddev_samp', 'variance', 'var_pop', 'var_samp', 'percentile_cont',
+  'percentile_disc', 'mode',
+  // window
+  'row_number', 'rank', 'dense_rank', 'ntile', 'lag', 'lead', 'first_value', 'last_value', 'nth_value',
+  'cume_dist', 'percent_rank',
+  // maths
+  'abs', 'round', 'ceil', 'ceiling', 'floor', 'trunc', 'truncate', 'mod', 'power', 'pow', 'sqrt', 'greatest',
+  'least', 'sign', 'div',
+  // text
+  'lower', 'upper', 'length', 'char_length', 'character_length', 'substring', 'substr', 'trim', 'ltrim',
+  'rtrim', 'btrim', 'concat', 'concat_ws', 'replace', 'left', 'right', 'position', 'strpos', 'lpad', 'rpad',
+  'initcap', 'split_part', 'reverse', 'locate', 'instr',
+  // dates
+  'now', 'current_date', 'current_timestamp', 'current_time', 'localtime', 'localtimestamp', 'date_trunc',
+  'date_part', 'age', 'date', 'datediff', 'date_add', 'date_sub', 'date_format', 'year', 'month', 'day',
+  'week', 'quarter', 'hour', 'minute', 'dayofweek', 'dayofmonth', 'dayname', 'monthname', 'timestampdiff',
+  'make_date', 'curdate', 'curtime', 'to_char', 'to_date', 'to_number', 'to_timestamp', 'str_to_date',
+  'last_day', 'adddate', 'subdate', 'extract',
+  // nulls and conversion
+  'coalesce', 'nullif', 'ifnull', 'isnull', 'if', 'cast', 'convert',
+]);
+
+/**
  * System schemas.
  *
  * A query into these enumerates the whole database — including tables the
@@ -165,7 +199,7 @@ export function checkSql(sql, { dialect = 'postgres', allowedTables = [] } = {})
   const identifiers = collectIdentifiers(statement);
 
   for (const name of identifiers.functions) {
-    if (FORBIDDEN_IDENTIFIERS.includes(name)) {
+    if (FORBIDDEN_IDENTIFIERS.includes(name) || !ALLOWED_FUNCTIONS.has(name)) {
       return block('forbidden_function', `\`${name}\` is not allowed here.`);
     }
   }
@@ -239,6 +273,15 @@ function checkShape(raw) {
     return block('multiple_statements', 'Only one statement may be run at a time.');
   }
 
+  // Security phase: row locks (`FOR UPDATE`, `LOCK IN SHARE MODE`) block the
+  // customer's writers; `@@datadir`-style variables read server settings.
+  if (/\bfor\s+(no\s+key\s+)?(update|share|key\s+share)\b|\block\s+in\s+share\s+mode\b/i.test(outside)) {
+    return block('row_lock', 'Locking rows is not allowed here.');
+  }
+  if (/@/.test(outside)) {
+    return block('variable', 'Server and session variables are not allowed here.');
+  }
+
   const first = outside.trimStart().slice(0, 6).toLowerCase();
   if (first !== 'select' && !outside.trimStart().toLowerCase().startsWith('with ')) {
     return block('not_a_select', 'Only SELECT is allowed here.');
@@ -301,55 +344,62 @@ function stripStrings(sql) {
  */
 function collectTables(statement) {
   const tables = [];
-  const cteNames = new Set();
-  const aliases = new Set();
 
-  const visit = (node) => {
+  /*
+   * Security phase: scope-aware. The old version collected every CTE name and
+   * every alias in the whole query and then dropped *any* table with one of
+   * those names — schema-qualified or not, in any scope. So
+   * `FROM orders AS secret, public.secret s` read the unshared table `secret`,
+   * and `FROM orders AS pg_roles, pg_catalog.pg_roles` skipped the system-schema
+   * check. Now:
+   *  - an alias never hides a table (aliases only name columns' tables);
+   *  - a CTE name hides only an *unqualified* reference, and only inside the
+   *    statement that defines it (and its nested subqueries);
+   *  - a schema-qualified reference is always checked.
+   */
+  const visit = (node, scope) => {
     if (!node || typeof node !== 'object') return;
 
     if (Array.isArray(node)) {
-      for (const item of node) visit(item);
+      for (const item of node) visit(item, scope);
       return;
     }
 
-    // `WITH x AS (…)` — the name is not a table, and the body still is walked.
-    for (const cte of node.with ?? []) {
-      if (cte?.name?.value) cteNames.add(String(cte.name.value).toLowerCase());
-      else if (typeof cte?.name === 'string') cteNames.add(cte.name.toLowerCase());
-      visit(cte.stmt);
+    let inner = scope;
+    const ctes = Array.isArray(node.with) ? node.with : node.with ? [node.with] : [];
+    if (ctes.length > 0) {
+      inner = new Set(scope);
+      for (const cte of ctes) {
+        const name = cte?.name?.value ?? (typeof cte?.name === 'string' ? cte.name : null);
+        if (name) inner.add(String(name).toLowerCase());
+      }
+      // Bodies see every name (covers WITH RECURSIVE); a name that shadows a
+      // table inside its own body only hides that reference, which is the
+      // database's own resolution too.
+      for (const cte of ctes) visit(cte?.stmt, inner);
     }
 
     /*
      * Only a table *source* counts, never a column reference.
      *
      * `SELECT c.name FROM customers c` produces a `column_ref` carrying
-     * `table: 'c'` — the alias. Recording that as a table meant every aliased
-     * join was refused for reading a table called `c`, and it is also how a
-     * looser check would miss the real one.
-     *
-     * A `FROM` entry has no `type`; every expression node has one.
+     * `table: 'c'` — the alias. A `FROM` entry has no `type`; every expression
+     * node has one.
      */
     if (typeof node.table === 'string' && node.type === undefined) {
-      tables.push({ schema: node.db || node.schema || null, table: node.table });
-      if (node.as) aliases.add(String(node.as).toLowerCase());
+      const schema = node.db || node.schema || null;
+      const isCteRef = !schema && inner.has(node.table.toLowerCase());
+      if (!isCteRef) tables.push({ schema, table: node.table });
     }
 
     for (const [key, value] of Object.entries(node)) {
       if (key === 'with') continue;
-      visit(value);
+      visit(value, inner);
     }
   };
 
-  visit(statement);
-
-  return dedupe(
-    tables.filter((entry) => {
-      const name = entry.table.toLowerCase();
-      // A reference to a CTE, or to an alias, is a reference to something above
-      // in the same query — not to a table anybody needs to have shared.
-      return !cteNames.has(name) && !aliases.has(name);
-    }),
-  );
+  visit(statement, new Set());
+  return dedupe(tables);
 }
 
 /** Every function name mentioned anywhere in the tree, lower-cased. */
@@ -365,8 +415,11 @@ function collectIdentifiers(statement) {
     }
 
     if (node.type === 'function' || node.type === 'aggr_func') {
-      const name = node.name?.name?.[0]?.value ?? node.name;
-      if (typeof name === 'string') functions.add(name.toLowerCase());
+      const parts = Array.isArray(node.name?.name) ? node.name.name.map((part) => part?.value) : [node.name];
+      // `pg_catalog.anything(…)` or any other qualified name is never an allowed function.
+      if (node.name?.schema || parts.length !== 1) functions.add(`qualified:${parts.join('.')}`);
+      else if (typeof parts[0] === 'string') functions.add(parts[0].toLowerCase());
+      else functions.add('unknown');
     }
 
     for (const value of Object.values(node)) visit(value);
@@ -442,6 +495,9 @@ function dialectFor(dialect) {
  */
 export function withRowLimit(sql, limit = 200) {
   const bare = stripStrings(sql).toLowerCase();
+
+  // `LIMIT ALL` means no limit: replace it.
+  if (/\blimit\s+all\b/.test(bare)) return sql.replace(/\blimit\s+all\b/i, `LIMIT ${limit}`);
 
   // An existing smaller limit is left alone; a larger one is replaced.
   const existing = /\blimit\s+(\d+)/.exec(bare);

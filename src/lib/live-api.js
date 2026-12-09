@@ -98,7 +98,10 @@ export function buildRequest(api, values = {}) {
   }
 
   const inPath = new Set(placeholdersOf(api.url));
-  const url = interpolate(String(api.url), given, { encode: encodeURIComponent });
+  // Security phase: a value of `.` or `..` would remove a path segment even encoded.
+  const url = interpolate(String(api.url), given, {
+    encode: (value) => (/^\s*\.{1,2}\s*$/.test(value) ? '' : encodeURIComponent(value)),
+  });
   const query = Object.entries(given)
     .filter(([name]) => !inPath.has(name))
     .map(([key, value]) => ({ key, value }));

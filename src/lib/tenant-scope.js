@@ -58,6 +58,8 @@ export const TENANT_SCOPED_MODELS = new Set([
  * behind an AdminStaff role check.
  */
 export const ADMIN_WIDE_MODELS = new Set([
+  // Phase 41: the public website's settings; one row, no tenant.
+  'SiteConfig',
   'Contract',
   'AuditLog',
   'EmailLog',
@@ -244,14 +246,22 @@ export function tenantIsolationExtension(prisma) {
           }
 
           if (FIND_UNIQUE.has(operation)) {
-            const row = await query(args);
-            if (row && row[field] !== undefined && row[field] !== tenantId) {
+            /*
+             * Security phase: a `select` without the tenant column used to skip
+             * this check (`row[field]` was undefined), so another tenant's row
+             * came back. The column is now always selected, checked, and then
+             * removed again if the caller did not ask for it.
+             */
+            const added = Boolean(args?.select) && !args.select[field];
+            const row = await query(added ? { ...args, select: { ...args.select, [field]: true } } : args);
+            if (row && row[field] !== tenantId) {
               log.error({ model, operation }, 'findUnique returned another tenant’s row — dropped');
               if (operation === 'findUniqueOrThrow') {
                 throw new TenantIsolationError(`${model} does not belong to the current tenant.`, { model });
               }
               return null;
             }
+            if (row && added) delete row[field];
             return row;
           }
 

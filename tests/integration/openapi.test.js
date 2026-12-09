@@ -111,10 +111,9 @@ describe('the document itself', () => {
         for (const [status, response] of Object.entries(operation.responses)) {
           if (Number(status) < 400) continue;
 
-          expect(
-            response.content['application/json'].schema.$ref,
-            `${method} ${path} ${status}`,
-          ).toBe('#/components/schemas/Error');
+          expect(response.content['application/json'].schema.$ref, `${method} ${path} ${status}`).toBe(
+            '#/components/schemas/Error',
+          );
         }
       }
     }
@@ -133,6 +132,33 @@ describe('the document itself', () => {
         );
       }
     }
+  });
+
+  it('exports OpenAPI 3.0 nullable schemas and valid local references', () => {
+    const inspect = (value) => {
+      if (!value || typeof value !== 'object') return;
+      expect(Array.isArray(value.type), 'OpenAPI 3.0 does not accept type arrays').toBe(false);
+      if (value.$ref) expect(document.components.schemas[value.$ref.split('/').pop()]).toBeDefined();
+      Object.values(value).forEach(inspect);
+    };
+    inspect(document);
+    expect(document.components.schemas.Answer.properties.conversationId).toMatchObject({
+      type: 'string',
+      nullable: true,
+    });
+  });
+
+  it('documents the real test-mode and close-thread contracts', () => {
+    expect(document.components.schemas.Answer.properties.testMode.type).toBe('boolean');
+    expect(document.paths['/chat/stream'].post.description).toMatch(
+      /test key emits only meta, delta and done/i,
+    );
+    expect(
+      document.paths['/conversations/{id}/close'].post.requestBody.content['application/json'].schema,
+    ).toEqual(toJsonSchema(schemas.closeConversationSchema));
+    expect(document.paths['/documents'].get.description).toMatch(/No cursor/);
+    expect(document.paths['/documents'].post.description).toMatch(/1 MiB/);
+    expect(document.paths['/chat'].post.responses[500].description).toMatch(/effects/);
   });
 });
 
@@ -211,6 +237,7 @@ describe('the spec matches what the endpoints actually return', () => {
       'conversationId',
       'messageId',
       'reason',
+      'testMode',
       'usage',
     ]);
   });
@@ -247,14 +274,7 @@ describe('the spec matches what the endpoints actually return', () => {
   });
 
   it('Agent', () => {
-    expect(required('Agent')).toEqual([
-      'createdAt',
-      'description',
-      'id',
-      'isDefault',
-      'name',
-      'status',
-    ]);
+    expect(required('Agent')).toEqual(['createdAt', 'description', 'id', 'isDefault', 'name', 'status']);
   });
 
   it('Message', () => {

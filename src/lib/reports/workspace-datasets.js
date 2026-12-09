@@ -389,14 +389,14 @@ export function validatePlan(raw) {
       );
     }
     for (const measure of plan.measures) {
-      if (!dataset.measures[measure]) {
+      if (!Object.hasOwn(dataset.measures, measure)) {
         problems.push(
           `\`${measure}\` is not a measure of ${plan.dataset}; use one of: ${list(dataset.measures)}.`,
         );
       }
     }
     for (const dimension of plan.groupBy) {
-      if (!dataset.dimensions[dimension]) {
+      if (!Object.hasOwn(dataset.dimensions, dimension)) {
         problems.push(
           `\`${dimension}\` cannot be grouped by in ${plan.dataset}; use one of: ${list(dataset.dimensions)}.`,
         );
@@ -411,7 +411,8 @@ export function validatePlan(raw) {
   }
 
   for (const filter of plan.filters) {
-    const dimension = dataset.dimensions[filter.field];
+    // Own keys only: `constructor` or `__proto__` is not a dimension (security phase).
+    const dimension = Object.hasOwn(dataset.dimensions, filter.field) ? dataset.dimensions[filter.field] : undefined;
     if (!dimension || dimension.time) {
       const filterable = Object.entries(dataset.dimensions)
         .filter(([, d]) => !d.time)

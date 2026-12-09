@@ -75,6 +75,11 @@ process.env.API_KEY_PEPPER ||= 'test-api-key-pepper-long-enough';
 process.env.CASHFREE_WEBHOOK_SECRET ||= 'test-webhook-secret';
 // Phase 32: lets tests reach the metrics endpoint, which is a 404 without it.
 process.env.METRICS_TOKEN ||= 'test-metrics-token-long-enough-for-zod';
+// Security phase: the suite signs staff in with a password alone unless a test
+// turns the second step on through `__setAdminMfaRequiredForTests`; the bot
+// guard is exercised by its own test, not by every form post.
+process.env.ADMIN_MFA_REQUIRED = 'false';
+process.env.BOT_GUARD_ENABLED = 'false';
 
 /**
  * Every third party is switched **off** for the whole suite.

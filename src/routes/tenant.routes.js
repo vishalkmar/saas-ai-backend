@@ -1008,6 +1008,7 @@ router.post(
 
     const turn = await handleUtterance({
       sessionId: req.params.id,
+      tenantId: req.auth.tenantId,
       audio: req.body,
       mimeType: req.query.mimeType,
       filename: filenameFor(req.query.mimeType),
@@ -1060,7 +1061,7 @@ router.post(
   requireTenantPermission('playground:use'),
   validate({ params: callIdParam, body: consentSchema }),
   asyncHandler(async (req, res) => {
-    res.json({ data: setRecordingConsent(req.params.id, req.body.consented) });
+    res.json({ data: setRecordingConsent(req.params.id, req.body.consented, req.auth.tenantId) });
   }),
 );
 
@@ -1079,7 +1080,7 @@ router.post(
   requireTenantPermission('playground:use'),
   validate({ body: noBody, params: callIdParam }),
   asyncHandler(async (req, res) => {
-    res.json({ data: await closeSession(req.params.id, { reason: 'hangup' }) });
+    res.json({ data: await closeSession(req.params.id, { reason: 'hangup', tenantId: req.auth.tenantId }) });
   }),
 );
 

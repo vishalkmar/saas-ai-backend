@@ -181,8 +181,8 @@ export function consentAnnouncement() {
  * Refusal is honoured immediately and irreversibly for this call: what has been
  * buffered is discarded rather than kept "just this once".
  */
-export function setRecordingConsent(sessionId, consented) {
-  const session = requireSession(sessionId);
+export function setRecordingConsent(sessionId, consented, tenantId) {
+  const session = requireSession(sessionId, tenantId);
 
   if (!consented) {
     session.recording = null;
@@ -215,8 +215,9 @@ export async function handleUtterance({
   interim = false,
   speak = true,
   signal,
+  tenantId,
 }) {
-  const session = requireSession(sessionId);
+  const session = requireSession(sessionId, tenantId);
   session.lastActivityAt = Date.now();
 
   const startedAt = Date.now();
@@ -408,13 +409,14 @@ async function beginTransfer(session, transfer) {
  * @param {string} sessionId
  * @param {{ reason?: string }} [options]
  */
-export async function closeSession(sessionId, { reason = 'hangup' } = {}) {
+export async function closeSession(sessionId, { reason = 'hangup', tenantId } = {}) {
   // Accepts either identifier, so a telephony callback that only knows the
   // provider's call id does not need to carry ours.
   const id = sessions.has(sessionId) ? sessionId : byExternalId.get(sessionId);
   const session = id ? sessions.get(id) : undefined;
 
   if (!session) throw new NotFoundError('Call');
+  if (tenantId !== undefined && session.tenantId !== tenantId) throw new NotFoundError('Call');
   if (session.closed) return session.summary;
 
   session.closed = true;
@@ -517,9 +519,17 @@ export function getSession(sessionId, tenantId) {
   };
 }
 
-function requireSession(sessionId) {
+/**
+ * Security phase: a call belongs to its workspace. Routes pass the caller's
+ * tenant and a call of another workspace is a 404 — before, anybody who had a
+ * call id could talk into it, turn its recording off or hang it up (billing
+ * the minutes to its owner). Internal callers (timeouts, the telephony
+ * provider, already authenticated by signature) pass no tenant.
+ */
+function requireSession(sessionId, tenantId) {
   const session = sessions.get(sessionId);
   if (!session) throw new NotFoundError('Call');
+  if (tenantId !== undefined && session.tenantId !== tenantId) throw new NotFoundError('Call');
   if (session.closed) throw new ConflictError('That call has already ended.');
   return session;
 }

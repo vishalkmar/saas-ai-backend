@@ -8,7 +8,7 @@ import { runAsSystem } from '../../src/lib/tenant-scope.js';
 import { runIngestionJob } from '../../src/services/ingestion.service.js';
 import '../../src/services/parsing.service.js';
 import '../../src/services/embedding.service.js';
-import { makeDocx, makePdf, makeXlsx } from '../helpers/fixtures.js';
+import { makeDocx, makeNotReallyOoxml, makePdf, makeXlsx } from '../helpers/fixtures.js';
 
 /*
  * The pipeline's last stage is EMBEDDING, so a document is not finished until
@@ -434,7 +434,9 @@ describe('a file that cannot be read', () => {
       agentId: agent.id,
       filename: 'broken.docx',
       mimeType: DOCX_MIME,
-      content: Buffer.from('this is not a Word document at all'),
+      // A real zip that is not a Word document: past the upload's type check,
+      // so the parser is what has to say no.
+      content: makeNotReallyOoxml(),
     });
 
     expect(outcome.outcome).toBe('dead');
@@ -462,13 +464,29 @@ describe('a file that cannot be read', () => {
       agentId: agent.id,
       filename: 'broken.xlsx',
       mimeType: XLSX_MIME,
-      content: Buffer.from('nope'),
+      content: makeNotReallyOoxml(),
     });
 
     const chunks = await runAsSystem('read chunks', () =>
       prisma.knowledgeChunk.findMany({ where: { dataSourceId } }),
     );
     expect(chunks).toEqual([]);
+  });
+
+  it('refuses at upload a file whose bytes are not what its name says (security phase)', async () => {
+    const token = await login(owner.email);
+    const content = Buffer.from('<html><script>alert(1)</script></html>');
+    const prepared = await as(token)
+      .post('/v1/tenant/uploads')
+      .send({ agentId: agent.id, filename: 'invoice.docx', sizeBytes: content.length, mimeType: DOCX_MIME });
+    expect(prepared.status).toBe(201);
+    const sent = await request(app)
+      .post(`/v1/tenant/uploads/${prepared.body.data.dataSourceId}/content`)
+      .set('Authorization', `Bearer ${token}`)
+      .set('Content-Type', DOCX_MIME)
+      .send(content);
+    expect(sent.status).toBe(422);
+    expect(sent.body.error.message).toMatch(/do not match its type/);
   });
 });
 

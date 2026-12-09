@@ -1,5 +1,8 @@
+import { lookup as dnsLookupCallback } from 'node:dns';
 import dns from 'node:dns/promises';
 import net from 'node:net';
+
+import { Agent } from 'undici';
 
 import { isTest } from '../config/env.js';
 import { ValidationError } from './errors.js';
@@ -30,13 +33,13 @@ const log = createLogger('url-guard');
  * 3. **Links found in a page are attacker-controlled.** Every URL the crawler
  *    discovers goes through the same gate as the one the customer typed.
  *
- * ## What is not covered
+ * ## DNS rebinding (closed in the security phase)
  *
- * A DNS rebind between the check and the connection — the name resolving to a
- * public address when validated and a private one microseconds later — is not
- * prevented here. Closing that needs the socket pinned to the address that was
- * validated, which Node's fetch does not expose. The window is small and the
- * mitigation is noted rather than pretended away.
+ * A name can resolve to a public address when validated and a private one
+ * microseconds later, when the socket opens. `publicDispatcher` closes that:
+ * it is the connection pool every guarded fetch uses, and its DNS lookup runs
+ * the same address check **at connect time**, on the address actually dialled.
+ * The pre-check stays for its clearer error messages.
  */
 
 /** Ranges that must never be reachable from a URL a customer supplied. */
@@ -223,10 +226,32 @@ function classifyV6(address) {
    * dotted quads sees nothing. Expanding to sixteen bits per group and reading
    * the last two as the v4 address catches every spelling of it.
    */
-  const isV4Mapped = groups.slice(0, 5).every((g) => g === 0) && (groups[5] === 0xffff || groups[5] === 0);
-  if (isV4Mapped && !(groups[6] === 0 && groups[7] <= 1)) {
-    const v4 = [groups[6] >> 8, groups[6] & 0xff, groups[7] >> 8, groups[7] & 0xff].join('.');
-    return classifyV4(v4);
+  const v4At = (hi, lo) => [hi >> 8, hi & 0xff, lo >> 8, lo & 0xff].join('.');
+
+  /*
+   * Security phase: every embedded IPv4 address is judged as IPv4, with no
+   * exceptions. The old check skipped `::ffff:0.0.0.0` and `::ffff:0.0.0.1`
+   * (to let `::` and `::1` fall through to their own rules) — and on Linux
+   * `::ffff:0.0.0.0` reaches services bound to loopback.
+   *
+   *  ::a.b.c.d / ::ffff:a.b.c.d   IPv4-compatible / IPv4-mapped
+   *  ::ffff:0:a.b.c.d             IPv4-translated (RFC 2765)
+   *  64:ff9b::/96, 64:ff9b:1::/48 NAT64 — the gateway dials the embedded address
+   *  2002::/16                    6to4 — the embedded address is the relay
+   */
+  const zeroPrefix = groups.slice(0, 5).every((g) => g === 0);
+  const isLoopbackOrUnspecified = groups.slice(0, 7).every((g) => g === 0) && groups[7] <= 1;
+  if (zeroPrefix && (groups[5] === 0xffff || groups[5] === 0) && !isLoopbackOrUnspecified) {
+    return classifyV4(v4At(groups[6], groups[7])) ?? (groups[5] === 0 ? 'deprecated IPv4-compatible address' : null);
+  }
+  if (groups.slice(0, 4).every((g) => g === 0) && groups[4] === 0xffff && groups[5] === 0) {
+    return classifyV4(v4At(groups[6], groups[7])) ?? 'IPv4-translated address';
+  }
+  if (groups[0] === 0x64 && groups[1] === 0xff9b) {
+    return classifyV4(v4At(groups[6], groups[7])) ?? 'NAT64 address';
+  }
+  if (groups[0] === 0x2002) {
+    return classifyV4(v4At(groups[1], groups[2])) ?? null;
   }
 
   if (groups.every((g) => g === 0)) return 'unspecified address';
@@ -236,6 +261,7 @@ function classifyV6(address) {
   const first = groups[0];
   if ((first & 0xfe00) === 0xfc00) return 'unique-local address';
   if ((first & 0xffc0) === 0xfe80) return 'link-local address';
+  if ((first & 0xffc0) === 0xfec0) return 'site-local address';
   if ((first & 0xff00) === 0xff00) return 'multicast';
 
   return null;
@@ -302,6 +328,77 @@ function ipv4ToInt(address) {
 }
 
 /**
+ * The connection-time half of the guard: a lookup that refuses to hand back a
+ * blocked address, so whatever the name resolves to *when the socket opens*
+ * is what gets checked. Literal IPs are checked by `assertAllowedUrl`.
+ */
+function guardedLookup(hostname, options, callback) {
+  dnsLookupCallback(hostname, { ...options, all: true }, (error, addresses) => {
+    if (error) return callback(error);
+    const list = Array.isArray(addresses) ? addresses : [{ address: addresses, family: options?.family ?? 4 }];
+    for (const { address } of list) {
+      const verdict = classifyAddress(address);
+      if (verdict) {
+        log.warn({ hostname, address, verdict }, 'Refused a connection to a blocked address (DNS rebinding?)');
+        const refused = new Error(`Connection to ${hostname} refused: ${verdict}`);
+        refused.code = 'EBLOCKEDADDRESS';
+        return callback(refused);
+      }
+    }
+    if (options?.all) return callback(null, list);
+    return callback(null, list[0].address, list[0].family);
+  });
+}
+
+let dispatcher = null;
+/** The pool for any fetch to an address a customer supplied. */
+export function publicDispatcher() {
+  dispatcher ??= new Agent({ connect: { lookup: guardedLookup }, connections: 64 });
+  return dispatcher;
+}
+
+const PRIVATE_HOST = 'That host is on a private network and cannot be reached from here.';
+const privateHost = (field) => new ValidationError([{ path: field, message: PRIVATE_HOST }], PRIVATE_HOST);
+
+/**
+ * Check a host a customer gave for a non-HTTP connection (their database,
+ * their mail server): every address it resolves to must be public.
+ *
+ * @param {string} host
+ * @param {string} [field] which form field to blame in the error
+ */
+export async function assertPublicHost(host, field = 'host') {
+  const name = String(host ?? '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!name) throw new ValidationError([{ path: field, message: 'Enter a host name.' }], 'Enter a host name.');
+  const blockedName = BLOCKED_HOSTS.has(name) || BLOCKED_SUFFIXES.some((suffix) => name.endsWith(suffix));
+  if (blockedName && !(loopbackAllowedForTests && name === 'localhost')) {
+    throw privateHost(field);
+  }
+  let addresses;
+  if (net.isIP(name)) addresses = [{ address: name }];
+  else {
+    try {
+      addresses = await dns.lookup(name, { all: true });
+    } catch {
+      throw new ValidationError([{ path: field, message: 'That host could not be found.' }], 'That host could not be found.');
+    }
+  }
+  for (const { address } of addresses) {
+    if (classifyAddress(address)) {
+      log.warn({ host: name, address }, 'Refused a customer host that resolves to a private address');
+      throw privateHost(field);
+    }
+  }
+  return addresses[0].address;
+}
+
+/** The name to verify a TLS certificate against: undefined for a literal IP (SNI forbids one). */
+export function tlsName(host) {
+  const name = String(host ?? '').trim().replace(/^\[|\]$/g, '');
+  return net.isIP(name) ? undefined : name;
+}
+
+/**
  * `fetch`, with every redirect hop re-validated.
  *
  * Node's `fetch` follows redirects itself and would do so straight past the
@@ -329,6 +426,7 @@ export async function guardedFetch(
       redirect: 'manual',
       headers,
       signal: AbortSignal.timeout(timeoutMs),
+      dispatcher: publicDispatcher(),
     });
 
     const isRedirect = response.status >= 300 && response.status < 400 && response.headers.get('location');

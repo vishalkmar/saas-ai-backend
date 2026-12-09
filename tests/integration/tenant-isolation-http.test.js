@@ -124,6 +124,8 @@ const RAW = new Set([
 
 /** Routes whose path parameter is not a tenant record. */
 const NOT_TENANT_SCOPED = new Set([
+  // Phase 41: the public website's legal pages; the same for every visitor.
+  'GET /v1/public/site/legal/:slug',
   // The signing token is the credential for a prospect who has no account.
   'GET /v1/contracts/sign/:token',
   'POST /v1/contracts/sign/:token',

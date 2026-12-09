@@ -118,6 +118,7 @@ transactional. None of them ever contains a password.
 | `account.login_id_changed`        | `updateStaff` (Login ID)                                                         | transactional | The member of staff             |
 | `account.password_changed`        | `changeOwnPassword`, either side                                                 | transactional | Whoever changed it              |
 | `account.locked`                  | the sign-in lockout, either side                                                 | transactional | The locked account              |
+| `account.security_code`           | sign-in second step and step-up before 2FA changes (security phase); code in the body only, never the subject | transactional | The account itself              |
 | `lead.assigned`                   | `createLead` / `updateLead` giving a lead to somebody else                       | transactional | The new owner                   |
 | `support.ticket_assigned`         | `updateTicket` giving a ticket to somebody else                                  | transactional | The new assignee                |
 

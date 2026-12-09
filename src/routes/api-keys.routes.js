@@ -2,12 +2,31 @@ import { Router } from 'express';
 
 import { asyncHandler } from '../lib/async-handler.js';
 import { identify, requireTenantUser } from '../middleware/authenticate.middleware.js';
-import { blockDuringImpersonation, requireTenantPermission } from '../middleware/authorize.middleware.js';
+import { blockDuringImpersonation, requireTenantPermission, tenantAccessOf } from '../middleware/authorize.middleware.js';
 import { validate } from '../middleware/validate.middleware.js';
 import { apiKeyIdParam, createApiKeySchema } from '../schemas/auth.schemas.js';
 import { issueApiKey, listApiKeys, revokeApiKey } from '../services/api-key.service.js';
+import { ForbiddenError } from '../lib/errors.js';
 
 const router = Router();
+
+/** What a key with each scope can do, as the workspace permissions it amounts to. */
+const SCOPE_NEEDS = {
+  chat: ['playground:use', 'agents:read'],
+  read: ['inbox:read', 'agents:read', 'knowledge:read'],
+  train: ['knowledge:add', 'knowledge:delete', 'knowledge:read'],
+  reports: ['reports:read', 'reports:generate'],
+  admin: [
+    'playground:use',
+    'agents:read',
+    'inbox:read',
+    'knowledge:read',
+    'knowledge:add',
+    'knowledge:delete',
+    'reports:read',
+    'reports:generate',
+  ],
+};
 
 /**
  * Tenant-facing API key management (spec §6, "Public — API Keys").
@@ -35,6 +54,19 @@ router.post(
   blockDuringImpersonation,
   validate({ body: createApiKeySchema }),
   asyncHandler(async (req, res) => {
+    /*
+     * Security phase: nobody grants what they do not hold. A key's scopes are
+     * permissions in another form, and a member with only `api_keys:manage`
+     * could mint an `admin` key and read the inbox their role hides from them.
+     */
+    const access = await tenantAccessOf(req);
+    const scopes = req.body.type === 'PUBLIC_WIDGET' ? ['chat'] : (req.body.scopes ?? ['chat']);
+    const missing = [...new Set(scopes.flatMap((scope) => SCOPE_NEEDS[scope] ?? ['__unknown__']))].filter(
+      (permission) => !access.permissions.has(permission),
+    );
+    if (missing.length > 0) {
+      throw new ForbiddenError(`A key cannot do more than you can. It would need: ${missing.join(', ')}.`);
+    }
     const key = await issueApiKey({
       ...req.body,
       tenantId: req.auth.tenantId,

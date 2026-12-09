@@ -353,7 +353,11 @@ export function verifyWebhookSignature(rawBody, signature, timestamp, toleranceS
     throw new UnauthorizedError('Webhook signature missing.');
   }
 
-  const age = Math.abs(Date.now() / 1000 - Number(timestamp));
+  // Cashfree sends epoch **milliseconds**; read as seconds, every real webhook
+  // looked 50,000 years old and was refused. Either unit is accepted (the
+  // signature still covers the exact string), and the window is unchanged.
+  const stamp = Number(timestamp);
+  const age = Math.abs(Date.now() / 1000 - (stamp > 1e12 ? stamp / 1000 : stamp));
   if (!Number.isFinite(age) || age > toleranceSeconds) {
     log.warn({ timestamp, age }, 'Rejected a webhook outside the replay window');
     throw new UnauthorizedError('Webhook timestamp is outside the accepted window.');

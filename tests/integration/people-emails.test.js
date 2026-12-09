@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { EMAIL_TEMPLATES } from '../../src/config/email-templates.js';
 import { hashPassword } from '../../src/lib/crypto.js';
 import { extractVariables } from '../../src/lib/email-template.js';
+import { sentMailbox } from '../../src/lib/mailer.js';
 import { prisma } from '../../src/lib/prisma.js';
 import { runAsSystem } from '../../src/lib/tenant-scope.js';
 
@@ -184,7 +185,12 @@ describe('a member of staff hears what was done to their account', () => {
 
   it('when their password or two-step sign-in is reset, and when they are turned off', async () => {
     await as('root').post(`/v1/admin/console/staff/${staff.hire.id}/reset-password`).send({});
-    await as('root').post(`/v1/admin/console/staff/${staff.hire.id}/2fa/reset`).send();
+    // Security phase: the acting admin confirms with a code sent to their own address.
+    await as('root').post('/v1/auth/2fa/email-code').send({ purpose: 'staff.mfa_reset' });
+    const codeMail = [...sentMailbox].reverse().find((m) => m.to === email('root') && /security code/i.test(m.subject));
+    const emailCode = />(\d{6})</.exec(codeMail?.html ?? '')?.[1];
+    const reset = await as('root').post(`/v1/admin/console/staff/${staff.hire.id}/2fa/reset`).send({ emailCode });
+    expect(reset.status).toBe(200);
     await as('root').patch(`/v1/admin/console/staff/${staff.hire.id}`).send({ status: 'DISABLED' });
     for (const key of ['account.password_reset_by_admin', 'account.two_factor_reset', 'account.disabled']) {
       expect(await mails(email('hire'), key), key).toHaveLength(1);

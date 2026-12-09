@@ -8,6 +8,7 @@ import { auditSnapshot, recordAudit } from './audit.service.js';
 import { emitEvent } from './notification.service.js';
 import { acknowledgeLead, notifySalesOfNewLead } from './lead-notification.service.js';
 import { actorName, notifyStaff } from './people-notification.service.js';
+import { maskEmail } from '../lib/pii.js';
 
 const log = createLogger('lead');
 
@@ -73,7 +74,7 @@ export async function captureLead({ payload, referrer }) {
   // Honeypot: a hidden field only a bot fills in. Answer exactly as if it
   // worked — telling a scraper it was caught just teaches it to stop filling it.
   if (companyFax) {
-    log.warn({ email: fields.email }, 'Discarded a lead that tripped the honeypot');
+    log.warn({ email: maskEmail(fields.email) }, 'Discarded a lead that tripped the honeypot');
     return { id: null, discarded: true };
   }
 

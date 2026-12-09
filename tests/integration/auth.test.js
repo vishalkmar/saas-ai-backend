@@ -111,7 +111,7 @@ describe('admin login', () => {
     const raw = (res.headers['set-cookie'] ?? []).find((c) => c.startsWith('refresh_token='));
 
     expect(raw).toContain('HttpOnly');
-    expect(raw).toContain('SameSite=Lax');
+    expect(raw).toContain('SameSite=Strict');
     // Scoped so it is never attached to ordinary API calls.
     expect(raw).toContain('Path=/v1/auth');
   });

@@ -1,3 +1,5 @@
+import { hkdfSync } from 'node:crypto';
+
 import jwt from 'jsonwebtoken';
 
 import { env } from '../config/env.js';
@@ -51,15 +53,59 @@ const ISSUER = 'ai-agent-saas';
  * @property {{id: string, email: string}} [imp]  set when an admin is viewing-as
  */
 
+/*
+ * ## One key per realm (security phase)
+ *
+ * Staff and workspace tokens used to share one HMAC key, with the audience left
+ * unpinned at verification. Nothing forged across that line today, but the
+ * only thing standing between "a workspace token" and "a staff token" was a
+ * claim inside a payload signed with the same key. Now each realm has its own
+ * key — a separate secret when JWT_ADMIN/TENANT_ACCESS_SECRET is set, else one
+ * derived from JWT_ACCESS_SECRET with HKDF under a realm label — and the
+ * header's `kid` picks the key *from a fixed table*, never from the token's
+ * own say-so. The audience is then pinned to that realm and must equal the
+ * realm claim. An `alg: none` or RS/HS-confused token fails `algorithms`.
+ */
+const KEY_IDS = /** @type {const} */ ({ [REALM.ADMIN]: 'adm-v1', [REALM.TENANT]: 'ten-v1' });
+const REALM_BY_KID = Object.fromEntries(Object.entries(KEY_IDS).map(([realm, kid]) => [kid, realm]));
+
+const keyCache = new Map();
+/** @param {'ADMIN_STAFF'|'TENANT_USER'} realm */
+export function accessKeyFor(realm) {
+  if (keyCache.has(realm)) return keyCache.get(realm);
+  const explicit = realm === REALM.ADMIN ? env.JWT_ADMIN_ACCESS_SECRET : env.JWT_TENANT_ACCESS_SECRET;
+  const key = explicit
+    ? Buffer.from(explicit, 'utf8')
+    : Buffer.from(hkdfSync('sha256', env.JWT_ACCESS_SECRET, ISSUER, `access-token:${realm}`, 32));
+  keyCache.set(realm, key);
+  return key;
+}
+
+/**
+ * A key for one non-access purpose (sign-in challenges, bot proofs), derived
+ * so that no token minted for it can ever verify as an access token.
+ * @param {string} purpose
+ */
+export function purposeKey(purpose) {
+  const cacheKey = `purpose:${purpose}`;
+  if (!keyCache.has(cacheKey)) {
+    keyCache.set(cacheKey, Buffer.from(hkdfSync('sha256', env.JWT_ACCESS_SECRET, ISSUER, `purpose:${purpose}`, 32)));
+  }
+  return keyCache.get(cacheKey);
+}
+
 /**
  * @param {AccessTokenClaims} claims
  * @returns {string}
  */
 export function signAccessToken(claims) {
-  return jwt.sign(claims, env.JWT_ACCESS_SECRET, {
+  if (!KEY_IDS[claims.realm]) throw new Error(`Unknown realm: ${claims.realm}`);
+  return jwt.sign({ ...claims, typ: 'access' }, accessKeyFor(claims.realm), {
+    algorithm: 'HS256',
     expiresIn: env.ACCESS_TOKEN_TTL,
     issuer: ISSUER,
     audience: claims.realm,
+    keyid: KEY_IDS[claims.realm],
   });
 }
 
@@ -70,20 +116,97 @@ export function signAccessToken(claims) {
  */
 export function verifyAccessToken(token) {
   try {
-    return /** @type {AccessTokenClaims} */ (
-      jwt.verify(token, env.JWT_ACCESS_SECRET, {
+    // The header is read only to choose which of two fixed keys to try; the
+    // signature check below is what decides whether anything in it is true.
+    const kid = jwt.decode(token, { complete: true })?.header?.kid;
+    const realm = typeof kid === 'string' ? REALM_BY_KID[kid] : undefined;
+    if (!realm) throw new Error('unknown key id');
+
+    const claims = /** @type {AccessTokenClaims & {typ?: string}} */ (
+      jwt.verify(token, accessKeyFor(realm), {
         issuer: ISSUER,
-        // `audience` is intentionally not pinned here: one verifier serves both
-        // realms, and the realm claim is checked by the authorize middleware.
+        audience: realm,
         algorithms: ['HS256'],
+        // Belt and braces with `exp`: nothing older than a day is an access token.
+        maxAge: '1d',
       })
     );
+    if (claims.realm !== realm || claims.typ !== 'access' || typeof claims.sub !== 'string') {
+      throw new Error('claims do not match the key');
+    }
+    return claims;
   } catch (error) {
     if (error.name === 'TokenExpiredError') {
       throw new UnauthorizedError('Your session has expired. Please sign in again.');
     }
     throw new UnauthorizedError('Invalid authentication token.');
   }
+}
+
+// -----------------------------------------------------------------------------
+// Session liveness: a signed-out token stops working now, not in 15 minutes
+// -----------------------------------------------------------------------------
+
+/*
+ * An access token used to outlive its session: signing out, resetting the
+ * password, being disabled or "sign out everywhere" ended refresh, but the
+ * last access token kept working until it expired. Now every request with a
+ * user token checks that its session row is still live. One primary-key read;
+ * a live answer is remembered for a few seconds per instance, and a revoke on
+ * this instance forgets it at once, so another instance lags by at most
+ * LIVE_CACHE_MS.
+ */
+const LIVE_CACHE_MS = 5_000;
+const liveSessions = new Map();
+
+/** @param {AccessTokenClaims} claims */
+export async function assertSessionLive(claims) {
+  const sid = claims.sid;
+  // An impersonation token has no session row; it is short, read-only and
+  // audited (impersonation.service.js), and is checked against its admin.
+  if (typeof sid === 'string' && sid.startsWith('impersonation:')) {
+    return assertImpersonatorActive(sid.slice('impersonation:'.length));
+  }
+  if (typeof sid !== 'string' || !UUID_RE.test(sid)) {
+    throw new UnauthorizedError('Invalid authentication token.');
+  }
+
+  const cached = liveSessions.get(sid);
+  if (cached && cached > Date.now()) return;
+
+  const session = await runAsSystem('check the session behind an access token', () =>
+    prisma.session.findUnique({
+      where: { id: sid },
+      select: { revokedAt: true, expiresAt: true, adminStaffId: true, tenantUserId: true },
+    }),
+  );
+  const owner = claims.realm === REALM.ADMIN ? session?.adminStaffId : session?.tenantUserId;
+  if (!session || session.revokedAt || session.expiresAt.getTime() < Date.now() || owner !== claims.sub) {
+    liveSessions.delete(sid);
+    throw new UnauthorizedError('This session has been signed out. Please sign in again.');
+  }
+
+  if (liveSessions.size > 50_000) liveSessions.clear();
+  liveSessions.set(sid, Date.now() + LIVE_CACHE_MS);
+}
+
+async function assertImpersonatorActive(adminId) {
+  if (!UUID_RE.test(adminId)) throw new UnauthorizedError('Invalid authentication token.');
+  const key = `imp:${adminId}`;
+  const cached = liveSessions.get(key);
+  if (cached && cached > Date.now()) return;
+  const admin = await runAsSystem('check the admin behind an impersonation token', () =>
+    prisma.adminStaff.findUnique({ where: { id: adminId }, select: { status: true, deletedAt: true } }),
+  );
+  if (!admin || admin.deletedAt || admin.status !== 'ACTIVE') {
+    throw new UnauthorizedError('This session has been signed out. Please sign in again.');
+  }
+  liveSessions.set(key, Date.now() + LIVE_CACHE_MS);
+}
+
+/** Forget cached liveness, so a revoke on this instance bites on the next request. */
+function forgetLive(ids) {
+  for (const id of ids) liveSessions.delete(id);
 }
 
 // -----------------------------------------------------------------------------
@@ -168,8 +291,28 @@ export async function rotateRefreshToken(presented) {
   return { session: updated, refreshToken: `${updated.id}.${nextSecret}` };
 }
 
+/**
+ * The live session a refresh token belongs to, or null — only when the secret
+ * matches. Used by sign-out, which must not end a session it was merely told
+ * the id of.
+ * @param {string} presented
+ */
+export async function sessionOfRefreshToken(presented) {
+  try {
+    const { sessionId, secret } = splitRefreshToken(presented);
+    const session = await runAsSystem('find the session of a refresh token', () =>
+      prisma.session.findUnique({ where: { id: sessionId }, select: { id: true, refreshTokenHash: true, revokedAt: true } }),
+    );
+    if (!session || session.revokedAt || !safeEqual(hashSecret(secret), session.refreshTokenHash)) return null;
+    return session.id;
+  } catch {
+    return null;
+  }
+}
+
 /** @param {string} sessionId @param {string} [reason] */
 export async function revokeSession(sessionId, reason) {
+  forgetLive([sessionId]);
   await runAsSystem(reason ?? 'revoke session', () =>
     prisma.session.updateMany({
       where: { id: sessionId, revokedAt: null },
@@ -185,16 +328,16 @@ export async function revokeSession(sessionId, reason) {
  * @param {string} [exceptSessionId] keep the current device signed in
  */
 export async function revokeAllSessions(subjectType, subjectId, exceptSessionId) {
-  const result = await runAsSystem('revoke all sessions for a subject', () =>
-    prisma.session.updateMany({
-      where: {
-        ...(subjectType === REALM.ADMIN ? { adminStaffId: subjectId } : { tenantUserId: subjectId }),
-        revokedAt: null,
-        ...(exceptSessionId ? { id: { not: exceptSessionId } } : {}),
-      },
-      data: { revokedAt: new Date() },
-    }),
-  );
+  const where = {
+    ...(subjectType === REALM.ADMIN ? { adminStaffId: subjectId } : { tenantUserId: subjectId }),
+    revokedAt: null,
+    ...(exceptSessionId ? { id: { not: exceptSessionId } } : {}),
+  };
+  const result = await runAsSystem('revoke all sessions for a subject', async () => {
+    const live = await prisma.session.findMany({ where, select: { id: true } });
+    forgetLive(live.map((row) => row.id));
+    return prisma.session.updateMany({ where, data: { revokedAt: new Date() } });
+  });
   return result.count;
 }
 

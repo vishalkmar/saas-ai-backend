@@ -36,7 +36,13 @@ export async function parsePdf(buffer, { filename } = {}) {
 
   let pdf;
   try {
-    pdf = await getDocumentProxy(new Uint8Array(buffer));
+    /*
+     * Security phase (CVE-2024-4367): pdf.js could be made to run attacker
+     * JavaScript through a crafted font, by compiling glyph code with
+     * `new Function`. Uploaded PDFs are attacker-controlled, so evaluation is
+     * off whatever the bundled pdf.js version; nothing here needs it.
+     */
+    pdf = await getDocumentProxy(new Uint8Array(buffer), { isEvalSupported: false });
   } catch (cause) {
     throw new ParseError('This PDF could not be opened. It may be corrupt or password-protected.', {
       cause,

@@ -4,6 +4,7 @@ import nodemailer from 'nodemailer';
 
 import { UpstreamError } from './errors.js';
 import { createLogger } from './logger.js';
+import { assertPublicHost, tlsName } from './url-guard.js';
 
 const log = createLogger('mailbox');
 
@@ -72,7 +73,7 @@ const CONNECT_TIMEOUT_MS = 20_000;
  * @returns {Promise<Array<object>>} parsed messages, oldest first
  */
 export async function fetchUnread(credentials, { limit = 25, mailbox = 'INBOX', markSeen = true } = {}) {
-  const client = imapClient(credentials);
+  const client = await imapClient(credentials);
   const messages = [];
 
   try {
@@ -131,7 +132,7 @@ export async function fetchUnread(credentials, { limit = 25, mailbox = 'INBOX', 
 export async function checkMailbox(credentials) {
   const detail = {};
 
-  const client = imapClient(credentials);
+  const client = await imapClient(credentials);
   try {
     await client.connect();
     const box = await client.mailboxOpen('INBOX', { readOnly: true });
@@ -144,7 +145,7 @@ export async function checkMailbox(credentials) {
   }
 
   try {
-    await transport(credentials).verify();
+    await (await transport(credentials)).verify();
     detail.smtp = 'ok';
   } catch (cause) {
     throw exposeMailError('smtp', cause);
@@ -179,7 +180,7 @@ export async function checkMailbox(credentials) {
  */
 export async function sendReply(credentials, { to, subject, text, html, inReplyTo, references = [] }) {
   try {
-    const info = await transport(credentials).sendMail({
+    const info = await (await transport(credentials)).sendMail({
       from: credentials.fromName
         ? { name: credentials.fromName, address: credentials.fromAddress }
         : credentials.fromAddress,
@@ -209,9 +210,16 @@ export async function sendReply(credentials, { to, subject, text, html, inReplyT
 
 // =============================================================================
 
-function imapClient(credentials) {
+/*
+ * Security phase: a customer's mail server must be on the public internet, and
+ * the connection goes to the address that was checked (the name is kept for
+ * TLS) — otherwise "my IMAP server" could be any port inside our network.
+ */
+async function imapClient(credentials) {
+  const address = await assertPublicHost(credentials.imapHost, 'imapHost');
   return new ImapFlow({
-    host: credentials.imapHost,
+    host: address,
+    servername: tlsName(credentials.imapHost),
     port: Number(credentials.imapPort) || 993,
     // 993 is implicit TLS; 143 upgrades with STARTTLS. Getting this backwards
     // is the most common connection failure and produces a useless error.
@@ -223,11 +231,13 @@ function imapClient(credentials) {
   });
 }
 
-function transport(credentials) {
+async function transport(credentials) {
   const port = Number(credentials.smtpPort) || 587;
+  const address = await assertPublicHost(credentials.smtpHost, 'smtpHost');
 
   return nodemailer.createTransport({
-    host: credentials.smtpHost,
+    host: address,
+    tls: { servername: tlsName(credentials.smtpHost) },
     port,
     // 465 is implicit TLS; 587 and 25 start plain and upgrade.
     secure: port === 465,

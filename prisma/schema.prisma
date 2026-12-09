@@ -432,6 +432,15 @@ model TenantUser {
   /// Phase 40.8: set when an Owner created the account with a temporary
   /// password; nothing else works until they choose their own.
   mustChangePassword Boolean       @default(false) @map("must_change_password")
+  /// Security phase: optional two-step sign-in for workspace people. Either an
+  /// emailed code (mfaEmailEnabledAt) or an authenticator app (totp*), never
+  /// switched on or off without the password and a code sent to the address.
+  mfaEmailEnabledAt  DateTime?     @map("mfa_email_enabled_at")
+  totpSecret         String?       @map("totp_secret")
+  totpPendingSecret  String?       @map("totp_pending_secret")
+  totpEnabledAt      DateTime?     @map("totp_enabled_at")
+  totpLastStep       Int?          @map("totp_last_step")
+  totpRecoveryCodes  String[]      @default([]) @map("totp_recovery_codes")
   invitedById        String?       @map("invited_by_id") @db.Uuid
   invitedAt          DateTime?     @map("invited_at")
   acceptedAt         DateTime?     @map("accepted_at")
@@ -553,6 +562,29 @@ model PasswordResetToken {
 
   @@index([expiresAt])
   @@map("password_reset_tokens")
+}
+
+/// Security phase: one-time codes sent by email (sign-in second step and
+/// step-up before a security change). Only an HMAC of the code is stored; a
+/// code expires, is spent once, and dies after a few wrong guesses.
+model OneTimeCode {
+  id          String    @id @default(uuid()) @db.Uuid
+  subjectType ActorType @map("subject_type")
+  subjectId   String    @map("subject_id") @db.Uuid
+  /// What the code is for: login, mfa.enable, mfa.disable, ... A code for one
+  /// purpose is never accepted for another.
+  purpose     String
+  /// Binds a sign-in code to the challenge it was sent for.
+  bindingId   String?   @map("binding_id")
+  codeHash    String    @map("code_hash")
+  attempts    Int       @default(0)
+  expiresAt   DateTime  @map("expires_at")
+  usedAt      DateTime? @map("used_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  @@index([subjectType, subjectId, purpose])
+  @@index([expiresAt])
+  @@map("one_time_codes")
 }
 
 // =============================================================================
@@ -2120,4 +2152,19 @@ model AuditLog {
   @@index([entityType, entityId])
   @@index([action])
   @@map("audit_logs")
+}
+
+/// Phase 41: the public website's settings. One row, id "default". `data` is
+/// validated by src/schemas/site.schemas.js; anything missing falls back to
+/// the defaults in src/config/site-defaults.js.
+model SiteConfig {
+  id          String   @id @default("default")
+  data        Json     @default("{}")
+  /// Storage key of the uploaded logo, and its MIME type.
+  logoKey     String?  @map("logo_key")
+  logoType    String?  @map("logo_type")
+  updatedById String?  @map("updated_by_id") @db.Uuid
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("site_config")
 }

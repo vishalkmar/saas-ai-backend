@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { hashPassword } from '../../src/lib/crypto.js';
 import { prisma } from '../../src/lib/prisma.js';
 import { runAsSystem } from '../../src/lib/tenant-scope.js';
+import { __allowLoopbackForTests } from '../../src/lib/url-guard.js';
 
 /**
  * Phase 24, module 24.08 — proving a write is impossible.
@@ -187,6 +188,9 @@ async function connectDatabase(credentials = readOnlyCredentials) {
 }
 
 beforeAll(async () => {
+  // The customer databases in this suite are the local test server; outside
+  // tests a loopback host is refused (SSRF, security phase).
+  __allowLoopbackForTests(true);
   // --- the customer's database ---------------------------------------------
 
   await admin(`DROP DATABASE IF EXISTS ${CUSTOMER_DB}`);

@@ -35,13 +35,33 @@ export function createApp() {
 
   app.use(
     helmet({
-      // The API serves JSON, not documents; CSP is enforced on the frontends
-      // and on the docs site, where it can actually be meaningful.
-      contentSecurityPolicy: false,
+      /*
+       * Security phase: the API serves JSON and files, never pages — so its CSP
+       * says exactly that. It matters because the web app proxies `/v1` on its
+       * own origin: an uploaded SVG or an HTML "attachment" opened directly
+       * would otherwise run script there, and script on that origin can call
+       * /v1/auth/refresh. `sandbox` makes any such document inert.
+       */
+      contentSecurityPolicy: {
+        useDefaults: false,
+        directives: {
+          defaultSrc: ["'none'"],
+          frameAncestors: ["'none'"],
+          baseUri: ["'none'"],
+          formAction: ["'none'"],
+          sandbox: [],
+        },
+      },
       crossOriginResourcePolicy: { policy: 'cross-origin' },
       hsts: { maxAge: 31_536_000, includeSubDomains: true, preload: true },
+      referrerPolicy: { policy: 'no-referrer' },
     }),
   );
+  // Nothing the API answers belongs in a search index.
+  app.use((_req, res, next) => {
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    next();
+  });
 
   app.use(
     cors({
@@ -54,6 +74,19 @@ export function createApp() {
       },
       credentials: true,
       maxAge: 86_400,
+      // Security phase: name what a browser may send rather than echoing
+      // whatever a preflight asks for.
+      methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'],
+      allowedHeaders: [
+        'authorization',
+        'content-type',
+        'x-api-key',
+        'x-request-id',
+        'idempotency-key',
+        'x-bot-proof',
+        'x-filename',
+        'x-signer-name',
+      ],
       exposedHeaders: ['x-request-id', 'retry-after'],
     }),
   );

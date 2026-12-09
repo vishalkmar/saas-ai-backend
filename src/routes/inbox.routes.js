@@ -185,13 +185,21 @@ router.get(
   validate({ params: messageIdParam }),
   asyncHandler(async (req, res) => {
     const file = await messageMedia(req.auth.tenantId, req.params.id);
-    res.setHeader('Content-Type', file.mimeType ?? 'application/octet-stream');
+    /*
+     * Security phase: the type comes from whoever sent the message. Only media
+     * a browser renders safely is shown inline; HTML, SVG and anything else is
+     * served as a download of opaque bytes, so a "photo" cannot be a page that
+     * runs script on this origin.
+     */
+    const declared = String(file.mimeType ?? '').toLowerCase().split(';')[0].trim();
+    const inline = /^(image\/(png|jpe?g|gif|webp)|audio\/[\w.+-]+|video\/[\w.+-]+|application\/pdf)$/.test(declared);
+    res.setHeader('Content-Type', inline ? declared : 'application/octet-stream');
     if (file.size) res.setHeader('Content-Length', String(file.size));
     // Private: a customer's photo must not sit in a shared cache.
     res.setHeader('Cache-Control', 'private, max-age=3600');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     const safeName = String(file.filename ?? 'file').replace(/[^\w.\- ]+/g, '_');
-    res.setHeader('Content-Disposition', `inline; filename="${safeName}"`);
+    res.setHeader('Content-Disposition', `${inline ? 'inline' : 'attachment'}; filename="${safeName}"`);
     Readable.fromWeb(file.body).pipe(res);
   }),
 );

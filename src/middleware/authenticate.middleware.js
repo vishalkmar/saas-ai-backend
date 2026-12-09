@@ -1,8 +1,8 @@
 import { asyncHandler } from '../lib/async-handler.js';
-import { UnauthorizedError } from '../lib/errors.js';
+import { ForbiddenError, UnauthorizedError } from '../lib/errors.js';
 import { setContext } from '../lib/request-context.js';
 import { assertOriginAllowed, authenticateApiKey } from '../services/api-key.service.js';
-import { REALM, verifyAccessToken } from '../services/token.service.js';
+import { REALM, assertSessionLive, verifyAccessToken } from '../services/token.service.js';
 
 /**
  * Resolve who is calling, and put them in the request context.
@@ -32,7 +32,11 @@ function extractCredential(req) {
   return null;
 }
 
-const looksLikeJwt = (value) => value.split('.').length === 3 && !value.startsWith('sk_');
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+/** The only writes a read-only view may make: leaving it. */
+const IMPERSONATION_WRITES = new Set(['/v1/auth/logout']);
+
+const looksLikeJwt =(value) => value.split('.').length === 3 && !value.startsWith('sk_');
 
 /**
  * Populate the context if a credential is present; do not reject if it is not.
@@ -44,6 +48,21 @@ export const identify = asyncHandler(async (req, _res, next) => {
 
   if (looksLikeJwt(credential)) {
     const claims = verifyAccessToken(credential);
+    // Security phase: a token whose session was signed out, reset or revoked
+    // stops working on the next request, not when it expires.
+    await assertSessionLive(claims);
+
+    /*
+     * Security phase: viewing a workspace as its owner is **read-only**, enforced
+     * here for every route rather than opted into route by route. Before, only
+     * ~16 routes carried `blockDuringImpersonation`, and an impersonation token
+     * could cancel the subscription, publish a prompt, add a webhook, delete
+     * documents or sign the real owner out everywhere. Only reads and ending the
+     * view pass.
+     */
+    if (claims.imp && !SAFE_METHODS.has(req.method) && !IMPERSONATION_WRITES.has(req.originalUrl.split('?')[0])) {
+      throw new ForbiddenError('This action is not available while viewing a workspace as an administrator (read-only).');
+    }
 
     req.auth = {
       kind: 'user',

@@ -603,6 +603,26 @@ export const EMAIL_TEMPLATES = {
     ].join('\n'),
   },
 
+  // Security phase. The code is in the body only: the subject is stored in the
+  // email log, and a code must never be readable anywhere but the inbox.
+  'account.security_code': {
+    name: 'Security code',
+    category: 'transactional',
+    subject: 'Your security code',
+    description: 'A one-time code to finish signing in or to confirm a security change. Never stored.',
+    body: [
+      h1('Your security code'),
+      p('Hi {{firstName}},'),
+      p('Use this code to {{action}}:'),
+      h1('{{code}}'),
+      p('It works once and expires in {{minutes}} minutes.'),
+      muted(
+        'We will never ask you for this code by phone, chat or email. If you did not ask for it, ' +
+          'somebody may know your password: change it now.',
+      ),
+    ].join('\n'),
+  },
+
   'account.locked': {
     name: 'Account locked after failed sign-ins',
     category: 'transactional',

@@ -75,6 +75,12 @@ export async function issueApiKey({
     scopes = PUBLIC_WIDGET_SCOPES;
   }
 
+  // Security phase: a key can only be bound to one of this workspace's own agents.
+  if (agentId) {
+    const agent = await prisma.agent.findFirst({ where: { id: agentId, tenantId, deletedAt: null }, select: { id: true } });
+    if (!agent) throw new NotFoundError('Agent');
+  }
+
   // 32 bytes of CSPRNG. The prefix is cosmetic — it tells a developer at a
   // glance which environment a leaked key belongs to, which speeds up rotation.
   const secret = randomToken(32);

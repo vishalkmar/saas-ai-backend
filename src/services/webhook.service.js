@@ -7,6 +7,7 @@ import { createLogger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
 import { recordAudit } from './audit.service.js';
+import { BlockedUrlError, assertAllowedUrl, publicDispatcher } from '../lib/url-guard.js';
 
 const log = createLogger('webhook');
 
@@ -234,22 +235,23 @@ export function assertDeliverableUrl(value) {
     throw new ValidationError({ url: value }, 'A webhook URL must be http or https.');
   }
 
-  const host = url.hostname.toLowerCase();
-
-  const isLoopback = host === 'localhost' || host === '::1' || /^127\./.test(host);
-  const isPrivate =
-    /^10\./.test(host) ||
-    /^192\.168\./.test(host) ||
-    /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
-    /^169\.254\./.test(host) ||
-    host.endsWith('.internal') ||
-    host.endsWith('.local');
-
-  if (isLoopback || isPrivate) {
-    throw new ValidationError(
-      { url: value },
-      'That address is on a private network and cannot be reached from here.',
-    );
+  /*
+   * Security phase: the shared SSRF guard, not a regex. The regex this
+   * replaced let `http://[::1]/`, `http://[::ffff:127.0.0.1]/`, `http://0.0.0.0/`,
+   * `http://100.64.0.1/` and `*.localhost` through. Names are checked again at
+   * delivery, on the address actually dialled (`publicDispatcher`), which is
+   * what stops a name that later resolves to a private address.
+   */
+  try {
+    assertAllowedUrl(url);
+  } catch (error) {
+    if (error instanceof BlockedUrlError) {
+      throw new ValidationError(
+        { url: value },
+        'That address is on a private network and cannot be reached from here.',
+      );
+    }
+    throw error;
   }
 }
 
@@ -406,6 +408,8 @@ async function attemptDelivery(delivery) {
       // No redirects. A 302 to an internal address would walk straight around
       // the SSRF check that was applied to the registered URL.
       redirect: 'manual',
+      // Re-checks the address at connect time (DNS rebinding, security phase).
+      dispatcher: publicDispatcher(),
     });
 
     // Anything but 2xx is a failure, including a redirect. A receiver that

@@ -31,6 +31,7 @@ import voiceWebhookRoutes from './voice.webhook.routes.js';
 import whatsappWebhookRoutes from './whatsapp.webhook.routes.js';
 import webhookRoutes from './webhooks.routes.js';
 import publicPlanRoutes from './plans.public.routes.js';
+import publicSiteRoutes from './site.public.routes.js';
 import publicApiRoutes from './public-api.routes.js';
 import reportRoutes from './reports.routes.js';
 import telegramWebhookRoutes from './telegram.webhook.routes.js';
@@ -84,6 +85,8 @@ router.use('/files', fileRoutes);
 
 // Phase 5
 router.use('/plans', publicPlanRoutes);
+// Phase 41: the public website's settings and legal pages.
+router.use('/public/site', publicSiteRoutes);
 router.use('/admin/plans', adminPlanRoutes);
 
 // Phase 6 — the customer directory also owns impersonation, which is tenant-scoped.

@@ -108,7 +108,10 @@ export function elements(xml, tag) {
   const out = [];
   // `(?:\w+:)?` so `<a:t>` and `<t>` both match — namespace prefixes vary
   // between producers of the same format.
-  const open = new RegExp(`<(?:\\w+:)?${tag}(\\s[^>]*?)?(/)?>`, 'g');
+  // Security phase: attributes stop at the next `<` (`[^<]`) instead of running
+  // on to the end of the file. With `[^>]`, every unclosed `<row ` rescanned the
+  // rest of the document — a 1.4 KB spreadsheet cost 38 s of CPU.
+  const open = new RegExp(`<(?:\\w+:)?${tag}(\\s[^<]*?)?(/)?>`, 'g');
 
   let match = open.exec(xml);
   while (match) {
@@ -138,7 +141,7 @@ export function elements(xml, tag) {
  * nests constantly — a `<a:p>` inside a table cell inside a shape.
  */
 function findClose(xml, tag, from) {
-  const scanner = new RegExp(`<(/?)(?:\\w+:)?${tag}(\\s[^>]*?)?(/)?>`, 'g');
+  const scanner = new RegExp(`<(/?)(?:\\w+:)?${tag}(\\s[^<]*?)?(/)?>`, 'g');
   scanner.lastIndex = from;
 
   let depth = 0;
@@ -187,7 +190,7 @@ export function innerText(xml) {
   return decodeEntities(
     String(xml ?? '')
       .replace(/<(?:\w+:)?(?:tab|br)\s*\/?>/g, ' ')
-      .replace(/<[^>]*>/g, ''),
+      .replace(/<[^<>]*>/g, ''),
   );
 }
 

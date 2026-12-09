@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { env } from '../../src/config/env.js';
 import { hashPassword } from '../../src/lib/crypto.js';
+import { sentMailbox } from '../../src/lib/mailer.js';
 import { prisma } from '../../src/lib/prisma.js';
 import { runAsSystem } from '../../src/lib/tenant-scope.js';
 import { currentStep, totpAt } from '../../src/lib/totp.js';
@@ -19,6 +20,9 @@ import { currentStep, totpAt } from '../../src/lib/totp.js';
  *    account like wrong passwords.
  * 4. Turning it off needs password and code; a Super Admin can reset it for
  *    somebody else (who lost their phone), and nobody else can.
+ * 5. Security phase: every change also needs a code emailed to the account's
+ *    own address at that moment (the acting admin's, for a reset), and the
+ *    code never appears in an API response.
  */
 
 const { createApp } = await import('../../src/app.js');
@@ -42,6 +46,29 @@ const passwordStep = (who) =>
     .post('/v1/auth/admin/login')
     .send({ login: email(who), password: PASSWORD });
 const codeStep = (challenge, code) => request(app).post('/v1/auth/admin/login/2fa').send({ challenge, code });
+
+/** The newest security code emailed to this person — read from the email, as they would. */
+export function lastEmailedCode(address) {
+  const mail = [...sentMailbox].reverse().find((m) => m.to === address && /security code/i.test(m.subject));
+  return />(\d{6})</.exec(mail?.html ?? '')?.[1] ?? null;
+}
+
+/** Ask for a step-up code by email and return it (never from the response). */
+async function stepUp(token, who, purpose) {
+  const res = await as(token).post('/v1/auth/2fa/email-code').send({ purpose });
+  expect(res.status).toBe(200);
+  expect(JSON.stringify(res.body)).not.toMatch(/\b\d{6}\b/);
+  expect(res.body.data.sentTo).toMatch(/•••@/);
+  const code = lastEmailedCode(email(who));
+  expect(code).toMatch(/^\d{6}$/);
+  return code;
+}
+
+/** Step-up codes are throttled per purpose; tests move the clock back instead of waiting. */
+const forgetRecentCodes = () =>
+  runAsSystem('age codes', () =>
+    prisma.oneTimeCode.updateMany({ data: { createdAt: new Date(Date.now() - 3_600_000) } }),
+  );
 
 /** The next code nobody has used: one step ahead is inside the drift window. */
 let stepOffset = 0;
@@ -74,6 +101,7 @@ afterAll(async () => {
     await prisma.auditLog.deleteMany({
       where: { OR: [{ actorId: { in: ids } }, { entityId: { in: ids } }] },
     });
+    await prisma.oneTimeCode.deleteMany({ where: { subjectId: { in: ids } } });
     await prisma.adminStaff.deleteMany({ where: { id: { in: ids } } });
   });
 });
@@ -86,16 +114,27 @@ const resetLastStep = () =>
 describe('turning it on', () => {
   it('starts off', async () => {
     const res = await as(tokens.user).get('/v1/auth/2fa');
-    expect(res.body.data).toEqual({ enabled: false, enabledAt: null, recoveryCodesLeft: 0 });
+    expect(res.body.data).toMatchObject({ enabled: false, enabledAt: null, recoveryCodesLeft: 0 });
+    expect(res.body.data.app).toEqual({ enabled: false, enabledAt: null, recoveryCodesLeft: 0 });
   });
 
-  it('needs the password to begin', async () => {
-    const res = await as(tokens.user).post('/v1/auth/2fa/setup').send({ password: 'not-it' });
-    expect(res.status).toBe(422);
+  it('needs the password and the emailed code to begin', async () => {
+    const code = await stepUp(tokens.user, 'user', 'mfa.enable');
+    const wrongPassword = await as(tokens.user).post('/v1/auth/2fa/setup').send({ password: 'not-it', emailCode: code });
+    expect(wrongPassword.status).toBe(422);
+    const noCode = await as(tokens.user).post('/v1/auth/2fa/setup').send({ password: PASSWORD });
+    expect(noCode.status).toBe(422);
+    const wrongCode = await as(tokens.user)
+      .post('/v1/auth/2fa/setup')
+      .send({ password: PASSWORD, emailCode: code === '000000' ? '111111' : '000000' });
+    expect(wrongCode.status).toBe(422);
+    expect(wrongCode.body.error.details[0].path).toBe('emailCode');
   });
 
   it('gives a secret to scan, stored encrypted', async () => {
-    const res = await as(tokens.user).post('/v1/auth/2fa/setup').send({ password: PASSWORD });
+    await forgetRecentCodes();
+    const emailCode = await stepUp(tokens.user, 'user', 'mfa.enable');
+    const res = await as(tokens.user).post('/v1/auth/2fa/setup').send({ password: PASSWORD, emailCode });
     expect(res.status).toBe(200);
     expect(res.headers['cache-control']).toBe('no-store');
     secret = res.body.data.secret;
@@ -131,7 +170,7 @@ describe('signing in with it on', () => {
   it('answers the password with a challenge, not a session', async () => {
     const res = await passwordStep('user');
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ requiresTwoFactor: true, challenge: expect.any(String) });
+    expect(res.body).toEqual({ requiresTwoFactor: true, challenge: expect.any(String), method: 'app' });
     expect(res.headers['set-cookie']).toBeUndefined();
     // The challenge is not an access token.
     expect((await as(res.body.challenge).get('/v1/auth/me')).status).toBe(401);
@@ -169,11 +208,25 @@ describe('signing in with it on', () => {
     expect((await codeStep('x'.repeat(40), '123456')).status).toBe(401);
   });
 
-  it('locks the account after too many wrong codes', async () => {
+  it('kills a challenge after five wrong codes, even before the account locks', async () => {
     const { challenge } = (await passwordStep('user')).body;
-    for (let i = 0; i < env.LOGIN_MAX_ATTEMPTS; i += 1) await codeStep(challenge, '000000');
+    for (let i = 0; i < 5; i += 1) await codeStep(challenge, '000000');
     await resetLastStep();
     const res = await codeStep(challenge, totpAt(secret, currentStep()));
+    expect(res.status).toBe(401);
+    expect(res.body.error.message).toMatch(/expired/);
+    await runAsSystem('unlock', () =>
+      prisma.adminStaff.update({ where: { id: staff.user.id }, data: { lockedUntil: null, failedLoginCount: 0 } }),
+    );
+  });
+
+  it('locks the account after too many wrong codes across challenges', async () => {
+    let challenge;
+    for (let i = 0; i < env.LOGIN_MAX_ATTEMPTS; i += 1) {
+      if (i % 4 === 0) challenge = (await passwordStep('user')).body.challenge;
+      await codeStep(challenge, '000000');
+    }
+    const res = await passwordStep('user');
     expect(res.status).toBe(401);
     expect(res.body.error.message).toMatch(/Too many failed sign-in attempts/);
     await runAsSystem('unlock', () =>
@@ -186,35 +239,54 @@ describe('signing in with it on', () => {
 });
 
 describe('turning it off', () => {
-  it('needs password and a code', async () => {
+  it('needs password, the emailed code and an app code', async () => {
     await resetLastStep();
-    const wrong = await as(tokens.user)
-      .post('/v1/auth/2fa/disable')
-      .send({ password: PASSWORD, code: '000000' });
-    expect(wrong.status).toBe(422);
-    const res = await as(tokens.user)
+    const noEmail = await as(tokens.user)
       .post('/v1/auth/2fa/disable')
       .send({ password: PASSWORD, code: freshCode() });
+    expect(noEmail.status).toBe(422);
+    await resetLastStep();
+    const emailCode = await stepUp(tokens.user, 'user', 'mfa.disable');
+    const wrong = await as(tokens.user)
+      .post('/v1/auth/2fa/disable')
+      .send({ password: PASSWORD, code: '000000', emailCode });
+    expect(wrong.status).toBe(422);
+    // The emailed code was spent by that attempt; a new one is needed.
+    await forgetRecentCodes();
+    const emailCode2 = await stepUp(tokens.user, 'user', 'mfa.disable');
+    const res = await as(tokens.user)
+      .post('/v1/auth/2fa/disable')
+      .send({ password: PASSWORD, code: freshCode(), emailCode: emailCode2 });
     expect(res.status).toBe(200);
     expect((await passwordStep('user')).body.accessToken).toBeTruthy();
   });
 
   it('can be done by a Super Admin for somebody who lost their phone, and by nobody else', async () => {
     // Turn it on again.
-    const setup = await as(tokens.user).post('/v1/auth/2fa/setup').send({ password: PASSWORD });
+    await forgetRecentCodes();
+    const emailCode = await stepUp(tokens.user, 'user', 'mfa.enable');
+    const setup = await as(tokens.user).post('/v1/auth/2fa/setup').send({ password: PASSWORD, emailCode });
     secret = setup.body.data.secret;
     await as(tokens.user)
       .post('/v1/auth/2fa/enable')
       .send({ code: totpAt(secret, currentStep()) });
     expect((await passwordStep('user')).body.requiresTwoFactor).toBe(true);
 
-    const refused = await as(tokens.other).post(`/v1/admin/console/staff/${staff.user.id}/2fa/reset`);
+    const refused = await as(tokens.other)
+      .post(`/v1/admin/console/staff/${staff.user.id}/2fa/reset`)
+      .send({ emailCode: '123456' });
     expect(refused.status).toBe(403);
 
     const listed = await as(tokens.root).get('/v1/admin/console/staff');
     expect(listed.body.data.find((s) => s.id === staff.user.id).twoFactorEnabled).toBe(true);
 
-    const res = await as(tokens.root).post(`/v1/admin/console/staff/${staff.user.id}/2fa/reset`);
+    // Even a Super Admin needs a code sent to their own address.
+    const noCode = await as(tokens.root).post(`/v1/admin/console/staff/${staff.user.id}/2fa/reset`).send({});
+    expect(noCode.status).toBe(422);
+    const rootCode = await stepUp(tokens.root, 'root', 'staff.mfa_reset');
+    const res = await as(tokens.root)
+      .post(`/v1/admin/console/staff/${staff.user.id}/2fa/reset`)
+      .send({ emailCode: rootCode });
     expect(res.status).toBe(200);
     expect((await passwordStep('user')).body.accessToken).toBeTruthy();
 

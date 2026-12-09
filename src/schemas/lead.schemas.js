@@ -16,13 +16,40 @@ export const LEAD_STAGES = ['NEW', 'CONTACTED', 'CONTRACT_SENT', 'SIGNED', 'ACTI
 
 const trimmed = (max) => z.string().trim().min(1).max(max);
 
+/**
+ * A company website, always as an http(s) URL (security phase).
+ *
+ * This was any string, and the admin console shows it as a link — so a
+ * stranger could submit `javascript:…` from the public form and have it run in
+ * a staff member's session on click. `acme.com` is accepted and becomes
+ * `https://acme.com`; any other scheme, or credentials in the URL, is refused.
+ */
+export const websiteSchema = z
+  .string()
+  .trim()
+  .max(255)
+  .transform((value, ctx) => {
+    if (!value) return undefined;
+    const withScheme = /^[a-z][a-z0-9+.-]*:/i.test(value) ? value : `https://${value}`;
+    try {
+      const url = new URL(withScheme);
+      if ((url.protocol === 'http:' || url.protocol === 'https:') && !url.username && !url.password && url.hostname.includes('.')) {
+        return url.href;
+      }
+    } catch {
+      /* falls through to the issue below */
+    }
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Enter a website like https://example.com' });
+    return z.NEVER;
+  });
+
 /** POST /v1/leads — unauthenticated, from the marketing site. */
 export const publicLeadSchema = z.object({
   companyName: trimmed(160),
   contactName: trimmed(120),
   email: emailSchema,
   phone: z.string().trim().max(40).optional(),
-  website: z.string().trim().max(255).optional(),
+  website: websiteSchema.optional(),
   companySize: z.string().trim().max(40).optional(),
   message: z.string().trim().max(4000).optional(),
 
@@ -46,7 +73,7 @@ export const createLeadSchema = z.object({
   contactName: trimmed(120),
   email: emailSchema,
   phone: z.string().trim().max(40).optional(),
-  website: z.string().trim().max(255).optional(),
+  website: websiteSchema.optional(),
   companySize: z.string().trim().max(40).optional(),
   message: z.string().trim().max(4000).optional(),
   source: z.string().trim().max(80).optional(),
@@ -61,7 +88,7 @@ export const updateLeadSchema = z
     contactName: trimmed(120).optional(),
     email: emailSchema.optional(),
     phone: z.string().trim().max(40).nullable().optional(),
-    website: z.string().trim().max(255).nullable().optional(),
+    website: websiteSchema.nullable().optional(),
     companySize: z.string().trim().max(40).nullable().optional(),
     ownerId: z.string().uuid().nullable().optional(),
     interestedPlanId: z.string().uuid().nullable().optional(),

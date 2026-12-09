@@ -3,6 +3,7 @@ import pg from 'pg';
 
 import { UpstreamError } from './errors.js';
 import { createLogger } from './logger.js';
+import { assertPublicHost, tlsName } from './url-guard.js';
 
 const log = createLogger('db-connector');
 
@@ -227,10 +228,20 @@ async function withConnection(credentials, fn) {
   }
 }
 
+/*
+ * Security phase: the customer's host must be on the public internet. Without
+ * this a workspace could point "their database" at `localhost:5432` — this
+ * platform's own Postgres — or any service inside the hosting network, and use
+ * the connector to probe it. The name is resolved and checked once, and the
+ * connection goes to that vetted address (the name is kept for TLS), so a
+ * second DNS answer cannot swap in a private address.
+ */
 async function open(credentials, engine) {
+  const address = await assertPublicHost(credentials.host, 'host');
+  const tls = credentials.ssl ? { ssl: { rejectUnauthorized: true, servername: tlsName(credentials.host) } } : {};
   if (engine === 'mysql') {
     return mysql.createConnection({
-      host: credentials.host,
+      host: address,
       port: Number(credentials.port) || 3306,
       user: credentials.user,
       password: credentials.password,
@@ -239,18 +250,18 @@ async function open(credentials, engine) {
       // Off: it is what turns one statement into several, and this product
       // sends exactly one.
       multipleStatements: false,
-      ...(credentials.ssl ? { ssl: { rejectUnauthorized: true } } : {}),
+      ...tls,
     });
   }
 
   const client = new pg.Client({
-    host: credentials.host,
+    host: address,
     port: Number(credentials.port) || 5432,
     user: credentials.user,
     password: credentials.password,
     database: credentials.database,
     connectionTimeoutMillis: CONNECT_TIMEOUT_MS,
-    ...(credentials.ssl ? { ssl: { rejectUnauthorized: true } } : {}),
+    ...tls,
   });
 
   await client.connect();

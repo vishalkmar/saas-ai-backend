@@ -234,6 +234,9 @@ export async function updateAdminRole({ actorId, id, name, description, permissi
     throw new ConflictError('Built-in roles cannot be edited. Clone it to make a role you can change.');
   }
   const before = presentCustom(await findCustom(id));
+  // Security phase: editing a role at all needs the actor to cover what it
+  // grants now, or staff could strip a more powerful colleague's role.
+  await assertMayGrant(actorId, before.permissions);
   if (name !== undefined) await assertNameFree(name, id);
 
   let keys;

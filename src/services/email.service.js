@@ -7,6 +7,7 @@ import { createLogger } from '../lib/logger.js';
 import { isMailConfigured, sendMail } from '../lib/mailer.js';
 import { prisma } from '../lib/prisma.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
+import { maskEmail } from '../lib/pii.js';
 
 const log = createLogger('email');
 
@@ -390,7 +391,7 @@ export async function suppress({ email, category, reason = 'unsubscribed', sourc
     }),
   );
 
-  log.info({ email, category, reason, source }, 'Email suppressed');
+  log.info({ email: maskEmail(email), category, reason, source }, 'Email suppressed');
   return row;
 }
 
@@ -398,7 +399,7 @@ export async function unsuppress(email, category) {
   await runAsSystem('remove an email suppression', () =>
     prisma.emailSuppression.deleteMany({ where: { email, category } }),
   );
-  log.info({ email, category }, 'Email suppression removed');
+  log.info({ email: maskEmail(email), category }, 'Email suppression removed');
 }
 
 export function listSuppressions(email) {

@@ -129,7 +129,9 @@ export function safeUrl(value) {
   // Attribute context only: these are the characters that can end the
   // attribute or start a tag. `=`, `?`, `/` and `&` are left alone — `&` is
   // legal unescaped in practice and mangling it breaks multi-parameter links.
-  return raw.replace(/["'<>]/g, (c) => `&#${c.charCodeAt(0)};`);
+  // The parsed, normalised form (security phase): spaces and other raw text
+  // cannot survive into an unquoted attribute.
+  return parsed.href.replace(/["'<>]/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 
 // -----------------------------------------------------------------------------

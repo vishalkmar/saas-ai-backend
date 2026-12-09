@@ -4,6 +4,7 @@ import { asyncHandler } from '../lib/async-handler.js';
 import { createLogger } from '../lib/logger.js';
 import { unsubscribeQuerySchema } from '../schemas/email.schemas.js';
 import { suppress, verifyUnsubscribeToken } from '../services/email.service.js';
+import { maskEmail } from '../lib/pii.js';
 
 const router = Router();
 const log = createLogger('unsubscribe');
@@ -59,7 +60,7 @@ router.get(
       // Deliberately the same message as a malformed link. Telling an attacker
       // "the address is right but the signature is wrong" confirms the address
       // exists on this platform.
-      log.warn({ email, category }, 'Unsubscribe token did not verify');
+      log.warn({ email: maskEmail(email), category }, 'Unsubscribe token did not verify');
       res
         .status(400)
         .type('html')

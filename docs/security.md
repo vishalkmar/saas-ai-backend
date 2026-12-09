@@ -6,6 +6,13 @@ controls; this document is the single place that lists them.
 
 Status key: ✅ enforced in code and tested · ⚙️ needs deployment configuration · ⛔ open before launch.
 
+> **Phase 42 (2026-12-09)** added two-step sign-in for both portals, one-time codes, per-realm token
+> keys, instant session revocation, the bot guard, connect-time SSRF checks, upload magic bytes, the
+> API sandbox CSP, Vercel headers, and fixed everything an attack review found. See
+> [`project/phase-42-security-hardening.md`](project/phase-42-security-hardening.md) and the CVE
+> register [`security-cve-register.md`](security-cve-register.md). Where a section below disagrees
+> with that file, that file is newer.
+
 ---
 
 ## 1. Edge and transport
@@ -45,7 +52,9 @@ fixed — then narrow it to that one origin.
 | -------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
 | Passwords: argon2id; "no such account" and "wrong password" indistinguishable                                                                | ✅     |
 | Lockout after `LOGIN_MAX_ATTEMPTS` failures, for `LOGIN_LOCKOUT_MIN`                                                                         | ✅     |
-| Access token 15 min, in memory; refresh token 30 days, `HttpOnly`, `Secure`, `SameSite=Lax`, path `/v1/auth`, rotated on use, reuse detected | ✅     |
+| Access token 15 min, in memory; refresh token 30 days, `HttpOnly`, `Secure`, `SameSite=Strict` (Phase 42), path `/v1/auth`, rotated on use, reuse detected | ✅     |
+| Phase 42: access token refused as soon as its session is revoked; one signing key per realm                                                  | ✅     |
+| Phase 42: staff always need a second step (email code or authenticator app); workspace people may opt in; changes need an emailed code     | ✅     |
 | API keys: high-entropy, stored as a peppered hash, shown once, scoped, optionally agent- and domain-bound                                    | ✅     |
 | Impersonation: no refresh token, read-only, audited                                                                                          | ✅     |
 

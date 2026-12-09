@@ -69,6 +69,7 @@
     "qrcode": "^1.5.4",
     "rate-limit-redis": "^6.0.0",
     "tesseract.js": "^7.0.0",
+    "undici": "^8.14.1",
     "unpdf": "^1.8.1",
     "zod": "^3.24.1"
   },
@@ -84,7 +85,8 @@
     "vitest": "^2.1.8"
   },
   "overrides": {
-    "qs": "^6.17.1"
+    "qs": "^6.17.1",
+    "effect": "^3.22.6"
   },
-  "//overrides": "Phase 30: qs is what parses every query string, and express 4 pins a range with a published DoS (GHSA-4mjr-xmp4-gh2g). 6.17 is a minor release of the same API. Remove once express ships it."
+  "//overrides": "Phase 30: qs is what parses every query string, and express 4 pins a range with a published DoS (GHSA-4mjr-xmp4-gh2g). 6.17 is a minor release of the same API. Remove once express ships it. Security phase: effect (Prisma CLI config loader) pinned to 3.22.6+ for GHSA-7589-6fvf-x4pw (ReDoS); same major, CLI-only."
 }

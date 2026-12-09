@@ -5,7 +5,7 @@ import { adminAccessOf, tenantAccessOf } from '../middleware/authorize.middlewar
 import { asyncHandler } from '../lib/async-handler.js';
 import { UnauthorizedError } from '../lib/errors.js';
 import { identify, requireAuth } from '../middleware/authenticate.middleware.js';
-import { authLimiter, passwordResetLimiter } from '../middleware/rate-limit.middleware.js';
+import { authIpLimiter, authLimiter, passwordResetLimiter } from '../middleware/rate-limit.middleware.js';
 import { requireTrustedOrigin } from '../middleware/transport-security.middleware.js';
 import { noBody, validate } from '../middleware/validate.middleware.js';
 import {
@@ -14,18 +14,23 @@ import {
   forgotPasswordSchema,
   refreshSchema,
   resetPasswordSchema,
+  challengeResendSchema,
   secondFactorLoginSchema,
   sessionIdParam,
+  stepUpCodeSchema,
   tenantLoginSchema,
   twoFactorCodeSchema,
   twoFactorDisableSchema,
+  twoFactorEmailMethodSchema,
   twoFactorPasswordSchema,
+  twoFactorRecoverySchema,
 } from '../schemas/auth.schemas.js';
 import {
   changeOwnPassword,
   loginAdmin,
   loginAdminSecondFactor,
   loginTenant,
+  loginTenantSecondFactor,
   logout,
   logoutEverywhere,
   refresh,
@@ -38,8 +43,12 @@ import {
   disableOwn,
   getTwoFactor,
   regenerateRecoveryCodes,
+  resendChallengeCode,
+  sendStepUpCode,
+  setEmailMethod,
 } from '../services/two-factor.service.js';
-import { REALM, parseDuration } from '../services/token.service.js';
+import { REALM, parseDuration, sessionOfRefreshToken } from '../services/token.service.js';
+import { botGuard } from '../middleware/bot-guard.middleware.js';
 
 const router = Router();
 
@@ -52,22 +61,33 @@ const REFRESH_COOKIE = 'refresh_token';
  * the SPA, and a 15-minute token in memory is a far smaller prize than a
  * 30-day one in `localStorage`.
  *
- * `sameSite: 'lax'` is enough here — the cookie is only ever sent to
- * `/v1/auth/refresh` and `/v1/auth/logout`, both POST, and a cross-site POST
- * does not carry a lax cookie.
+ * `sameSite: 'strict'` (security phase; was `lax`): the web app calls the API
+ * on its own origin (`/v1` is proxied), so the cookie is always first-party and
+ * no cross-site navigation or form ever needs to carry it. `requireTrustedOrigin`
+ * is the second lock on the same door.
  */
 function setRefreshCookie(res, token) {
   res.cookie(REFRESH_COOKIE, token, {
     httpOnly: true,
     secure: isProduction,
-    sameSite: 'lax',
+    sameSite: 'strict',
     path: '/v1/auth',
     maxAge: parseDuration(env.REFRESH_TOKEN_TTL),
   });
 }
 
 function clearRefreshCookie(res) {
-  res.clearCookie(REFRESH_COOKIE, { path: '/v1/auth' });
+  res.clearCookie(REFRESH_COOKIE, { path: '/v1/auth', httpOnly: true, secure: isProduction, sameSite: 'strict' });
+}
+
+/** The second step's answer: never the code, only where it went and when to ask again. */
+function challengeBody(result) {
+  return {
+    requiresTwoFactor: true,
+    challenge: result.challenge,
+    method: result.method,
+    ...(result.sentTo ? { sentTo: result.sentTo, retryAfterSeconds: result.retryAfterSeconds } : {}),
+  };
 }
 
 const clientMeta = (req) => ({ ip: req.ip, userAgent: req.get('user-agent') });
@@ -78,14 +98,14 @@ const clientMeta = (req) => ({ ip: req.ip, userAgent: req.get('user-agent') });
 
 router.post(
   '/admin/login',
+  botGuard('login'),
+  authIpLimiter,
   authLimiter,
   validate({ body: adminLoginSchema }),
   asyncHandler(async (req, res) => {
     const result = await loginAdmin({ ...req.body, ...clientMeta(req) });
-    // Two-step sign-in on: the password earned a challenge, not a session.
-    if (result.requiresTwoFactor) {
-      return res.json({ requiresTwoFactor: true, challenge: result.challenge });
-    }
+    // Two-step sign-in: the password earned a challenge, not a session.
+    if (result.requiresTwoFactor) return res.json(challengeBody(result));
     return sendAdminSession(res, result);
   }),
 );
@@ -93,6 +113,7 @@ router.post(
 /** The second step of an admin sign-in (Phase 40.4). */
 router.post(
   '/admin/login/2fa',
+  authIpLimiter,
   authLimiter,
   validate({ body: secondFactorLoginSchema }),
   asyncHandler(async (req, res) => {
@@ -113,6 +134,8 @@ function sendAdminSession(res, result) {
 
 router.post(
   '/login',
+  botGuard('login'),
+  authIpLimiter,
   authLimiter,
   validate({ body: tenantLoginSchema }),
   asyncHandler(async (req, res) => {
@@ -130,17 +153,44 @@ router.post(
         tenants: result.tenants,
       });
     }
-
-    setRefreshCookie(res, result.refreshToken);
-    return res.json({
-      accessToken: result.accessToken,
-      expiresIn: Math.floor(parseDuration(env.ACCESS_TOKEN_TTL) / 1000),
-      user: result.user,
-      tenant: result.tenant,
-      realm: REALM.TENANT,
-    });
+    if (result.requiresTwoFactor) return res.json(challengeBody(result));
+    return sendTenantSession(res, result);
   }),
 );
+
+/** The second step of a workspace sign-in (security phase). */
+router.post(
+  '/login/2fa',
+  authIpLimiter,
+  authLimiter,
+  validate({ body: secondFactorLoginSchema }),
+  asyncHandler(async (req, res) => {
+    sendTenantSession(res, await loginTenantSecondFactor({ ...req.body, ...clientMeta(req) }));
+  }),
+);
+
+/** Another emailed code for a sign-in in progress (either portal). */
+router.post(
+  '/login/2fa/resend',
+  botGuard('login'),
+  authIpLimiter,
+  authLimiter,
+  validate({ body: challengeResendSchema }),
+  asyncHandler(async (req, res) => {
+    res.json({ data: await resendChallengeCode(req.body.challenge) });
+  }),
+);
+
+function sendTenantSession(res, result) {
+  setRefreshCookie(res, result.refreshToken);
+  res.json({
+    accessToken: result.accessToken,
+    expiresIn: Math.floor(parseDuration(env.ACCESS_TOKEN_TTL) / 1000),
+    user: result.user,
+    tenant: result.tenant,
+    realm: REALM.TENANT,
+  });
+}
 
 // -----------------------------------------------------------------------------
 // Refresh / logout
@@ -179,11 +229,28 @@ router.post(
   '/logout',
   requireTrustedOrigin(REFRESH_COOKIE),
   validate({ body: noBody }),
-  identify,
+  // Not `identify`: an expired access token must not stop a sign-out.
   asyncHandler(async (req, res) => {
-    if (req.auth?.kind === 'user' && req.auth.sessionId) {
-      await logout(req.auth.sessionId);
+    const ended = new Set();
+    try {
+      await new Promise((resolve, reject) => identify(req, res, (error) => (error ? reject(error) : resolve())));
+      if (req.auth?.kind === 'user' && req.auth.sessionId && !req.auth.impersonator) ended.add(req.auth.sessionId);
+    } catch {
+      /* an expired or revoked token still gets signed out below */
     }
+    /*
+     * Security phase: the refresh cookie's session ends too. Before, signing
+     * out with an expired access token cleared the cookie in this browser but
+     * left the session alive on the server — a copied refresh token kept
+     * working for 30 days.
+     */
+    const presented = req.cookies?.[REFRESH_COOKIE];
+    if (presented) {
+      // Only when the secret matches: a session id alone must not sign anybody out.
+      const sessionId = await sessionOfRefreshToken(presented);
+      if (sessionId) ended.add(sessionId);
+    }
+    for (const sessionId of ended) await logout(sessionId);
     clearRefreshCookie(res);
     // Always 204, even without a valid token: "log me out" should never fail.
     res.status(204).end();
@@ -211,6 +278,7 @@ router.post(
 
 router.post(
   '/forgot-password',
+  botGuard('reset'),
   passwordResetLimiter,
   validate({ body: forgotPasswordSchema }),
   asyncHandler(async (req, res) => {
@@ -222,6 +290,7 @@ router.post(
 
 router.post(
   '/admin/forgot-password',
+  botGuard('reset'),
   passwordResetLimiter,
   validate({ body: forgotPasswordSchema }),
   asyncHandler(async (req, res) => {
@@ -266,15 +335,15 @@ router.post(
 );
 
 // -----------------------------------------------------------------------------
-// Two-step sign-in, for the signed-in member of staff (Phase 40.4)
+// Two-step sign-in on your own account, either portal (Phase 40.4 + security)
 // -----------------------------------------------------------------------------
 
-/** Staff only, and never while viewing a workspace as someone else. */
-function ownAdminAccount(req) {
-  if (req.auth.kind !== 'user' || req.auth.realm !== REALM.ADMIN || req.auth.impersonator) {
-    throw new UnauthorizedError('Two-step sign-in is for staff accounts.');
+/** The signed-in person themselves — never an API key, never while viewing as someone. */
+function ownAccount(req) {
+  if (req.auth.kind !== 'user' || req.auth.impersonator) {
+    throw new UnauthorizedError('Only the account holder can change two-step sign-in.');
   }
-  return req.auth.userId;
+  return { realm: req.auth.realm, id: req.auth.userId, sessionId: req.auth.sessionId };
 }
 
 router.get(
@@ -282,7 +351,21 @@ router.get(
   identify,
   requireAuth,
   asyncHandler(async (req, res) => {
-    res.json({ data: await getTwoFactor(ownAdminAccount(req)) });
+    const { realm, id } = ownAccount(req);
+    res.json({ data: await getTwoFactor(realm, id) });
+  }),
+);
+
+/** A code to the account's own address, before any change below. Never in the response. */
+router.post(
+  '/2fa/email-code',
+  identify,
+  requireAuth,
+  authLimiter,
+  validate({ body: stepUpCodeSchema }),
+  asyncHandler(async (req, res) => {
+    const { realm, id, sessionId } = ownAccount(req);
+    res.json({ data: await sendStepUpCode(realm, id, req.body.purpose, sessionId) });
   }),
 );
 
@@ -293,8 +376,9 @@ router.post(
   authLimiter,
   validate({ body: twoFactorPasswordSchema }),
   asyncHandler(async (req, res) => {
+    const { realm, id, sessionId } = ownAccount(req);
     res.set('Cache-Control', 'no-store');
-    res.json({ data: await beginSetup(ownAdminAccount(req), req.body) });
+    res.json({ data: await beginSetup(realm, id, { ...req.body, sessionId }) });
   }),
 );
 
@@ -305,8 +389,9 @@ router.post(
   authLimiter,
   validate({ body: twoFactorCodeSchema }),
   asyncHandler(async (req, res) => {
+    const { realm, id } = ownAccount(req);
     res.set('Cache-Control', 'no-store');
-    res.json({ data: await confirmSetup(ownAdminAccount(req), req.body) });
+    res.json({ data: await confirmSetup(realm, id, req.body) });
   }),
 );
 
@@ -317,7 +402,8 @@ router.post(
   authLimiter,
   validate({ body: twoFactorDisableSchema }),
   asyncHandler(async (req, res) => {
-    res.json({ data: await disableOwn(ownAdminAccount(req), req.body) });
+    const { realm, id, sessionId } = ownAccount(req);
+    res.json({ data: await disableOwn(realm, id, { ...req.body, sessionId }) });
   }),
 );
 
@@ -326,10 +412,24 @@ router.post(
   identify,
   requireAuth,
   authLimiter,
-  validate({ body: twoFactorCodeSchema }),
+  validate({ body: twoFactorRecoverySchema }),
   asyncHandler(async (req, res) => {
+    const { realm, id, sessionId } = ownAccount(req);
     res.set('Cache-Control', 'no-store');
-    res.json({ data: await regenerateRecoveryCodes(ownAdminAccount(req), req.body) });
+    res.json({ data: await regenerateRecoveryCodes(realm, id, { ...req.body, sessionId }) });
+  }),
+);
+
+/** Workspace people: emailed codes at sign-in on or off (password + emailed code). */
+router.post(
+  '/2fa/email',
+  identify,
+  requireAuth,
+  authLimiter,
+  validate({ body: twoFactorEmailMethodSchema }),
+  asyncHandler(async (req, res) => {
+    const { realm, id, sessionId } = ownAccount(req);
+    res.json({ data: await setEmailMethod(realm, id, { ...req.body, sessionId }) });
   }),
 );
 

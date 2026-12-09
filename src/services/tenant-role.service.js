@@ -262,6 +262,10 @@ export async function updateTenantRole(tenantId, actor, id, { name, description,
     throw new ConflictError('Built-in roles cannot be edited. Copy it to make a role you can change.');
   }
   const before = presentCustom(await findCustom(tenantId, id));
+  // Security phase: editing a role at all — renaming it, or taking permissions
+  // away from everybody who holds it — needs the actor to cover what it grants
+  // now. Otherwise a team manager could strip a more powerful colleague's role.
+  assertMayGrant(actor, before.permissions);
   if (name !== undefined) await assertNameFree(tenantId, name, id);
 
   let keys;

@@ -180,6 +180,12 @@ export const ADMIN_RESOURCES = [
       { key: 'run_jobs', label: 'Run any scheduled job by hand', level: 'manage' },
     ],
   },
+  {
+    key: 'site',
+    label: 'Site Configuration',
+    description: 'The public website: company and contact details, logo, legal pages and theme (Phase 41).',
+    actions: [{ key: 'manage', label: 'Edit the website, its legal pages and theme', level: 'manage' }],
+  },
 ];
 
 /** Every permission key, `resource:action`. */
