@@ -1,18 +1,18 @@
-# agentsaas
+# nexatechinnovationagent
 
-Official Python SDK for the AI-Agent SaaS platform v1 API.
+Official Python SDK for the Nexatech Innovation Agent platform v1 API.
 
 Standard library only. Python 3.9 or later.
 
 ```bash
-pip install agentsaas
+pip install nexatechinnovationagent
 ```
 
 ## Ask a question
 
 ```python
 import os
-from agentsaas import AgentClient
+from nexatechinnovationagent import AgentClient
 
 client = AgentClient(
     api_key=os.environ["AGENT_API_KEY"],
@@ -24,6 +24,12 @@ result = client.ask("Do you deliver on Sundays?")
 print(result["answer"])
 print([c["label"] for c in result["citations"]])
 ```
+
+### Code in an answer
+
+`result["description"]` is the explanation without code; `result["code"]` is a
+list of `{"language": "html", "content": "..."}`, one per code block the
+answer quoted (for example a page's HTML).
 
 ### `answered=False` is not an error
 
@@ -62,7 +68,7 @@ Using your own thread id means you never have to store ours.
 ## Errors
 
 ```python
-from agentsaas import AgentError
+from nexatechinnovationagent import AgentError
 
 try:
     client.ask("Hello?")

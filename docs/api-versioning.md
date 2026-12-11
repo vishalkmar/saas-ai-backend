@@ -201,9 +201,9 @@ down before it is needed rather than invented under pressure.
 
 | SDK | Version | Tracks |
 | --- | --- | --- |
-| [`@agentsaas/sdk`](../sdks/node) | `1.x` | `v1` |
-| [`agentsaas`](../sdks/python) | `1.x` | `v1` |
-| [`agentsaas/sdk`](../sdks/php) | `1.x` | `v1` |
+| [`nexatechinnovationagent`](../sdks/node) | `1.x` | `v1` |
+| [`nexatechinnovationagent`](../sdks/python) | `1.x` | `v1` |
+| [`nexatechinnovationagent/sdk`](../sdks/php) | `1.x` | `v1` |
 
 Each SDK's major version tracks the API's. A `1.x` SDK will never require a `v2`
 endpoint, and upgrading within `1.x` will never require a code change on your

@@ -196,8 +196,8 @@ const schema = z.object({
    * one customer points it at a large site and it walks the whole thing, the
    * complaint — and the block — lands on us, not on them.
    */
-  CRAWL_MAX_PAGES: z.coerce.number().int().positive().max(500).default(50),
-  CRAWL_MAX_DEPTH: z.coerce.number().int().min(0).max(5).default(3),
+  CRAWL_MAX_PAGES: z.coerce.number().int().positive().max(1000).default(300),
+  CRAWL_MAX_DEPTH: z.coerce.number().int().min(0).max(5).default(5),
   /// Minimum gap between requests, raised when a site's `Crawl-delay` asks for
   /// more. One request per second is the widely accepted floor for politeness.
   CRAWL_DELAY_MS: z.coerce.number().int().min(0).default(1_000),

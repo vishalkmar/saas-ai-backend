@@ -1,17 +1,17 @@
-# @agentsaas/sdk
+# nexatechinnovationagent
 
-Official Node.js SDK for the AI-Agent SaaS platform v1 API.
+Official Node.js SDK for the Nexatech Innovation Agent platform v1 API.
 
 Zero dependencies. Node 18 or later.
 
 ```bash
-npm install @agentsaas/sdk
+npm install nexatechinnovationagent
 ```
 
 ## Ask a question
 
 ```js
-import { AgentClient } from '@agentsaas/sdk';
+import { AgentClient } from 'nexatechinnovationagent';
 
 const client = new AgentClient({
   apiKey: process.env.AGENT_API_KEY,
@@ -23,6 +23,22 @@ const result = await client.ask('Do you deliver on Sundays?');
 console.log(result.answer);
 console.log(result.citations.map((c) => c.label));
 ```
+
+### Code in an answer
+
+Ask for code ("give me the landing page's HTML") and the answer quotes it from
+what the agent was trained on. `description` is the explanation without the
+code; `code` is every code block, with its language:
+
+```js
+const result = await client.ask('Give me the landing page hero section code');
+console.log(result.description); // what it is and what it does
+for (const block of result.code) {
+  console.log(block.language, block.content); // e.g. 'html', '<section class="hero">…'
+}
+```
+
+Show `content` as text in a code view; never insert it into a page as HTML.
 
 ### `answered: false` is not an error
 
@@ -59,7 +75,7 @@ await client.ask('And on public holidays?', { externalId: `ticket-${ticket.id}` 
 ## Errors
 
 ```js
-import { AgentError } from '@agentsaas/sdk';
+import { AgentError } from 'nexatechinnovationagent';
 
 try {
   await client.ask('Hello?');

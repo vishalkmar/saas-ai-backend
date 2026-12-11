@@ -102,5 +102,8 @@ export const updateLiveApiSchema = z
   .refine((value) => Object.keys(value).length > 0, 'Nothing to change.');
 
 export const testLiveApiSchema = z
-  .object({ values: z.record(z.string().max(40), z.string().max(200)).default({}) })
+  .object({
+    values: z.record(z.string().max(40), z.string().max(200)).default({}),
+    question: z.string().trim().max(2000).optional(),
+  })
   .strict();

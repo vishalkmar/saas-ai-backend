@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace AgentSaas;
+namespace NexatechInnovationAgent;
 
 /**
  * An error from the API (module 26.04).

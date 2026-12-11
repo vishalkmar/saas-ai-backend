@@ -83,7 +83,8 @@ const TYPES = {
      * to the customer on the setup screen — they are how somebody recognises
      * which connection this is, and hiding them would make the screen useless.
      */
-    secrets: ['password'],
+    // 2026-12-11: plus the SSH tunnel's key, password and key passphrase.
+    secrets: ['password', 'sshPassword', 'sshPrivateKey', 'sshPassphrase'],
     feature: 'custom_database',
     required: ['engine', 'host', 'database', 'user', 'password'],
   },
@@ -377,6 +378,21 @@ function storedCredentials(integration) {
 async function readCredentials(integration) {
   const definition = TYPES[integration.type];
   const plain = storedCredentials(integration);
+
+  /*
+   * 2026-12-11: the SSH server's host key, pinned on the first successful
+   * check (it lives in `config`, which the check writes). Only for the same SSH
+   * host: pointing the connection at a new server starts a new pin.
+   */
+  if (
+    integration.type === 'DATABASE' &&
+    plain.sshHost &&
+    !plain.sshHostKey &&
+    integration.config?.sshHost === plain.sshHost &&
+    integration.config?.sshHostKey
+  ) {
+    plain.sshHostKey = integration.config.sshHostKey;
+  }
 
   for (const field of definition?.required ?? []) {
     if (!plain[field]) {

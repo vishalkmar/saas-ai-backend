@@ -310,7 +310,10 @@ describe('crawling a site', () => {
 
     // Following it would mean crawling somebody the customer has no
     // relationship with, from our IP address.
-    expect(site.hits.filter((path) => path !== '/robots.txt')).toEqual(['/']);
+    // robots.txt and the sitemap (2026-12-10) are the site's own files, not pages.
+    expect(site.hits.filter((path) => !['/robots.txt', '/sitemap.xml', '/sitemap_index.xml'].includes(path))).toEqual([
+      '/',
+    ]);
   });
 
   it('fetches each page once however many times it is linked', async () => {
@@ -613,5 +616,84 @@ describe('one workspace cannot reach another’s crawls', () => {
     const res = await as(token).post('/v1/tenant/data-sources/00000000-0000-4000-8000-000000000000/recrawl');
 
     expect(res.status).toBe(404);
+  });
+});
+
+// =============================================================================
+//  A whole website, understood (2026-12-10)
+// =============================================================================
+
+describe('reading a whole website', () => {
+  it('finds pages from the sitemap that nothing links to', async () => {
+    site.routes.set('/', [200, 'text/html', page('Home', '<h1>Acme</h1><p>Welcome to Acme widgets.</p>')]);
+    site.routes.set('/sitemap.xml', [
+      200,
+      'application/xml',
+      `<?xml version="1.0"?><urlset><url><loc>${origin}/</loc></url><url><loc>${origin}/hidden-offer</loc></url></urlset>`,
+    ]);
+    site.routes.set('/hidden-offer', [200, 'text/html', page('Secret offer', '<p>Half price on Tuesdays.</p>')]);
+
+    const token = await login(owner.email);
+    const { dataSourceId, outcome } = await crawl(token, { url: `${origin}/`, depth: 1 });
+    expect(outcome.outcome).toBe('succeeded');
+    expect(site.hits).toContain('/hidden-offer');
+
+    const chunks = await readChunks(dataSourceId);
+    expect(chunks.map((chunk) => chunk.content).join('\n')).toContain('Half price on Tuesdays.');
+  });
+
+  it('keeps each page’s route, structure and HTML source, and a site map of every page', async () => {
+    site.routes.set('/', [
+      200,
+      'text/html',
+      `<!doctype html><html><head><title>Acme</title><meta name="description" content="Widgets for everyone"></head>
+       <body><nav><a href="/pricing">Pricing</a></nav>
+       <main><section class="hero">
+         <h1>Build faster</h1>
+         <button>Start free</button>
+       </section></main><script>secret()</script></body></html>`,
+    ]);
+    site.routes.set('/pricing', [200, 'text/html', page('Pricing', '<p>Starter costs 999.</p>')]);
+
+    const token = await login(owner.email);
+    const { dataSourceId } = await crawl(token, { url: `${origin}/`, depth: 1 });
+    const chunks = await readChunks(dataSourceId);
+    const all = chunks.map((chunk) => chunk.content).join('\n');
+
+    // The home page says it is the landing page, and gives its route and description.
+    expect(all).toMatch(/This is the home page — the landing page/);
+    expect(all).toContain('Page description: Widgets for everyone');
+    // Its structure: links (routes) and buttons.
+    expect(all).toContain(`Link: Pricing → ${origin}/pricing`);
+    expect(all).toContain('Buttons: Start free');
+    // Its source, as its own code passage, indentation kept and scripts removed.
+    const code = chunks.filter((chunk) => chunk.metadata?.kind === 'code');
+    expect(code.length).toBeGreaterThan(0);
+    expect(code[0].content).toContain('```html');
+    expect(code[0].content).toContain('<section class="hero">\n         <h1>Build faster</h1>');
+    expect(code[0].content).not.toContain('secret()');
+    expect(code[0].metadata.url).toBe(`${origin}/`);
+    // A site map lists every route.
+    expect(all).toMatch(/Site map of 127\.0\.0\.1/);
+    expect(all).toMatch(/\/pricing — Pricing/);
+  });
+
+  it('hands a "landing page code" question the home page’s HTML', async () => {
+    site.routes.set('/', [200, 'text/html', page('Acme', '<section class="hero"><h1>Build faster</h1></section>')]);
+    const token = await login(owner.email);
+    await crawl(token, { url: `${origin}/`, depth: 0 });
+
+    const { codePassagesFor } = await import('../../src/services/retrieval.service.js');
+    const code = await runAsSystem('code passages', () =>
+      codePassagesFor({ tenantId: tenant.id, agentId: agent.id, question: 'landing page ka code do', passages: [] }),
+    );
+    expect(code.length).toBeGreaterThan(0);
+    expect(code[0].content).toContain('<section class="hero">');
+    expect(code[0].source.url).toBe(`${origin}/`);
+
+    const none = await runAsSystem('no code', () =>
+      codePassagesFor({ tenantId: tenant.id, agentId: agent.id, question: 'What are your prices?', passages: [] }),
+    );
+    expect(none).toEqual([]);
   });
 });

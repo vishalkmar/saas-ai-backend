@@ -20,6 +20,7 @@ export const TENANT_SCOPED_MODELS = new Set([
   'Agent',
   'SystemPromptConfig',
   'DataSource',
+  'DataSync',
   'IngestionJob',
   'KnowledgeChunk',
   'Integration',

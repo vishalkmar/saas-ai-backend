@@ -71,11 +71,17 @@ function idFor(path, param) {
     answers: A.trainedAnswerId,
     'live-apis': A.liveApiId,
     roles: A.roleId,
+    syncs: A.syncId,
   }[segment];
 }
 
 /** A body each route accepts, so the request gets past validation. */
 const BODIES = {
+  'POST /v1/data-sync/agents/:agentId/syncs': { kind: 'URL', name: 'Hijack', url: 'https://example.com/feed' },
+  'POST /v1/data-sync/agents/:agentId/preview': { kind: 'URL', url: 'https://example.com/feed' },
+  'PATCH /v1/data-sync/syncs/:id': { status: 'PAUSED' },
+  'POST /v1/data-sync/syncs/:id/run': {},
+  'POST /v1/data-sync/agents/:agentId/key': {},
   'PATCH /v1/tenant/team/:id/role': { role: 'DEVELOPER' },
   'PUT /v1/tenant/team/:id/permissions': { allow: [], deny: ['inbox:read'] },
   'PUT /v1/tenant/agents/:id/prompt/draft': { personaName: 'Hijacked' },
@@ -155,6 +161,7 @@ async function snapshot() {
     }),
     liveApis: await prisma.liveApi.findMany({ where: { tenantId: A.tenantId }, orderBy: { id: 'asc' } }),
     role: await prisma.role.findUnique({ where: { id: A.roleId } }),
+    sync: await prisma.dataSync.findUnique({ where: { id: A.syncId } }),
   }));
 }
 
@@ -374,6 +381,19 @@ beforeAll(async () => {
           description: 'Order status by order number.',
           url: 'https://example.com/orders/{{order_id}}',
           params: [{ name: 'order_id', required: true }],
+        },
+      })
+    ).id;
+
+    // 2026-12-11: a data sync of tenant A's agent.
+    A.syncId = (
+      await prisma.dataSync.create({
+        data: {
+          tenantId: A.tenantId,
+          agentId: A.agentId,
+          kind: 'URL',
+          name: 'A products',
+          config: { url: 'https://example.com/products', idField: 'id' },
         },
       })
     ).id;

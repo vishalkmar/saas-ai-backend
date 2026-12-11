@@ -181,10 +181,22 @@ describe('creating an agent', () => {
     expect(res.status).toBe(422);
   });
 
-  it('issues another key for one agent when asked', async () => {
-    const res = await as(tokens.a).post(`/v1/ai-agents/${created.agent.id}/keys`).send({ type: 'LIVE' });
-    expect(res.status).toBe(201);
-    expect(res.body.data.key).toMatch(/^sk_live_/);
+  it('replaces an agent’s key of that type: one test and one live key each (2026-12-10)', async () => {
+    const first = (await as(tokens.a).post(`/v1/ai-agents/${created.agent.id}/keys`).send({ type: 'LIVE' })).body
+      .data;
+    expect(first.key).toMatch(/^sk_live_/);
+    expect((await withKey(first.key).post('/v1/chat').send({ question: 'Hi' })).status).not.toBe(401);
+
+    const second = await as(tokens.a).post(`/v1/ai-agents/${created.agent.id}/keys`).send({ type: 'LIVE' });
+    expect(second.status).toBe(201);
+    expect(second.body.data.replaced).toBe(1);
+    // The old key stops working the moment the new one exists.
+    expect((await withKey(first.key).post('/v1/chat').send({ question: 'Hi' })).status).toBe(401);
+
+    const row = (await as(tokens.a).get('/v1/ai-agents')).body.data.agents.find((a) => a.id === created.agent.id);
+    expect(row.keys.filter((key) => key.type === 'LIVE')).toHaveLength(1);
+    expect(row.liveKey.keyPrefix).toBe(second.body.data.keyPrefix);
+    expect(row.testKey).not.toBeNull();
   });
 
   it('renames an agent', async () => {

@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace AgentSaas;
+namespace NexatechInnovationAgent;
 
 /**
  * The official PHP SDK for the v1 public API (module 26.04).
@@ -253,7 +253,7 @@ final class AgentClient
                 'Authorization: Bearer ' . $this->apiKey,
                 'Content-Type: application/json',
                 'Accept: ' . ($stream ? 'text/event-stream' : 'application/json'),
-                'User-Agent: agent-sdk-php/' . self::VERSION,
+                'User-Agent: nexatechinnovationagent-php/' . self::VERSION,
             ], $this->timeout, $onChunk);
 
             if ($response['status'] >= 200 && $response['status'] < 300) {

@@ -204,7 +204,7 @@ export class AgentClient {
             Authorization: `Bearer ${this.apiKey}`,
             'Content-Type': 'application/json',
             Accept: stream ? 'text/event-stream' : 'application/json',
-            'User-Agent': `agent-sdk-node/${VERSION}`,
+            'User-Agent': `nexatechinnovationagent-node/${VERSION}`,
           },
           body: body === undefined ? undefined : JSON.stringify(body),
           signal: controller.signal,

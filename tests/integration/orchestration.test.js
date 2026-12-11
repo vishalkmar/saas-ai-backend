@@ -427,6 +427,7 @@ describe('answering a grounded question', () => {
     // The trace is what the playground shows and what makes a bad answer
     // diagnosable, so its shape is part of the contract.
     expect(trace.map((entry) => entry.step)).toEqual([
+      'live_api',
       'retrieve',
       'decide',
       'generate',
@@ -661,8 +662,18 @@ describe('resolving a follow-up', () => {
 
 describe('citations', () => {
   const passages = [
-    { id: 'c1', content: 'first passage text', similarity: 0.9, source: { id: 's1', name: 'a.pdf', page: 2 } },
-    { id: 'c2', content: 'second passage text', similarity: 0.8, source: { id: 's1', name: 'a.pdf', page: 5 } },
+    {
+      id: 'c1',
+      content: 'first passage text',
+      similarity: 0.9,
+      source: { id: 's1', name: 'a.pdf', page: 2 },
+    },
+    {
+      id: 'c2',
+      content: 'second passage text',
+      similarity: 0.8,
+      source: { id: 's1', name: 'a.pdf', page: 5 },
+    },
   ];
 
   it('keeps the markers the model actually wrote', () => {
@@ -671,6 +682,14 @@ describe('citations', () => {
     expect(cites[0].marker).toBe(2);
     expect(cites[0].page).toBe(5);
     expect(cites[0].inferred).toBe(false);
+  });
+
+  it('recognizes numeric Unicode citation brackets used by the live model', () => {
+    for (const answer of ['Email address【2】', 'Email address［2］']) {
+      const cites = citationsFrom(answer, passages);
+      expect(cites).toHaveLength(1);
+      expect(cites[0]).toMatchObject({ marker: 2, inferred: false });
+    }
   });
 
   it('drops a marker pointing past the end of the list', () => {
@@ -817,9 +836,7 @@ describe('a conversation', () => {
 
     expect(result.conversationId).toBeTruthy();
 
-    const conversation = await asTenant(tenantA.id, () =>
-      getConversation(tenantA.id, result.conversationId),
-    );
+    const conversation = await asTenant(tenantA.id, () => getConversation(tenantA.id, result.conversationId));
 
     expect(conversation.messageCount).toBe(2);
     expect(conversation.messages.map((message) => message.role)).toEqual(['USER', 'ASSISTANT']);
@@ -972,9 +989,7 @@ describe('the ask endpoint', () => {
     const token = await login(ownerA.email);
     scriptReplies('Refunds take thirty days [1].');
 
-    const res = await as(token)
-      .post('/v1/tenant/ask')
-      .send({ agentId: supportAgent.id, question: REFUND_Q });
+    const res = await as(token).post('/v1/tenant/ask').send({ agentId: supportAgent.id, question: REFUND_Q });
 
     expect(res.status).toBe(200);
     expect(res.body.data.answered).toBe(true);
@@ -995,9 +1010,7 @@ describe('the ask endpoint', () => {
     expect(list.status).toBe(200);
     expect(list.body.data.some((row) => row.id === asked.body.data.conversationId)).toBe(true);
 
-    const transcript = await as(token).get(
-      `/v1/tenant/conversations/${asked.body.data.conversationId}`,
-    );
+    const transcript = await as(token).get(`/v1/tenant/conversations/${asked.body.data.conversationId}`);
     expect(transcript.status).toBe(200);
     expect(transcript.body.data.messages).toHaveLength(2);
   });
@@ -1005,9 +1018,7 @@ describe('the ask endpoint', () => {
   it('rejects an empty question', async () => {
     const token = await login(ownerA.email);
 
-    const res = await as(token)
-      .post('/v1/tenant/ask')
-      .send({ agentId: supportAgent.id, question: '   ' });
+    const res = await as(token).post('/v1/tenant/ask').send({ agentId: supportAgent.id, question: '   ' });
 
     expect(res.status).toBe(422);
   });

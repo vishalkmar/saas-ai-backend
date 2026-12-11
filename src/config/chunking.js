@@ -158,6 +158,18 @@ export const CHUNK_STRATEGIES = {
       "another's passages — and the section path names the page a citation came from.",
   },
 
+  RECORD: {
+    mode: 'prose',
+    targetChars: 1_500,
+    maxChars: 2_400,
+    overlapChars: 0,
+    splitOnHeadings: true,
+    repeatHeading: true,
+    rationale:
+      'One record from the customer\'s platform (a product, an article, a listing). Usually one passage; ' +
+      'the title is repeated on every passage of a long one so each stays attributable.',
+  },
+
   HTML_SNIPPET: {
     mode: 'prose',
     targetChars: 1_200,

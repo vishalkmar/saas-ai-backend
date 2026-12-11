@@ -36,6 +36,8 @@ import {
   resolveAgent,
 } from '../services/public-api.service.js';
 import { recordUsage } from '../services/usage.service.js';
+import { listRecordsQuerySchema, pushRecordsSchema, removeRecordsSchema } from '../schemas/data-sync.schemas.js';
+import { deleteRecords, listRecords, pushSyncFor, upsertRecords } from '../services/data-sync.service.js';
 
 const log = createLogger('public-api');
 
@@ -358,6 +360,52 @@ router.delete(
   validate({ params: idParamSchema }),
   asyncHandler(async (req, res) => {
     res.json({ data: await removePublicDocument(req.auth.apiKey, req.params.id) });
+  }),
+);
+
+// =============================================================================
+// Records: keeping an agent in step with your platform (scope: train, 2026-12-11)
+// =============================================================================
+
+/**
+ * Add or update records — products, articles, listings, anything — by your own
+ * id. Send what changed, whenever it changes. Unchanged content is not
+ * re-learned. 202: learning happens in the background, within seconds.
+ */
+router.put(
+  '/knowledge/records',
+  ...keyed,
+  requireScope(API_SCOPES.TRAIN),
+  validate({ body: pushRecordsSchema }),
+  asyncHandler(async (req, res) => {
+    const agentId = await resolveAgent(req.auth.apiKey, req.body.agentId);
+    const sync = await pushSyncFor(req.auth.apiKey.tenantId, agentId);
+    const counts = await upsertRecords({ tenantId: req.auth.apiKey.tenantId, agentId, sync, records: req.body.records });
+    res.status(202).json({ data: { agentId, ...counts } });
+  }),
+);
+
+/** Forget records by your id. Their answers stop at once. */
+router.delete(
+  '/knowledge/records',
+  ...keyed,
+  requireScope(API_SCOPES.TRAIN),
+  validate({ body: removeRecordsSchema }),
+  asyncHandler(async (req, res) => {
+    const agentId = await resolveAgent(req.auth.apiKey, req.body.agentId);
+    const sync = await pushSyncFor(req.auth.apiKey.tenantId, agentId);
+    res.json({ data: { agentId, removed: await deleteRecords({ sync, ids: req.body.ids }) } });
+  }),
+);
+
+router.get(
+  '/knowledge/records',
+  ...keyed,
+  requireScope(API_SCOPES.TRAIN),
+  validate({ query: listRecordsQuerySchema }),
+  asyncHandler(async (req, res) => {
+    const agentId = await resolveAgent(req.auth.apiKey, req.query.agentId);
+    res.json({ data: await listRecords(req.auth.apiKey.tenantId, agentId, { query: req.query.q, take: req.query.limit }) });
   }),
 );
 

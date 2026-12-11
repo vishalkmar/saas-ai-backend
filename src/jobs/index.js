@@ -5,6 +5,7 @@ import {
   runRenewalReminders as runContractRenewalReminders,
 } from '../services/contract.service.js';
 import { runCrawlRefresh } from '../services/crawl.service.js';
+import { runDueSyncs } from '../services/data-sync.service.js';
 import { pollAllMailboxes } from '../services/email-channel.service.js';
 import { runIngestionSweep } from '../services/ingestion.service.js';
 // Registers the PARSING and CHUNKING stages as an import side effect, so a
@@ -264,6 +265,18 @@ export function registerAllJobs() {
     schedule: '20 * * * *',
     description: 'Queue websites whose scheduled re-crawl is due',
     handler: () => runCrawlRefresh({}),
+  });
+
+  registerJob({
+    name: 'data-sync:run',
+    /*
+     * 2026-12-11: URL and database syncs that are due. Every ten minutes, so
+     * "hourly" means hourly; at most ten per sweep, each locked while it runs.
+     */
+    schedule: '*/10 * * * *',
+    description: 'Run the data syncs (URL feeds, database queries) that are due',
+    lockTtlMs: 9 * 60_000,
+    handler: () => runDueSyncs({}),
   });
 
   // --- support (Phase 31) ----------------------------------------------------

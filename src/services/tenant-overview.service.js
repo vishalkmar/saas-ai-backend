@@ -56,7 +56,7 @@ export async function getTenantOverview(tenantId, { days = 30, now = new Date() 
       runAsSystem('count data sources by status', () =>
         prisma.dataSource.groupBy({
           by: ['status'],
-          where: { tenantId, deletedAt: null },
+          where: { tenantId, deletedAt: null, type: { not: 'RECORD' } },
           _count: { _all: true },
         }),
       ),

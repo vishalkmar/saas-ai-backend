@@ -1,4 +1,4 @@
-"""Official Python SDK for the AI-Agent SaaS platform v1 API."""
+"""Official Python SDK for the Nexatech Innovation Agent platform v1 API."""
 
 from .client import AgentClient, AgentError
 

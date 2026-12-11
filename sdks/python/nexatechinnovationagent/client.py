@@ -218,7 +218,7 @@ class AgentClient:
             request.add_header("Authorization", f"Bearer {self.api_key}")
             request.add_header("Content-Type", "application/json")
             request.add_header("Accept", "text/event-stream" if stream else "application/json")
-            request.add_header("User-Agent", f"agent-sdk-python/{VERSION}")
+            request.add_header("User-Agent", f"nexatechinnovationagent-python/{VERSION}")
 
             try:
                 opener = self._opener or urllib.request.urlopen

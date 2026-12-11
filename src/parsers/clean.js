@@ -59,6 +59,11 @@ export function cleanDocument(parsed, { removePageNumbers = true } = {}) {
   let removed = 0;
 
   for (const block of parsed.blocks) {
+    // Code is kept exactly as it was written.
+    if (block.kind === 'code') {
+      kept.push(block);
+      continue;
+    }
     if (removePageNumbers && isPageNumber(block.text)) {
       removed += 1;
       continue;

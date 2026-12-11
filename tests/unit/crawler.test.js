@@ -205,6 +205,15 @@ describe('robots.txt', () => {
 // =============================================================================
 
 describe('reading a page', () => {
+  /*
+   * The article text only. Since 2026-12-10 a parsed page also carries a
+   * "Page structure" section (its links, buttons, forms) and its HTML source,
+   * which keep the navigation on purpose; these tests are about the prose.
+   */
+  const article = (parsed) =>
+    parsed.blocks.filter(
+      (b) => b.kind !== 'code' && b.text !== 'Page structure' && !String(b.section ?? '').endsWith('Page structure'),
+    );
   const page = (body, head = '') =>
     `<!doctype html><html lang="en"><head><title>Acme Docs</title>${head}</head><body>${body}</body></html>`;
 
@@ -218,7 +227,9 @@ describe('reading a page', () => {
     `);
 
     const parsed = await parseHtml(html, { url: 'https://acme.test/refunds' });
-    const text = parsed.blocks.map((b) => b.text).join(' ');
+    const text = article(parsed)
+      .map((b) => b.text)
+      .join(' ');
 
     /*
      * The same nav appears on every page of a site. Left in, forty crawled
@@ -235,14 +246,14 @@ describe('reading a page', () => {
     const html = page('<div>Sidebar junk</div><main><p>The actual article.</p></main>');
     const parsed = await parseHtml(html, {});
 
-    expect(parsed.blocks.map((b) => b.text)).toEqual(['The actual article.']);
+    expect(article(parsed).map((b) => b.text)).toEqual(['The actual article.']);
   });
 
   it('keeps heading structure so passages get a section path', async () => {
     const html = page('<main><h1>Refunds</h1><h2>Exceptions</h2><p>Damaged goods have no limit.</p></main>');
     const parsed = await parseHtml(html, {});
 
-    expect(parsed.blocks.at(-1).section).toBe('Refunds › Exceptions');
+    expect(article(parsed).at(-1).section).toBe('Refunds › Exceptions');
   });
 
   it('takes its title from og:title when the page provides one', async () => {
@@ -256,7 +267,7 @@ describe('reading a page', () => {
     );
     const parsed = await parseHtml(html, {});
 
-    expect(parsed.blocks.map((b) => b.text)).toEqual(['Plan | Price', 'Starter | 999']);
+    expect(article(parsed).map((b) => b.text)).toEqual(['Plan | Price', 'Starter | 999']);
   });
 
   it('keeps the line structure of a code sample', async () => {

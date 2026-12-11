@@ -189,10 +189,11 @@ describe('executeApiCall', () => {
     vi.doUnmock('../../src/lib/url-guard.js');
   });
 
-  async function load({ allow = true } = {}) {
+  async function load({ allow = true, stalledDns = false } = {}) {
     vi.doMock('../../src/lib/url-guard.js', async (importOriginal) => ({
       ...(await importOriginal()),
       assertPublicUrl: vi.fn(async (value) => {
+        if (stalledDns) return new Promise(() => {});
         if (!allow || String(value).includes('169.254')) throw new Error('That address is not allowed.');
         return new URL(value);
       }),
@@ -202,14 +203,12 @@ describe('executeApiCall', () => {
 
   it('fills the URL, query and JSON body, and maps the response', async () => {
     const { executeApiCall, mapResponse } = await load();
-    const fetchMock = vi
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValue(
-        new Response(JSON.stringify({ data: { price: 35999 } }), {
-          status: 200,
-          headers: { 'content-type': 'application/json' },
-        }),
-      );
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ data: { price: 35999 } }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
 
     const result = await executeApiCall(
       {
@@ -251,15 +250,30 @@ describe('executeApiCall', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('re-checks every redirect hop', async () => {
+  it('blocks a redirect into another origin before forwarding a request', async () => {
     const { executeApiCall } = await load();
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-      new Response(null, { status: 302, headers: { location: 'http://169.254.169.254/' } }),
-    );
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(null, { status: 302, headers: { location: 'http://169.254.169.254/' } }),
+      );
 
     const result = await executeApiCall({ method: 'GET', url: 'https://api.example.com/go' }, {});
     expect(result.ok).toBe(false);
-    expect(result.error).toMatch(/not allowed/);
+    expect(result.error).toMatch(/Cross-origin redirects are refused/);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('honours cancellation while DNS preflight is still waiting', async () => {
+    const { executeApiCall } = await load({ stalledDns: true });
+    const fetchMock = vi.spyOn(globalThis, 'fetch');
+    const result = await executeApiCall(
+      { method: 'GET', url: 'https://api.example.com/users' },
+      {},
+      { signal: AbortSignal.timeout(100) },
+    );
+    expect(result).toMatchObject({ ok: false, error: expect.stringContaining('deadline expired') });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('hides credentials in the logged URL', async () => {

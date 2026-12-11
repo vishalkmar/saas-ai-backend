@@ -31,6 +31,7 @@ import {
   listConversationsQuerySchema,
   listDocumentsQuerySchema,
 } from '../schemas/public-api.schemas.js';
+import { listRecordsQuerySchema, pushRecordsSchema, removeRecordsSchema } from '../schemas/data-sync.schemas.js';
 
 /**
  * Zod v3 → JSON Schema, for the constructs this API uses.
@@ -137,6 +138,13 @@ export function toJsonSchema(schema) {
       // one; what the server does with it afterwards is not their concern.
       return toJsonSchema(def.schema);
 
+    // 2026-12-11: "a string or a number" (a record's id), and JSON null.
+    case 'ZodUnion':
+      return { anyOf: def.options.map((option) => toJsonSchema(option)) };
+
+    case 'ZodNull':
+      return { type: 'null' };
+
     default:
       /*
        * Deliberately fatal. Emitting `{}` for an unrecognised construct would
@@ -204,6 +212,8 @@ const RESPONSES = {
       'citations',
       'usage',
       'testMode',
+      'description',
+      'code',
     ],
     properties: {
       testMode: {
@@ -215,6 +225,24 @@ const RESPONSES = {
       answer: {
         type: 'string',
         description: 'Answer text, or the fallback text when answered is false. Render as untrusted text.',
+      },
+      description: {
+        type: 'string',
+        description:
+          'The answer without its fenced code blocks: the explanation to show as text. Equal to `answer` when there is no code.',
+      },
+      code: {
+        type: 'array',
+        description:
+          'Each fenced code block the answer quoted (for example a page\'s HTML), in order. Empty when the answer has no code. Display as code, never inject as HTML.',
+        items: {
+          type: 'object',
+          required: ['language', 'content'],
+          properties: {
+            language: { type: ['string', 'null'], example: 'html' },
+            content: { type: 'string', example: '<section class="hero">…</section>' },
+          },
+        },
       },
       answered: {
         type: 'boolean',
@@ -698,6 +726,86 @@ export function buildOpenApiDocument({ serverUrl = '/v1' } = {}) {
           responses: {
             202: jsonResponse('Document', 'Accepted and queued for indexing.'),
             ...errors(400, 401, 403, 404, 422, 429),
+          },
+        },
+      },
+
+      '/knowledge/records': {
+        put: {
+          tags: ['Training'],
+          summary: 'Add or update records (keep the agent in step with your platform)',
+          description: [
+            SCOPE_NOTE('train'),
+            '',
+            'Send your products, articles, listings — anything — by **your own id**, whenever they change:',
+            'after a save, from a queue, or on a schedule. Up to 200 records per call. A record whose',
+            'content has not changed is skipped; a changed one is re-learned. Returns **202**: learning',
+            'happens in the background, normally within seconds. Use the agent\'s *sync key* (Training',
+            'Studio → Data Sync); a key bound to an agent always trains that agent.',
+          ].join('\n'),
+          requestBody: jsonBody(toJsonSchema(pushRecordsSchema)),
+          responses: {
+            202: {
+              description: 'Accepted: what was new, changed and unchanged.',
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    required: ['data'],
+                    properties: {
+                      data: {
+                        type: 'object',
+                        properties: {
+                          agentId: { type: 'string', format: 'uuid' },
+                          created: { type: 'integer' },
+                          updated: { type: 'integer' },
+                          unchanged: { type: 'integer' },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+            ...errors(400, 401, 403, 404, 409, 422, 429),
+          },
+        },
+        delete: {
+          tags: ['Training'],
+          summary: 'Forget records',
+          description: `${SCOPE_NOTE('train')} By your own ids. The agent stops answering from them at once.`,
+          requestBody: jsonBody(toJsonSchema(removeRecordsSchema)),
+          responses: {
+            200: {
+              description: 'How many were removed.',
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    required: ['data'],
+                    properties: { data: { type: 'object', properties: { agentId: { type: 'string' }, removed: { type: 'integer' } } } },
+                  },
+                },
+              },
+            },
+            ...errors(400, 401, 403, 404, 422, 429),
+          },
+        },
+        get: {
+          tags: ['Training'],
+          summary: 'List records',
+          description: `${SCOPE_NOTE('train')} The most recently changed records first, with their learning status.`,
+          parameters: queryParams(listRecordsQuerySchema),
+          responses: {
+            200: {
+              description: 'Records.',
+              content: {
+                'application/json': {
+                  schema: { type: 'object', required: ['data'], properties: { data: { type: 'array', items: { type: 'object' } } } },
+                },
+              },
+            },
+            ...errors(401, 403, 404, 422, 429),
           },
         },
       },

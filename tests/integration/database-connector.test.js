@@ -876,3 +876,45 @@ describe('the database endpoints', () => {
     expect((await request(app).get('/v1/tenant/database/status')).status).toBe(401);
   });
 });
+
+// =============================================================================
+//  Syncing records from the database (2026-12-11)
+// =============================================================================
+
+describe('a database sync', () => {
+  it('turns the rows of a read-only SELECT into records, and refuses anything else', async () => {
+    await connectDatabase();
+    const token = await login(ownerA.email);
+    await as(token).put('/v1/tenant/database/tables').send({ allowedTables: ['public.orders'] });
+
+    const refused = await as(token)
+      .post(`/v1/data-sync/agents/${agentA.id}/syncs`)
+      .send({ kind: 'DATABASE', name: 'Salaries', sql: 'SELECT person, amount FROM salaries' });
+    expect(refused.status).toBe(422);
+
+    const preview = await as(token)
+      .post(`/v1/data-sync/agents/${agentA.id}/preview`)
+      .send({ kind: 'DATABASE', sql: 'SELECT id, customer_name, status, total FROM orders', titleColumn: 'customer_name' });
+    expect(preview.status).toBe(200);
+    expect(preview.body.data.found).toBe(3);
+    expect(preview.body.data.sample[0]).toMatchObject({ title: 'Alex', fields: { status: 'shipped' } });
+
+    const created = await as(token)
+      .post(`/v1/data-sync/agents/${agentA.id}/syncs`)
+      .send({
+        kind: 'DATABASE',
+        name: 'Orders',
+        sql: 'SELECT id, customer_name, status, total FROM orders',
+        titleColumn: 'customer_name',
+        interval: 'daily',
+      });
+    expect(created.status).toBe(201);
+
+    const run = await as(token).post(`/v1/data-sync/syncs/${created.body.data.id}/run`).send({});
+    expect(run.body.data).toMatchObject({ ok: true, fetched: 3, created: 3 });
+
+    // Still read-only: the customer's data is exactly as it was.
+    const rows = await admin('SELECT count(*)::int AS n FROM orders', CUSTOMER_DB);
+    expect(rows.rows[0].n).toBe(3);
+  });
+});

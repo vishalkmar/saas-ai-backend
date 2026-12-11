@@ -108,7 +108,7 @@ async function countUsage(tenantId) {
   const [agents, dataSources, teamMembers] = await runAsSystem('count workspace usage', () =>
     Promise.all([
       prisma.agent.count({ where: { tenantId, deletedAt: null } }),
-      prisma.dataSource.count({ where: { tenantId, deletedAt: null } }),
+      prisma.dataSource.count({ where: { tenantId, deletedAt: null, type: { not: 'RECORD' } } }),
       prisma.tenantUser.count({ where: { tenantId, deletedAt: null } }),
     ]),
   );

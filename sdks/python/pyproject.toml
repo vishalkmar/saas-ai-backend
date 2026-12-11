@@ -3,9 +3,9 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "agentsaas"
+name = "nexatechinnovationagent"
 version = "1.0.0"
-description = "Official Python SDK for the AI-Agent SaaS platform v1 API."
+description = "Official Python SDK for the Nexatech Innovation Agent platform v1 API."
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }
@@ -27,4 +27,4 @@ dependencies = []
 Documentation = "https://docs.example.com/sdks/python"
 
 [tool.setuptools.packages.find]
-include = ["agentsaas*"]
+include = ["nexatechinnovationagent*"]

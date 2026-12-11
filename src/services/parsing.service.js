@@ -13,6 +13,7 @@ import { recordAudit } from './audit.service.js';
 import { crawlSite } from './crawl.service.js';
 import { registerStage } from './ingestion.service.js';
 import { getQuota } from './plan.service.js';
+import { DocumentBuilder } from '../parsers/parsed-document.js';
 
 const log = createLogger('parsing');
 
@@ -236,6 +237,28 @@ async function writeChunks(dataSource, chunks) {
  * honest: it maps a type to a function that reads a buffer, and a crawl is not
  * that.
  */
+/**
+ * A record as a document: its title, where it lives, its text, then every
+ * other field as `name: value`. Fields are what make a product, an order or a
+ * listing answerable ("what does the blue one cost?"), so none is dropped.
+ */
+export function recordToDocument(record, fallbackTitle) {
+  const builder = new DocumentBuilder('RECORD');
+  const title = String(record.title ?? '').trim() || fallbackTitle || `Record ${record.id ?? ''}`.trim();
+  builder.add({ kind: 'heading', level: 1, text: title, ...(record.url ? { url: record.url } : {}) });
+  if (record.url) builder.add({ kind: 'paragraph', text: `Link: ${record.url}`, url: record.url });
+  for (const paragraph of String(record.content ?? '').split(/\n{2,}/)) {
+    if (paragraph.trim()) builder.add({ kind: 'paragraph', text: paragraph, ...(record.url ? { url: record.url } : {}) });
+  }
+  for (const [name, value] of Object.entries(record.fields ?? {})) {
+    if (value === null || value === undefined || value === '') continue;
+    const text = typeof value === 'object' ? JSON.stringify(value) : String(value);
+    builder.add({ kind: 'list_item', text: `${name}: ${text}`, ...(record.url ? { url: record.url } : {}) });
+  }
+  if (builder.blocks.length <= 1) builder.warn('This record has a title and nothing else to learn from.');
+  return builder.withTitle(title).withMeta({ externalId: record.id ?? null, url: record.url ?? null }).build();
+}
+
 async function readAndParse(dataSource, reportProgress) {
   if (dataSource.type === 'WEBPAGE') {
     const settings = dataSource.metadata?.crawl ?? {};
@@ -248,6 +271,12 @@ async function readAndParse(dataSource, reportProgress) {
       sameHostOnly: settings.sameHostOnly !== false,
       onProgress: reportProgress,
     });
+  }
+
+  // 2026-12-11: a record pushed or synced from the customer's platform.
+  if (dataSource.type === 'RECORD') {
+    reportProgress?.(20, 'Reading the record');
+    return recordToDocument(dataSource.metadata?.record ?? {}, dataSource.name);
   }
 
   if (dataSource.type === 'HTML_SNIPPET') {

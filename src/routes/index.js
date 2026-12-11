@@ -32,6 +32,7 @@ import whatsappWebhookRoutes from './whatsapp.webhook.routes.js';
 import webhookRoutes from './webhooks.routes.js';
 import publicPlanRoutes from './plans.public.routes.js';
 import publicSiteRoutes from './site.public.routes.js';
+import dataSyncRoutes from './data-sync.routes.js';
 import publicApiRoutes from './public-api.routes.js';
 import reportRoutes from './reports.routes.js';
 import telegramWebhookRoutes from './telegram.webhook.routes.js';
@@ -155,6 +156,8 @@ router.use('/bots', botRoutes);
 router.use('/inbox', inboxRoutes);
 // Agent training: trained answers and live APIs (2026-11-18).
 router.use('/training', trainingRoutes);
+// 2026-12-11: keeping an agent in step with the customer's platform.
+router.use('/data-sync', dataSyncRoutes);
 
 // Phase 36: staff, the audit log and the system overview (Super Admin).
 router.use('/admin/console', adminConsoleRoutes);

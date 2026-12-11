@@ -20,13 +20,28 @@ import { assertPublicUrl, publicDispatcher, readCapped } from './url-guard.js';
 
 const MAX_REDIRECTS = 3;
 
+// DNS preflight does not accept AbortSignal. Stop waiting when the answer budget expires.
+async function withinDeadline(promise, signal) {
+  let onAbort;
+  const aborted = new Promise((_, reject) => {
+    onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+    if (signal.aborted) onAbort();
+  });
+  try {
+    return await Promise.race([promise, aborted]);
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+  }
+}
+
 /**
  * @param {object} data   the step's settings
  * @param {object} scope  the session's variables
  * @returns {Promise<{ ok: boolean, status: number|null, body: unknown, durationMs: number,
  *   error: string|null, request: { method: string, url: string } }>}
  */
-export async function executeApiCall(data, scope) {
+export async function executeApiCall(data, scope, { signal } = {}) {
   const started = Date.now();
   const method = HTTP_METHODS.includes(data?.method) ? data.method : 'GET';
 
@@ -55,7 +70,10 @@ export async function executeApiCall(data, scope) {
   }
 
   try {
-    let target = await assertPublicUrl(url);
+    const timeout = AbortSignal.timeout(LIMITS.apiTimeoutMs);
+    const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    deadline.throwIfAborted();
+    let target = await withinDeadline(assertPublicUrl(url), deadline);
     let response;
 
     for (let hop = 0; ; hop += 1) {
@@ -64,7 +82,7 @@ export async function executeApiCall(data, scope) {
         headers,
         body,
         redirect: 'manual',
-        signal: AbortSignal.timeout(LIMITS.apiTimeoutMs),
+        signal: deadline,
         dispatcher: publicDispatcher(),
       });
 
@@ -74,7 +92,11 @@ export async function executeApiCall(data, scope) {
       if (!redirect || method !== 'GET' || hop >= MAX_REDIRECTS) break;
 
       await response.body?.cancel().catch(() => {});
-      target = await assertPublicUrl(new URL(location, target));
+      const next = new URL(location, target);
+      if (next.origin !== new URL(target).origin) {
+        throw new Error('Cross-origin redirects are refused. Configure the final API URL directly.');
+      }
+      target = await withinDeadline(assertPublicUrl(next), deadline);
     }
 
     const raw = (await readCapped(response, LIMITS.apiResponseBytes)).toString('utf8');
@@ -94,10 +116,11 @@ export async function executeApiCall(data, scope) {
       request: { method, url: redact(target) },
     };
   } catch (error) {
-    const message =
-      error?.name === 'TimeoutError' || error?.name === 'AbortError'
-        ? `The API did not answer within ${LIMITS.apiTimeoutMs / 1000} seconds.`
-        : (error?.message ?? 'The request failed.');
+    let message = error?.message ?? 'The request failed.';
+    if (signal?.aborted) message = 'The API request was cancelled or its deadline expired.';
+    else if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
+      message = `The API did not answer within ${LIMITS.apiTimeoutMs / 1000} seconds.`;
+    }
     return failure(method, url, started, message);
   }
 }

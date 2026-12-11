@@ -39,7 +39,10 @@ export async function agentLimit(tenantId) {
   return typeof quota === 'number' && quota > 0 ? Math.min(quota, MAX_AGENTS) : MAX_AGENTS;
 }
 
-const activeKeys = { where: { revokedAt: null }, orderBy: { createdAt: 'asc' } };
+// The agent's own chat keys. Its sync key (scope `train`, 2026-12-11) is listed
+// on the Data Sync tab instead, and never replaced by a chat-key rotation.
+const NOT_SYNC_KEY = { NOT: { scopes: { has: API_SCOPES.TRAIN } } };
+const activeKeys = { where: { revokedAt: null, ...NOT_SYNC_KEY }, orderBy: { createdAt: 'asc' } };
 
 function present(agent) {
   return {
@@ -57,23 +60,41 @@ function present(agent) {
       liveApis: agent._count?.liveApis ?? 0,
       conversations: agent._count?.conversations ?? 0,
     },
-    // Prefixes only: a key's secret is shown once, when it is made, and never again.
-    keys: (agent.apiKeys ?? []).map((key) => ({
-      id: key.id,
-      name: key.name,
-      type: key.type,
-      keyPrefix: key.keyPrefix,
-      lastUsedAt: key.lastUsedAt,
-      createdAt: key.createdAt,
-    })),
+    // One test key and one live key per agent (owner request, 2026-12-10):
+    // the newest of each. Prefixes only — a secret is shown once, never again.
+    keys: latestPerType(agent.apiKeys ?? []).map(presentKey),
+    testKey: presentKey(latestPerType(agent.apiKeys ?? []).find((key) => key.type === 'TEST')),
+    liveKey: presentKey(latestPerType(agent.apiKeys ?? []).find((key) => key.type === 'LIVE')),
   };
+}
+
+function presentKey(key) {
+  if (!key) return null;
+  return {
+    id: key.id,
+    name: key.name,
+    type: key.type,
+    keyPrefix: key.keyPrefix,
+    lastUsedAt: key.lastUsedAt,
+    createdAt: key.createdAt,
+  };
+}
+
+/** The newest active key of each type, test first. */
+function latestPerType(keys) {
+  const newest = new Map();
+  for (const key of keys) {
+    const held = newest.get(key.type);
+    if (!held || key.createdAt > held.createdAt) newest.set(key.type, key);
+  }
+  return ['TEST', 'LIVE', 'PUBLIC_WIDGET'].map((type) => newest.get(type)).filter(Boolean);
 }
 
 const withDetail = {
   apiKeys: activeKeys,
   _count: {
     select: {
-      dataSources: { where: { deletedAt: null } },
+      dataSources: { where: { deletedAt: null, type: { not: 'RECORD' } } },
       trainedAnswers: true,
       liveApis: { where: { deletedAt: null } },
       conversations: true,
@@ -249,7 +270,12 @@ export async function deleteAgent(tenantId, id) {
   return { id, deleted: true };
 }
 
-/** A fresh key for one agent — when the first was lost, or to rotate it. */
+/**
+ * A fresh key for one agent, **replacing** the one it had of that type
+ * (owner request, 2026-12-10): every agent has exactly one test key and one
+ * live key, like most API dashboards. The old key stops working the moment the
+ * new one exists — that is what makes this a rotation, and why the UI warns.
+ */
 export async function issueAgentKey({ tenantId, userId, agentId, type }) {
   const agent = await findOwn(tenantId, agentId);
   const key = await issueApiKey({
@@ -260,5 +286,74 @@ export async function issueAgentKey({ tenantId, userId, agentId, type }) {
     scopes: [API_SCOPES.CHAT, API_SCOPES.READ],
     createdById: userId,
   });
-  return { id: key.id, type: key.type, keyPrefix: key.keyPrefix, key: key.key };
+  const replaced = await prisma.apiKey.updateMany({
+    where: { tenantId, agentId, type, revokedAt: null, id: { not: key.id }, ...NOT_SYNC_KEY },
+    data: { revokedAt: new Date() },
+  });
+  if (replaced.count > 0) {
+    await recordAudit({
+      action: 'apikey.rotated',
+      entityType: 'ApiKey',
+      entityId: key.id,
+      tenantId,
+      after: { agentId, type, revokedOlder: replaced.count },
+    });
+  }
+  return { id: key.id, type: key.type, keyPrefix: key.keyPrefix, key: key.key, replaced: replaced.count };
+}
+
+/**
+ * One-off tidy-up for agents made before rotation existed: keep the newest key
+ * of each type per agent, revoke the rest. Idempotent.
+ */
+export async function revokeSupersededAgentKeys(tenantId) {
+  const keys = await prisma.apiKey.findMany({
+    where: { ...(tenantId ? { tenantId } : {}), agentId: { not: null }, revokedAt: null, ...NOT_SYNC_KEY },
+    select: { id: true, agentId: true, type: true, createdAt: true },
+    orderBy: { createdAt: 'desc' },
+  });
+  const kept = new Set();
+  const stale = [];
+  for (const key of keys) {
+    const slot = `${key.agentId}:${key.type}`;
+    if (kept.has(slot)) stale.push(key.id);
+    else kept.add(slot);
+  }
+  if (stale.length > 0) {
+    await prisma.apiKey.updateMany({ where: { id: { in: stale } }, data: { revokedAt: new Date() } });
+  }
+  return stale.length;
+}
+
+/**
+ * The agent's sync key (2026-12-11): what the customer's server uses to push
+ * records to this agent. Scope `train` only — it cannot chat, read
+ * conversations or see reports — and bound to this one agent. A new one
+ * replaces the old one at once.
+ */
+export async function issueSyncKey({ tenantId, userId, agentId }) {
+  const agent = await findOwn(tenantId, agentId);
+  const key = await issueApiKey({
+    tenantId,
+    agentId,
+    name: `${agent.name} — sync`,
+    type: 'LIVE',
+    scopes: [API_SCOPES.TRAIN],
+    createdById: userId,
+  });
+  await prisma.apiKey.updateMany({
+    where: { tenantId, agentId, revokedAt: null, id: { not: key.id }, scopes: { has: API_SCOPES.TRAIN } },
+    data: { revokedAt: new Date() },
+  });
+  return { id: key.id, keyPrefix: key.keyPrefix, key: key.key };
+}
+
+/** The sync key in force, prefix only. */
+export async function currentSyncKey(tenantId, agentId) {
+  const key = await prisma.apiKey.findFirst({
+    where: { tenantId, agentId, revokedAt: null, scopes: { has: API_SCOPES.TRAIN } },
+    orderBy: { createdAt: 'desc' },
+    select: { id: true, keyPrefix: true, createdAt: true, lastUsedAt: true },
+  });
+  return key;
 }

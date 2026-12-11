@@ -25,6 +25,7 @@
  * | `list_item` | prose, but its own line                    |
  * | `table_row` | `cells`, plus the sheet/table it came from |
  * | `notes`     | speaker notes, kept apart from slide text  |
+ * | `code`      | source/markup, `language`; whitespace kept |
  *
  * Every block may carry `page`, `sheet`, `slide` and `section` — whichever its
  * format actually knows. A parser must never invent one to look complete.
@@ -32,7 +33,7 @@
 
 /**
  * @typedef {object} Block
- * @property {'heading'|'paragraph'|'list_item'|'table_row'|'notes'} kind
+ * @property {'heading'|'paragraph'|'list_item'|'table_row'|'notes'|'code'} kind
  * @property {string} text
  * @property {number} [level]      heading depth, 1–6
  * @property {string[]} [cells]    table_row only, before joining
@@ -78,6 +79,16 @@ export class DocumentBuilder {
    * @returns {this}
    */
   add(block) {
+    // Code keeps its indentation and line breaks: collapsed onto one line it
+    // is no longer the code anybody asked for.
+    if (block.kind === 'code') {
+      const code = String(block.text ?? '').replace(/\r\n?/g, '\n').replace(/^\n+|\s+$/g, '');
+      if (!code) return this;
+      const section = this._sectionPath();
+      this.blocks.push({ ...block, text: code, ...(section ? { section } : {}) });
+      return this;
+    }
+
     const text = normaliseWhitespace(block.text);
 
     // Empty blocks are dropped here rather than by every caller. A PDF page of

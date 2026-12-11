@@ -17,18 +17,18 @@ real package names and the real API URL settled first.
 
 | SDK | Placeholder | Decide |
 | --- | --- | --- |
-| Node | `@agentsaas/sdk` | The npm **org** must exist and be owned by you. |
-| Python | `agentsaas` | PyPI names are global and first-come. Check availability. |
-| PHP | `agentsaas/sdk` | The Packagist vendor must match your GitHub org. |
+| Node | `nexatechinnovationagent` | The npm **org** must exist and be owned by you. |
+| Python | `nexatechinnovationagent` | PyPI names are global and first-come. Check availability. |
+| PHP | `nexatechinnovationagent/sdk` | The Packagist vendor must match your GitHub org. |
 
 Check each one before claiming any of them — a set of names that do not match
 across the three registries is a permanent inconsistency in every piece of
 documentation.
 
 ```bash
-npm view @agentsaas/sdk         # should 404
-pip index versions agentsaas    # should find nothing
-curl -s https://packagist.org/packages/agentsaas/sdk.json | head
+npm view nexatechinnovationagent         # should 404
+pip index versions nexatechinnovationagent    # should find nothing
+curl -s https://packagist.org/packages/nexatechinnovationagent/sdk.json | head
 ```
 
 ### 2. The default base URL is a placeholder
@@ -38,7 +38,7 @@ production API host before publishing, or every customer who omits `baseUrl`
 sends their key to a domain you do not own.
 
 - `sdks/node/src/index.js` → `DEFAULT_BASE_URL`
-- `sdks/python/agentsaas/client.py` → `DEFAULT_BASE_URL`
+- `sdks/python/nexatechinnovationagent/client.py` → `DEFAULT_BASE_URL`
 - `sdks/php/src/AgentClient.php` → `DEFAULT_BASE_URL`
 
 The same placeholder appears in the three READMEs.

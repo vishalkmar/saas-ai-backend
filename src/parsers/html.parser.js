@@ -77,7 +77,18 @@ export async function parseHtml(input, { filename, url, type = 'HTML_SNIPPET' } 
   }
 
   builder.withTitle(pageTitle(html) ?? stripExtension(filename) ?? url ?? null);
+  const description = metaContent(html, 'description');
+  if (description) builder.add({ kind: 'paragraph', text: `Page description: ${description}`, ...(url ? { url } : {}) });
   for (const block of blocks) builder.add({ ...block, ...(url ? { url } : {}) });
+
+  /*
+   * 2026-12-10: the page's structure and its markup are kept too, not only its
+   * prose — so the agent can say what is on the page (links, buttons, forms)
+   * and give the HTML itself when somebody asks for it.
+   */
+  for (const block of pageOutlineBlocks(html, url ?? 'about:blank')) builder.add({ ...block, ...(url ? { url } : {}) });
+  const source = pageSource(html);
+  if (source) builder.add({ kind: 'code', language: 'html', text: source, ...(url ? { url } : {}) });
 
   return builder
     .withMeta({
@@ -270,11 +281,12 @@ function attributeOf(html, tag, attribute) {
  */
 export function extractLinks(html, base) {
   const found = new Set();
-  const anchors = /<a\b[^>]*\bhref="([^"]*)"[^>]*>/gi;
+  // Double, single or no quotes: real pages use all three.
+  const anchors = /<a\b[^>]*?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))[^>]*>/gi;
 
   let match = anchors.exec(html);
   while (match) {
-    const href = decodeEntities(match[1]).trim();
+    const href = decodeEntities(match[1] ?? match[2] ?? match[3] ?? '').trim();
     match = anchors.exec(html);
 
     if (!href || href.startsWith('#')) continue;
@@ -291,6 +303,119 @@ export function extractLinks(html, base) {
   }
 
   return [...found];
+}
+
+// =============================================================================
+//  Structure and source (2026-12-10)
+// =============================================================================
+
+/** The most markup kept per page: enough for any real page's body. */
+export const MAX_SOURCE_CHARS = 60_000;
+
+/**
+ * The page's own markup, readable and safe to quote: `<body>` (or the whole
+ * fragment), without scripts, styles, comments, inline SVG drawings, tracking
+ * pixels or base64 blobs — the parts nobody means by "the code of this page"
+ * and that would drown the markup that is.
+ *
+ * @param {string} html
+ * @returns {string|null}
+ */
+export function pageSource(html) {
+  let out = firstElement(String(html ?? ''), 'body') ?? String(html ?? '');
+  out = out
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, '')
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi, '')
+    .replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript\s*>/gi, '')
+    .replace(/<svg\b[^>]*>[\s\S]*?<\/svg\s*>/gi, '<svg><!-- icon --></svg>')
+    .replace(/\s(?:src|href|srcset)="data:[^"]{200,}"/gi, ' src="data:…"')
+    .replace(/\son[a-z]+="[^"]*"/gi, '')
+    // Indentation is kept; runs of blank lines are not.
+    .replace(/[ \t]+$/gm, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  if (!out) return null;
+  return out.length > MAX_SOURCE_CHARS ? `${out.slice(0, MAX_SOURCE_CHARS)}\n<!-- … truncated -->` : out;
+}
+
+const attrIn = (tag, name) =>
+  decodeEntities(
+    new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'i')
+      .exec(tag)
+      ?.slice(1)
+      .find((value) => value !== undefined) ?? '',
+  ).trim();
+
+/**
+ * What is on a page beyond its prose, as plain sentences: where its links go
+ * (the routes of the site), its buttons, its forms and their fields, its
+ * images. Navigation and footers are dropped from the article text on purpose,
+ * so this is where a site's menus survive.
+ *
+ * @param {string} html
+ * @param {string|URL} base
+ * @returns {Array<{kind: string, text: string, level?: number}>}
+ */
+export function pageOutlineBlocks(html, base) {
+  const source = String(html ?? '').replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, '');
+  const blocks = [];
+  const line = (text) => blocks.push({ kind: 'list_item', text });
+
+  const links = new Map();
+  for (const match of source.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a\s*>/gi)) {
+    const href = attrIn(match[1], 'href');
+    const label = textOf(match[2]) || attrIn(match[1], 'aria-label') || attrIn(match[1], 'title');
+    if (!href || href.startsWith('#') || /^(?:javascript|data|blob):/i.test(href)) continue;
+    let target = href;
+    try {
+      const url = new URL(href, base);
+      target = /^https?:$/.test(url.protocol) ? url.href : href;
+    } catch {
+      /* keep as written */
+    }
+    if (!links.has(target)) links.set(target, label);
+    if (links.size >= 80) break;
+  }
+
+  const buttons = [
+    ...new Set(
+      [...source.matchAll(/<button\b[^>]*>([\s\S]*?)<\/button\s*>/gi)]
+        .map((m) => textOf(m[1]))
+        .filter(Boolean),
+    ),
+  ].slice(0, 30);
+
+  const forms = [...source.matchAll(/<form\b([^>]*)>([\s\S]*?)<\/form\s*>/gi)].slice(0, 10).map((form) => {
+    const fields = [...form[2].matchAll(/<(input|select|textarea)\b([^>]*)>/gi)]
+      .map((field) => {
+        const type = field[1].toLowerCase() === 'input' ? attrIn(field[2], 'type') || 'text' : field[1].toLowerCase();
+        const name = attrIn(field[2], 'name') || attrIn(field[2], 'id') || attrIn(field[2], 'placeholder');
+        return type === 'hidden' || !name ? null : `${name} (${type}${/\brequired\b/i.test(field[2]) ? ', required' : ''})`;
+      })
+      .filter(Boolean);
+    const action = attrIn(form[1], 'action');
+    return `Form${action ? ` posting to ${action}` : ''}${attrIn(form[1], 'method') ? ` (${attrIn(form[1], 'method').toUpperCase()})` : ''}: ${fields.join(', ') || 'no named fields'}`;
+  });
+
+  const images = [...source.matchAll(/<img\b([^>]*)>/gi)]
+    .map((m) => attrIn(m[1], 'alt'))
+    .filter(Boolean)
+    .slice(0, 30);
+
+  if (links.size + buttons.length + forms.length + images.length === 0) return blocks;
+
+  blocks.push({ kind: 'heading', level: 2, text: 'Page structure' });
+  for (const [target, label] of links) line(`Link: ${label || '(no text)'} → ${target}`);
+  if (buttons.length) line(`Buttons: ${buttons.join(', ')}`);
+  for (const form of forms) line(form);
+  if (images.length) line(`Images: ${images.join('; ')}`);
+  return blocks;
+}
+
+/** A page's meta description, for the crawler. */
+export function pageDescription(html) {
+  return metaContent(String(html ?? ''), 'description') ?? metaContent(String(html ?? ''), 'og:description');
 }
 
 function stripExtension(filename) {

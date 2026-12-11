@@ -1,7 +1,7 @@
 {
-  "name": "@agentsaas/sdk",
+  "name": "nexatechinnovationagent",
   "version": "1.0.0",
-  "description": "Official Node.js SDK for the AI-Agent SaaS platform v1 API.",
+  "description": "Official Node.js SDK for the Nexatech Innovation Agent platform v1 API.",
   "type": "module",
   "main": "./src/index.js",
   "exports": {

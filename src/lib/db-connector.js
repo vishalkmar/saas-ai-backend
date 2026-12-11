@@ -4,6 +4,12 @@ import pg from 'pg';
 import { UpstreamError } from './errors.js';
 import { createLogger } from './logger.js';
 import { assertPublicHost, tlsName } from './url-guard.js';
+import { createHash } from 'node:crypto';
+import net from 'node:net';
+
+import ssh2 from 'ssh2';
+
+const { Client: SshClient } = ssh2;
 
 const log = createLogger('db-connector');
 
@@ -81,6 +87,10 @@ export async function checkConnection(credentials) {
     const writable = await probeWritable(connection, engine);
 
     return {
+      // 2026-12-11: the SSH host key seen, pinned from now on (see openTunnel).
+      ...(connection.__tunnel
+        ? { sshHost: credentials.sshHost, sshHostKey: connection.__tunnel.hostKey, viaSsh: true }
+        : { viaSsh: false }),
       engine,
       database: credentials.database,
       /** Trimmed: the full string is a paragraph of build flags. */
@@ -237,12 +247,31 @@ async function withConnection(credentials, fn) {
  * second DNS answer cannot swap in a private address.
  */
 async function open(credentials, engine) {
-  const address = await assertPublicHost(credentials.host, 'host');
+  /*
+   * 2026-12-11: through an SSH tunnel when one is configured — for a database
+   * that is not on the internet at all, only reachable from the customer's own
+   * server. Then the *SSH* host is the one that must be public; the database
+   * host is resolved by their server ("localhost" there is their database).
+   */
+  const tunnel = credentials.sshHost ? await openTunnel(credentials, engine) : null;
+  try {
+    const connection = await openDirect(credentials, engine, tunnel);
+    if (tunnel) connection.__tunnel = tunnel;
+    return connection;
+  } catch (error) {
+    tunnel?.close();
+    throw error;
+  }
+}
+
+async function openDirect(credentials, engine, tunnel) {
+  const address = tunnel ? tunnel.host : await assertPublicHost(credentials.host, 'host');
+  const port = tunnel ? tunnel.port : Number(credentials.port) || (engine === 'mysql' ? 3306 : 5432);
   const tls = credentials.ssl ? { ssl: { rejectUnauthorized: true, servername: tlsName(credentials.host) } } : {};
   if (engine === 'mysql') {
     return mysql.createConnection({
       host: address,
-      port: Number(credentials.port) || 3306,
+      port,
       user: credentials.user,
       password: credentials.password,
       database: credentials.database,
@@ -256,7 +285,7 @@ async function open(credentials, engine) {
 
   const client = new pg.Client({
     host: address,
-    port: Number(credentials.port) || 5432,
+    port,
     user: credentials.user,
     password: credentials.password,
     database: credentials.database,
@@ -268,8 +297,100 @@ async function open(credentials, engine) {
   return client;
 }
 
-function close(connection, engine) {
-  return engine === 'mysql' ? connection.end() : connection.end();
+async function close(connection, engine) {
+  try {
+    await (engine === 'mysql' ? connection.end() : connection.end());
+  } finally {
+    connection.__tunnel?.close();
+  }
+}
+
+/** `SHA256:…`, the form `ssh-keygen -lf` prints. */
+export function hostKeyFingerprint(key) {
+  return `SHA256:${createHash('sha256').update(key).digest('base64').replace(/=+$/, '')}`;
+}
+
+/**
+ * Open an SSH connection and a local, single-use listener on 127.0.0.1 that
+ * forwards to the database through it.
+ *
+ * - The SSH host must resolve to public addresses (SSRF), and the connection
+ *   goes to the vetted address.
+ * - The server's host key must match the pinned fingerprint; with none pinned
+ *   yet (the first check), it is recorded so every later connection is held to
+ *   it — a changed key is a refused connection, not a silent trust.
+ * - The listener accepts connections only from loopback and closes with the
+ *   database connection.
+ */
+async function openTunnel(credentials, engine) {
+  const sshAddress = await assertPublicHost(credentials.sshHost, 'sshHost');
+  const pinned = credentials.sshHostKey || null;
+  let seen = null;
+
+  const ssh = new SshClient();
+  try {
+    await new Promise((resolve, reject) => {
+      ssh.once('ready', resolve);
+      ssh.once('error', reject);
+      ssh.connect({
+        host: sshAddress,
+        port: Number(credentials.sshPort) || 22,
+        username: credentials.sshUser,
+        ...(credentials.sshPrivateKey ? { privateKey: credentials.sshPrivateKey } : {}),
+        ...(credentials.sshPassphrase ? { passphrase: credentials.sshPassphrase } : {}),
+        ...(credentials.sshPassword ? { password: credentials.sshPassword } : {}),
+        readyTimeout: CONNECT_TIMEOUT_MS,
+        keepaliveInterval: 0,
+        hostVerifier: (key) => {
+          seen = hostKeyFingerprint(key);
+          return !pinned || pinned === seen;
+        },
+      });
+    });
+  } catch (cause) {
+    ssh.end();
+    if (pinned && seen && seen !== pinned) {
+      const error = new Error(
+        `The SSH server's host key has changed (it is now ${seen}). If you replaced the server, disconnect and connect again; otherwise somebody may be intercepting the connection.`,
+      );
+      error.expose = true;
+      throw error;
+    }
+    const error = new Error(`Could not open the SSH tunnel: ${cause.message}`);
+    error.expose = true;
+    throw error;
+  }
+
+  const targetPort = Number(credentials.port) || (engine === 'mysql' ? 3306 : 5432);
+  const server = net.createServer((socket) => {
+    if (!['127.0.0.1', '::ffff:127.0.0.1', '::1'].includes(socket.remoteAddress)) {
+      socket.destroy();
+      return;
+    }
+    ssh.forwardOut('127.0.0.1', 0, credentials.host, targetPort, (error, channel) => {
+      if (error) {
+        socket.destroy(error);
+        return;
+      }
+      socket.pipe(channel).pipe(socket);
+      channel.on('error', () => socket.destroy());
+      socket.on('error', () => channel.destroy());
+    });
+  });
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+
+  return {
+    host: '127.0.0.1',
+    port: server.address().port,
+    hostKey: seen,
+    close() {
+      server.close();
+      ssh.end();
+    },
+  };
 }
 
 async function readRows(connection, engine, sql, params = []) {

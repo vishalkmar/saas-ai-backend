@@ -63,6 +63,18 @@ function groupProse(blocks, strategy) {
 
   for (const block of blocks) {
     /*
+     * Code is its own passage (2026-12-10), never mixed with prose and never
+     * overlapped: a passage that is half a paragraph and half a `<div>` is
+     * neither. Long code is cut on line boundaries into numbered parts.
+     */
+    if (block.kind === 'code') {
+      flush();
+      const parts = splitCode(block.text, CODE_PART_CHARS);
+      parts.forEach((text, i) => groups.push([{ ...block, text, part: i + 1, parts: parts.length }]));
+      continue;
+    }
+
+    /*
      * A heading starts a new passage — but only if the passage so far contains
      * something other than headings.
      *
@@ -99,6 +111,34 @@ function groupProse(blocks, strategy) {
 
   flush();
   return groups;
+}
+
+/** Code passages are larger than prose ones: a component is not a sentence. */
+export const CODE_PART_CHARS = 3_500;
+
+/** Cut code on line boundaries into pieces no longer than `max`. */
+export function splitCode(code, max) {
+  const parts = [];
+  let current = '';
+  for (const line of String(code).split('\n')) {
+    // A single line longer than the budget (minified markup) is cut on tag ends.
+    const pieces = line.length > max ? line.split(/(?<=>)/) : [line];
+    for (const piece of pieces) {
+      if (current && current.length + piece.length + 1 > max) {
+        parts.push(current);
+        current = '';
+      }
+      // Pieces of one long line rejoin with nothing between them; lines with a newline.
+      const joiner = pieces.length > 1 ? '' : '\n';
+      current += (current ? joiner : '') + piece;
+      while (current.length > max) {
+        parts.push(current.slice(0, max));
+        current = current.slice(max);
+      }
+    }
+  }
+  if (current.trim()) parts.push(current);
+  return parts;
 }
 
 /** The last blocks of a group, up to a character budget. */
@@ -262,8 +302,14 @@ function finalise(group, index, strategy) {
     group.at(-1)?.section ??
     null;
 
+  const code = group.length === 1 && group[0].kind === 'code' ? group[0] : null;
   const body = group
     .map((block) => {
+      if (block.kind === 'code') {
+        const lang = block.language ?? '';
+        const label = `Source code (${(lang || 'text').toUpperCase()})${block.url ? ` of ${block.url}` : ''}${block.parts > 1 ? `, part ${block.part} of ${block.parts}` : ''}:`;
+        return `${label}\n\`\`\`${lang}\n${block.text}\n\`\`\``;
+      }
       // Notes are labelled so the model can tell the slide from what the
       // presenter intended to say over it. Unlabelled, they read as more slide.
       if (block.kind === 'notes') return `Speaker notes: ${block.text}`;
@@ -300,6 +346,8 @@ function finalise(group, index, strategy) {
     section,
     metadata: {
       blockCount: group.length,
+      ...(code ? { kind: 'code', language: code.language ?? null, part: code.part, parts: code.parts } : {}),
+      ...(group.find((block) => block.url)?.url ? { url: group.find((block) => block.url).url } : {}),
       ...(pages.length > 0 ? { pageRange: [Math.min(...pages), Math.max(...pages)] } : {}),
       ...(slides.length > 0 ? { slide: slides[0] } : {}),
       ...(sheets.length > 0 ? { sheet: sheets[0] } : {}),

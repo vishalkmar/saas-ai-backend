@@ -2,10 +2,10 @@
 
 declare(strict_types=1);
 
-namespace AgentSaas\Tests;
+namespace NexatechInnovationAgent\Tests;
 
-use AgentSaas\AgentClient;
-use AgentSaas\AgentError;
+use NexatechInnovationAgent\AgentClient;
+use NexatechInnovationAgent\AgentError;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -101,7 +101,7 @@ final class AgentClientTest extends TestCase
         $client->me();
 
         self::assertContains('Authorization: Bearer sk_live_test_key_1234567890', $this->calls[0]['headers']);
-        self::assertContains('User-Agent: agent-sdk-php/' . AgentClient::VERSION, $this->calls[0]['headers']);
+        self::assertContains('User-Agent: nexatechinnovationagent-php/' . AgentClient::VERSION, $this->calls[0]['headers']);
     }
 
     public function testUnwrapsTheDataEnvelope(): void

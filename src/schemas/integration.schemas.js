@@ -18,9 +18,11 @@ const uuid = z.string().uuid();
  */
 export const connectIntegrationSchema = z
   .object({
-    type: z.enum(['WHATSAPP', 'EMAIL', 'TELEGRAM']),
+    // DATABASE was missing (2026-12-11): the dashboard's database form was refused.
+    type: z.enum(['WHATSAPP', 'EMAIL', 'TELEGRAM', 'DATABASE']),
     agentId: uuid,
-    credentials: z.record(z.string().trim().max(4000)).refine(
+    // 8,000: an SSH private key in PEM form is up to ~3,300 characters.
+    credentials: z.record(z.string().trim().max(8000)).refine(
       (value) => Object.keys(value).length > 0,
       { message: 'Some credentials are needed.' },
     ),

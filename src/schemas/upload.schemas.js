@@ -86,7 +86,7 @@ export const crawlSiteSchema = z
     url: z.string().trim().url().max(2048),
     /** 0 = the one page. */
     depth: z.coerce.number().int().min(0).max(5).default(1),
-    maxPages: z.coerce.number().int().min(1).max(500).optional(),
+    maxPages: z.coerce.number().int().min(1).max(1000).optional(),
     /*
      * Off by default. Following links to other domains means crawling someone
      * the customer has no relationship with, from our IP address — which is a

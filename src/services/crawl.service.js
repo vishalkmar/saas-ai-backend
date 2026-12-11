@@ -7,7 +7,13 @@ import { prisma } from '../lib/prisma.js';
 import { robotsFor, USER_AGENT } from '../lib/robots.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
 import { assertAllowedUrl, assertPublicUrl, guardedFetch, readCapped } from '../lib/url-guard.js';
-import { extractLinks, htmlToBlocks } from '../parsers/html.parser.js';
+import {
+  extractLinks,
+  htmlToBlocks,
+  pageDescription,
+  pageOutlineBlocks,
+  pageSource,
+} from '../parsers/html.parser.js';
 import { DocumentBuilder } from '../parsers/parsed-document.js';
 import { exposeMessage } from '../parsers/parse-error.js';
 
@@ -67,6 +73,7 @@ export async function crawlSite({
   depth = 1,
   maxPages = env.CRAWL_MAX_PAGES,
   sameHostOnly = true,
+  useSitemap = true,
   onProgress,
 }) {
   const start = await assertPublicUrl(url);
@@ -78,6 +85,26 @@ export async function crawlSite({
   /** @type {Array<{ url: URL, depth: number }>} */
   const queue = [{ url: start, depth: 0 }];
   const seen = new Set([normalise(start)]);
+
+  /*
+   * 2026-12-10: the site's own list of its pages. Links alone miss pages that
+   * nothing links to and pages behind menus built by JavaScript; a sitemap
+   * names them all. Only for a crawl that goes beyond the first page, and only
+   * pages under the address the customer gave (a crawl of /docs stays in /docs).
+   */
+  let fromSitemap = 0;
+  if (useSitemap && depth > 0) {
+    onProgress?.(5, `Looking for ${start.hostname}'s sitemap`);
+    for (const found of await sitemapUrls(start).catch(() => [])) {
+      if (queue.length >= budget) break;
+      if (!isProbablyPage(found) || !found.pathname.startsWith(sectionOf(start))) continue;
+      const key = normalise(found);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      queue.push({ url: found, depth: 1 });
+      fromSitemap += 1;
+    }
+  }
   const pages = [];
   const skipped = [];
 
@@ -123,17 +150,38 @@ export async function crawlSite({
 
     if (!page) continue;
 
-    pages.push({ url: page.url.href, title: page.title, blocks: page.blocks.length });
+    pages.push({
+      url: page.url.href,
+      path: page.url.pathname + page.url.search,
+      title: page.title,
+      description: page.description,
+      blocks: page.blocks.length,
+    });
 
     // The page's own URL heads its section, so every passage beneath it can be
     // traced to the page that said it.
+    const href = page.url.href;
+    builder.add({ kind: 'heading', level: 1, text: page.title || href, url: href });
+    /*
+     * 2026-12-10: every page says what it is — its address and route, that it
+     * is the home/landing page when it is, and its description — then its text,
+     * its structure (links, buttons, forms) and its markup. "Give me the
+     * landing page code" then has a passage that says "landing page" and one
+     * that holds the code.
+     */
+    const isHome = page.url.pathname === '/' || page.url.pathname === '';
     builder.add({
-      kind: 'heading',
-      level: 1,
-      text: page.title || page.url.href,
-      url: page.url.href,
+      kind: 'paragraph',
+      text: `Page address: ${href} (route ${page.url.pathname || '/'})${isHome ? `. This is the home page — the landing page — of ${page.url.hostname}.` : '.'}`,
+      url: href,
     });
-    for (const block of page.blocks) builder.add({ ...block, url: page.url.href });
+    if (page.description) builder.add({ kind: 'paragraph', text: `Page description: ${page.description}`, url: href });
+    for (const block of page.blocks) builder.add({ ...block, url: href });
+    for (const block of page.outline) builder.add({ ...block, url: href });
+    if (page.source) {
+      builder.add({ kind: 'heading', level: 2, text: `Source code of ${isHome ? 'the landing page' : page.title || href}`, url: href });
+      builder.add({ kind: 'code', language: 'html', text: page.source, url: href });
+    }
 
     if (currentDepth >= depth) continue;
 
@@ -187,10 +235,91 @@ export async function crawlSite({
 
   onProgress?.(95, 'Writing up the pages');
 
+  /*
+   * A site map of everything read, as one section: "which pages does the site
+   * have?", "what is the pricing page's address?" and "list the routes" are
+   * answered from here.
+   */
+  builder.add({ kind: 'heading', level: 1, text: `Site map of ${start.hostname}` });
+  builder.add({
+    kind: 'paragraph',
+    text: `${start.hostname} has these ${pages.length} pages (routes), read on ${new Date().toISOString().slice(0, 10)}:`,
+  });
+  for (const entry of pages) {
+    builder.add({
+      kind: 'list_item',
+      text: `${entry.path || '/'} — ${entry.title || 'untitled'}${entry.description ? ` — ${entry.description}` : ''} (${entry.url})`,
+    });
+  }
+
   return builder
     .withTitle(pages[0].title || start.hostname)
-    .withMeta({ pageCount: pages.length, pages, skippedCount: skipped.length })
+    .withMeta({ pageCount: pages.length, pages, skippedCount: skipped.length, fromSitemap })
     .build();
+}
+
+/** The path a crawl stays within: the start page's directory. */
+function sectionOf(start) {
+  return start.pathname.endsWith('/') ? start.pathname : start.pathname.replace(/[^/]*$/, '');
+}
+
+const MAX_SITEMAP_BYTES = 5 * 1024 * 1024;
+
+/**
+ * Page addresses from the site's sitemap(s): those robots.txt names, else
+ * `/sitemap.xml`. A sitemap index is followed one level (up to five sitemaps).
+ * Every address goes through the same SSRF gate as a link.
+ *
+ * @param {URL} start
+ * @returns {Promise<URL[]>}
+ */
+async function sitemapUrls(start) {
+  const robots = await robotsFor(start).catch(() => null);
+  const candidates = robots?.sitemaps?.length
+    ? robots.sitemaps.slice(0, 3)
+    : [`${start.origin}/sitemap.xml`, `${start.origin}/sitemap_index.xml`];
+
+  const pages = [];
+  const visited = new Set();
+  const read = async (address, nested) => {
+    if (visited.has(address) || visited.size >= 6) return;
+    visited.add(address);
+    let target;
+    try {
+      target = assertAllowedUrl(address);
+    } catch {
+      return;
+    }
+    if (target.hostname !== start.hostname) return;
+    const { response } = await guardedFetch(target, {
+      timeoutMs: env.CRAWL_TIMEOUT_MS,
+      headers: { 'user-agent': USER_AGENT, accept: 'application/xml,text/xml' },
+      maxBytes: MAX_SITEMAP_BYTES,
+    });
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      return;
+    }
+    const xml = (await readCapped(response, MAX_SITEMAP_BYTES)).toString('utf8');
+    const locs = [...xml.matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/gi)].map((m) => m[1].replace(/&amp;/g, '&'));
+    if (/<sitemapindex\b/i.test(xml)) {
+      if (!nested) for (const child of locs.slice(0, 5)) await read(child, true).catch(() => {});
+      return;
+    }
+    for (const loc of locs) {
+      try {
+        const url = assertAllowedUrl(loc);
+        if (url.hostname === start.hostname) pages.push(url);
+      } catch {
+        /* not a page we may fetch */
+      }
+    }
+  };
+  for (const candidate of candidates) {
+    await read(candidate, false).catch(() => {});
+    if (pages.length > 0) break;
+  }
+  return pages;
 }
 
 /**
@@ -226,7 +355,10 @@ async function fetchPage(url) {
   return {
     url: finalUrl,
     title: titleOf(html),
+    description: pageDescription(html),
     blocks: htmlToBlocks(html),
+    outline: pageOutlineBlocks(html, finalUrl),
+    source: pageSource(html),
     links: extractLinks(html, finalUrl),
   };
 }

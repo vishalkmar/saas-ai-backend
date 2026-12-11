@@ -17,8 +17,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from agentsaas import AgentClient, AgentError  # noqa: E402
-from agentsaas.client import _parse_event_stream  # noqa: E402
+from nexatechinnovationagent import AgentClient, AgentError  # noqa: E402
+from nexatechinnovationagent.client import _parse_event_stream  # noqa: E402
 
 
 class FakeResponse(io.BytesIO):
@@ -92,7 +92,7 @@ class Requests(unittest.TestCase):
 
         request = opener.calls[0]
         self.assertEqual(request.get_header("Authorization"), "Bearer sk_live_test_key_1234567890")
-        self.assertTrue(request.get_header("User-agent").startswith("agent-sdk-python/"))
+        self.assertTrue(request.get_header("User-agent").startswith("nexatechinnovationagent-python/"))
 
     def test_unwraps_the_data_envelope(self):
         c, _ = client([FakeResponse({"data": {"answer": "Yes.", "answered": True}})])

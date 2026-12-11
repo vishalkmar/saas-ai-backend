@@ -8,7 +8,7 @@ import { runAsSystem } from '../lib/tenant-scope.js';
 import { applyGuardrails, checkRestrictedTopics, fallbackFor } from './guardrails.service.js';
 import { answerFromDatabase, renderRows } from './database-connector.service.js';
 import { resolvePlanForTenant } from './plan.service.js';
-import { citationFor, retrieve } from './retrieval.service.js';
+import { citationFor, codePassagesFor, retrieve, wantsCode } from './retrieval.service.js';
 import { liveDataFor } from './live-api.service.js';
 import { findTrainedAnswer } from './trained-answer.service.js';
 
@@ -144,25 +144,33 @@ export async function answerQuestion({
 
   // --- 1. rewrite ------------------------------------------------------------
 
-  const searchQuery = await rewriteForSearch({ question, history, deadline, startAt, step });
+  const live = await liveStep({ tenantId, agentId, question, history, startAt, signal: deadline, step });
+  if (live?.ask) return finish({ ...askResult(live.ask), trace, startedAt });
+  if (live?.failure) return finish({ ...liveFailureResult(live.failure), trace, startedAt });
+  const searchQuery = live?.passage
+    ? question
+    : await rewriteForSearch({ question, history, deadline, startAt, step });
 
   // --- 2. retrieve -----------------------------------------------------------
 
-  const { passages: found, took } = await retrieve({
-    tenantId,
-    agentId,
-    query: searchQuery,
-    topK: config.topK,
-    minScore: config.scoreThreshold,
-    /*
-     * Hybrid is a plan feature. A plan without it still searches — by vector
-     * alone — rather than not searching, because degrading a paid capability to
-     * nothing is not a tier, it is an outage.
-     */
-    mode: features.hybrid_search ? 'hybrid' : 'vector',
-  });
+  const { passages: found, took } = live?.passage
+    ? { passages: [], took: 0 }
+    : await retrieve({
+        tenantId,
+        agentId,
+        query: searchQuery,
+        topK: config.topK,
+        minScore: config.scoreThreshold,
+        /*
+         * Hybrid is a plan feature. A plan without it still searches — by vector
+         * alone — rather than not searching, because degrading a paid capability to
+         * nothing is not a tier, it is an outage.
+         */
+        mode: features.hybrid_search ? 'hybrid' : 'vector',
+      });
 
   step('retrieve', {
+    ...(live?.passage ? { skipped: 'Live API evidence available; document search skipped' } : {}),
     query: searchQuery,
     mode: features.hybrid_search ? 'hybrid' : 'vector',
     found: found.length,
@@ -172,9 +180,8 @@ export async function answerQuestion({
 
   // --- 2b. live data from the workspace's own APIs ---------------------------
 
-  const live = await liveStep({ tenantId, agentId, question, history, startAt, signal: deadline, step });
-  if (live?.ask) return finish({ ...askResult(live.ask), trace, startedAt });
-  const passages = live?.passage ? [live.passage, ...found] : found;
+  const code = await codeStep({ tenantId, agentId, question, found, step });
+  const passages = [...(live?.passage ? [live.passage] : []), ...found, ...code];
 
   // --- 3. decide -------------------------------------------------------------
 
@@ -246,7 +253,8 @@ export async function answerQuestion({
     completion = await complete({
       messages,
       temperature: config.temperature,
-      maxTokens: config.maxTokens,
+      // Quoted code needs room: a code answer gets at least 3,072 tokens.
+      maxTokens: wantsCode(question) ? Math.max(config.maxTokens, 3072) : config.maxTokens,
       startAt,
       signal: deadline,
     });
@@ -343,19 +351,45 @@ export async function answerQuestion({
 // =============================================================================
 
 /**
- * Live data from one of the agent's switched-on APIs (2026-11-18), or a
- * question back to the visitor when the API needs a value they have not given
- * ("I need your order number"). A failure here is never a failed answer: the
- * question goes on to the documents as it would without the API.
+ * A question asking for code gets the page's source passages as well
+ * (2026-12-10). Never fatal: without them the answer is still given from text.
  */
+async function codeStep({ tenantId, agentId, question, found, step }) {
+  try {
+    const code = await codePassagesFor({ tenantId, agentId, question, passages: found });
+    if (code.length > 0) step('code', { added: code.length });
+    return code;
+  } catch (error) {
+    log.warn({ err: error, agentId }, 'Could not add code passages');
+    return [];
+  }
+}
+
+/** A selected live lookup must not silently become an answer from stale evidence. */
 async function liveStep(params) {
   try {
     return await liveDataFor(params);
   } catch (error) {
     log.warn({ err: error, agentId: params.agentId }, 'Live API step failed');
     params.step('live_api', { failed: true });
-    return null;
+    return {
+      failure: {
+        reason: 'live_api_unavailable',
+        answer:
+          'The connected data lookup could not be completed. I cannot verify that information right now. Please try again shortly.',
+      },
+    };
   }
+}
+
+function liveFailureResult(failure) {
+  return {
+    answer: failure.answer,
+    reason: failure.reason,
+    answered: false,
+    citations: [],
+    usage: { model: null, tokensIn: 0, tokensOut: 0 },
+  };
 }
 
 function askResult(text) {
@@ -503,8 +537,8 @@ export function isRefusal(text) {
 export function citationsFrom(answer, passages) {
   const marks = new Set();
 
-  for (const match of String(answer ?? '').matchAll(/\[(\d{1,2})\]/g)) {
-    const index = Number(match[1]) - 1;
+  for (const match of String(answer ?? '').matchAll(/\[(\d{1,2})\]|【(\d{1,2})】|［(\d{1,2})］/g)) {
+    const index = Number(match[1] ?? match[2] ?? match[3]) - 1;
     if (index >= 0 && index < passages.length) marks.add(index);
   }
 
@@ -669,7 +703,8 @@ async function generateFromData({
     completion = await complete({
       messages,
       temperature: config.temperature,
-      maxTokens: config.maxTokens,
+      // Quoted code needs room: a code answer gets at least 3,072 tokens.
+      maxTokens: wantsCode(question) ? Math.max(config.maxTokens, 3072) : config.maxTokens,
       startAt,
       signal: deadline,
     });
@@ -891,18 +926,34 @@ export async function* answerQuestionStream({
 
   // --- 1–3. rewrite, retrieve, decide ---------------------------------------
 
-  const searchQuery = await rewriteForSearch({ question, history, deadline, startAt, step });
+  const live = await liveStep({ tenantId, agentId, question, history, startAt, signal: deadline, step });
+  if (live?.ask || live?.failure) {
+    const result = finish({
+      ...(live.ask ? askResult(live.ask) : liveFailureResult(live.failure)),
+      trace,
+      startedAt,
+    });
+    yield { type: 'delta', text: result.answer };
+    yield { type: 'done', result };
+    return;
+  }
+  const searchQuery = live?.passage
+    ? question
+    : await rewriteForSearch({ question, history, deadline, startAt, step });
 
-  const { passages: found, took } = await retrieve({
-    tenantId,
-    agentId,
-    query: searchQuery,
-    topK: config.topK,
-    minScore: config.scoreThreshold,
-    mode: features.hybrid_search ? 'hybrid' : 'vector',
-  });
+  const { passages: found, took } = live?.passage
+    ? { passages: [], took: 0 }
+    : await retrieve({
+        tenantId,
+        agentId,
+        query: searchQuery,
+        topK: config.topK,
+        minScore: config.scoreThreshold,
+        mode: features.hybrid_search ? 'hybrid' : 'vector',
+      });
 
   step('retrieve', {
+    ...(live?.passage ? { skipped: 'Live API evidence available; document search skipped' } : {}),
     query: searchQuery,
     mode: features.hybrid_search ? 'hybrid' : 'vector',
     found: found.length,
@@ -910,14 +961,8 @@ export async function* answerQuestionStream({
     tookMs: took,
   });
 
-  const live = await liveStep({ tenantId, agentId, question, history, startAt, signal: deadline, step });
-  if (live?.ask) {
-    const result = finish({ ...askResult(live.ask), trace, startedAt });
-    yield { type: 'delta', text: result.answer };
-    yield { type: 'done', result };
-    return;
-  }
-  const passages = live?.passage ? [live.passage, ...found] : found;
+  const code = await codeStep({ tenantId, agentId, question, found, step });
+  const passages = [...(live?.passage ? [live.passage] : []), ...found, ...code];
 
   if (passages.length === 0) {
     step('decide', { branch: 'fallback', why: 'no passages above the score threshold' });
@@ -961,7 +1006,8 @@ export async function* answerQuestionStream({
     for await (const event of completeStream({
       messages,
       temperature: config.temperature,
-      maxTokens: config.maxTokens,
+      // Quoted code needs room: a code answer gets at least 3,072 tokens.
+      maxTokens: wantsCode(question) ? Math.max(config.maxTokens, 3072) : config.maxTokens,
       startAt,
       signal: streamSignal,
     })) {

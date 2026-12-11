@@ -206,7 +206,8 @@ function shapePassage(hit) {
       id: hit.dataSourceId,
       name: hit.sourceName,
       type: hit.sourceType,
-      url: hit.sourceUrl ?? hit.metadata?.url ?? null,
+      // The page a crawled passage came from, not the address the crawl began at.
+      url: hit.metadata?.url ?? hit.sourceUrl ?? null,
       page: hit.page,
       section: hit.section,
       slide: hit.metadata?.slide ?? null,
@@ -237,4 +238,122 @@ export function citationFor(passage) {
 
   const where = parts.length > 0 ? `, ${parts.join(', ')}` : '';
   return url ? `${name}${where} (${url})` : `${name}${where}`;
+}
+
+// =============================================================================
+//  Code questions (2026-12-10)
+// =============================================================================
+
+/**
+ * Does the question ask for code, markup or a page's source? English and the
+ * Hinglish the owner's customers write ("landing page ka code do").
+ */
+export function wantsCode(question) {
+  return /\b(code|source|html|markup|css|snippet|component|jsx|tsx|template|div|tags?|kod|sorce|sourcecode)\b/i.test(
+    String(question ?? ''),
+  );
+}
+
+const HOME_WORDS = /\b(landing|home|homepage|index|main page|front page|first page)\b/i;
+
+/**
+ * The source-code passages that belong with an answer to a code question.
+ *
+ * Vector search ranks a page's prose above its markup for most questions, so a
+ * question like "give me the landing page code" retrieves the landing page's
+ * text and none of its HTML. This adds the code passages of the pages the
+ * retrieved passages came from — or of the home page, when the question names
+ * it — in document order, so the model can quote the real markup.
+ *
+ * @param {object} params
+ * @param {string} params.tenantId
+ * @param {string} params.agentId
+ * @param {string} params.question
+ * @param {Array<object>} params.passages   what retrieval already found
+ * @param {number} [params.limit]
+ * @returns {Promise<Array<object>>} passages shaped like `retrieve`'s, code only
+ */
+export async function codePassagesFor({ tenantId, agentId, question, passages, limit = 4 }) {
+  if (!wantsCode(question)) return [];
+
+  const agent = await prisma.agent.findFirst({
+    where: { id: agentId, tenantId, deletedAt: null },
+    select: { embeddingVersion: true },
+  });
+  if (!agent) return [];
+
+  const already = new Set(passages.map((passage) => passage.id));
+  const urls = [...new Set(passages.map((passage) => passage.source?.url).filter(Boolean))].slice(0, 3);
+
+  const codeWhere = {
+    tenantId,
+    agentId,
+    embeddingVersion: agent.embeddingVersion,
+    dataSource: { deletedAt: null },
+    metadata: { path: ['kind'], equals: 'code' },
+  };
+
+  let rows = [];
+  if (HOME_WORDS.test(question)) {
+    // The home page is the shortest URL of each site; its code goes first.
+    const all = await prisma.knowledgeChunk.findMany({
+      where: codeWhere,
+      select: { metadata: true },
+      take: 500,
+    });
+    const home = all
+      .map((row) => row.metadata?.url)
+      .filter(Boolean)
+      .find((url) => {
+        try {
+          return ['/', ''].includes(new URL(url).pathname);
+        } catch {
+          return false;
+        }
+      });
+    if (home) urls.unshift(home);
+  }
+
+  for (const url of [...new Set(urls)]) {
+    if (rows.length >= limit) break;
+    const found = await prisma.knowledgeChunk.findMany({
+      where: { ...codeWhere, AND: [{ metadata: { path: ['url'], equals: url } }] },
+      include: { dataSource: { select: { name: true, type: true, sourceUrl: true } } },
+      orderBy: { chunkIndex: 'asc' },
+      take: limit - rows.length,
+    });
+    rows.push(...found);
+  }
+
+  // Pasted HTML has no URL: take the code of the sources the passages came from.
+  if (rows.length === 0) {
+    const sourceIds = [...new Set(passages.map((passage) => passage.source?.id).filter(Boolean))].slice(0, 2);
+    if (sourceIds.length > 0) {
+      rows = await prisma.knowledgeChunk.findMany({
+        where: { ...codeWhere, dataSourceId: { in: sourceIds } },
+        include: { dataSource: { select: { name: true, type: true, sourceUrl: true } } },
+        orderBy: { chunkIndex: 'asc' },
+        take: limit,
+      });
+    }
+  }
+
+  return rows
+    .filter((row) => !already.has(row.id))
+    .map((row) =>
+      shapePassage({
+        id: row.id,
+        content: row.content,
+        dataSourceId: row.dataSourceId,
+        sourceName: row.dataSource?.name,
+        sourceType: row.dataSource?.type,
+        sourceUrl: row.metadata?.url ?? row.dataSource?.sourceUrl ?? null,
+        page: row.page,
+        section: row.section,
+        metadata: row.metadata,
+        similarity: null,
+        matchedBy: ['code'],
+        tokenCount: row.tokenCount,
+      }),
+    );
 }

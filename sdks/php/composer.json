@@ -1,6 +1,6 @@
 {
-  "name": "agentsaas/sdk",
-  "description": "Official PHP SDK for the AI-Agent SaaS platform v1 API.",
+  "name": "nexatechinnovationagent/sdk",
+  "description": "Official PHP SDK for the Nexatech Innovation Agent platform v1 API.",
   "type": "library",
   "license": "MIT",
   "keywords": ["ai", "agent", "rag", "chatbot", "sdk"],
@@ -14,12 +14,12 @@
   },
   "autoload": {
     "psr-4": {
-      "AgentSaas\\": "src/"
+      "NexatechInnovationAgent\\": "src/"
     }
   },
   "autoload-dev": {
     "psr-4": {
-      "AgentSaas\\Tests\\": "tests/"
+      "NexatechInnovationAgent\\Tests\\": "tests/"
     }
   },
   "scripts": {

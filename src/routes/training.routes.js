@@ -216,7 +216,13 @@ router.post(
   validate({ params: liveApiParam, body: testLiveApiSchema }),
   asyncHandler(async (req, res) => {
     res.json({
-      data: await testLiveApi(req.auth.tenantId, req.params.agentId, req.params.id, req.body.values),
+      data: await testLiveApi(
+        req.auth.tenantId,
+        req.params.agentId,
+        req.params.id,
+        req.body.values,
+        req.body.question,
+      ),
     });
   }),
 );

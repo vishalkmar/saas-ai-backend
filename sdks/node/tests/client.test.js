@@ -85,7 +85,7 @@ describe('requests', () => {
 
     const { headers } = fetch.calls[0].init;
     assert.equal(headers.Authorization, 'Bearer sk_live_test_key_1234567890');
-    assert.match(headers['User-Agent'], /^agent-sdk-node\//);
+    assert.match(headers['User-Agent'], /^nexatechinnovationagent-node\//);
   });
 
   it('unwraps the data envelope so callers never see it', async () => {

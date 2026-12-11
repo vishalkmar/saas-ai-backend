@@ -183,11 +183,36 @@ export async function testModeAnswer(apiKey, agentId) {
   };
 }
 
+/**
+ * An answer split for programs (2026-12-10): the explanation on its own and
+ * every fenced code block on its own, with its language. `answer` stays the
+ * whole text, so nothing built against it changes; a site that wants to show
+ * the HTML an agent quoted reads `code[0].content` instead of parsing markdown.
+ *
+ * @param {string} text
+ * @returns {{ description: string, code: Array<{ language: string|null, content: string }> }}
+ */
+export function splitAnswer(text) {
+  const code = [];
+  const description = String(text ?? '')
+    .replace(/```([\w+#.-]*)[^\n]*\n([\s\S]*?)```/g, (_, language, content) => {
+      code.push({ language: language || null, content: content.replace(/\n$/, '') });
+      return '';
+    })
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  return { description, code };
+}
+
 export function presentAnswer(result) {
+  const { description, code } = splitAnswer(result.answer);
   return {
     // Phase 26 contract plus one additive field: true when a test key answered.
     testMode: Boolean(result.testMode),
     answer: result.answer,
+    // Additive (2026-12-10): the answer without its code, and the code alone.
+    description,
+    code,
     /*
      * `answered: false` is not an error, and must never be one. The agent
      * declining to guess is the product working — a 4xx there would make every

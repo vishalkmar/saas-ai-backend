@@ -79,6 +79,7 @@ const SOURCE_TYPES = [
   'WEBPAGE',
   'RAW_TEXT',
   'HTML_SNIPPET',
+  'RECORD',
 ];
 const SOURCE_STATUSES = [
   'UPLOADED',

@@ -1,17 +1,17 @@
-# agentsaas/sdk
+# nexatechinnovationagent/sdk
 
-Official PHP SDK for the AI-Agent SaaS platform v1 API.
+Official PHP SDK for the Nexatech Innovation Agent platform v1 API.
 
 cURL only, no framework dependencies. PHP 8.0 or later.
 
 ```bash
-composer require agentsaas/sdk
+composer require nexatechinnovationagent/sdk
 ```
 
 ## Ask a question
 
 ```php
-use AgentSaas\AgentClient;
+use NexatechInnovationAgent\AgentClient;
 
 $client = new AgentClient(getenv('AGENT_API_KEY'), [
     'base_url' => 'https://api.yourdomain.com/v1',
@@ -33,6 +33,11 @@ if (!$result['answered']) {
 
 This never throws. An SDK that threw here would teach your code to catch and
 ignore the one thing it should be reading.
+
+### Code in an answer
+
+`$result['description']` is the explanation without code; `$result['code']` is a
+list of `['language' => 'html', 'content' => '...']`, one per code block quoted.
 
 ## Stream it
 
@@ -63,7 +68,7 @@ $client->ask('And on public holidays?', ['externalId' => "ticket-{$ticket->id}"]
 ## Errors
 
 ```php
-use AgentSaas\AgentError;
+use NexatechInnovationAgent\AgentError;
 
 try {
     $client->ask('Hello?');

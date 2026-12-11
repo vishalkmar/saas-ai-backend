@@ -166,6 +166,8 @@ enum DataSourceType {
   WEBPAGE
   RAW_TEXT
   HTML_SNIPPET
+  /// 2026-12-11: one record pushed or synced from the customer's platform.
+  RECORD
 }
 
 enum DataSourceStatus {
@@ -1067,6 +1069,7 @@ model Tenant {
   customRoles       Role[]             @relation("TenantRoles")
   agents            Agent[]
   dataSources       DataSource[]
+  dataSyncs         DataSync[]
   ingestionJobs     IngestionJob[]
   knowledgeChunks   KnowledgeChunk[]
   integrations      Integration[]
@@ -1117,6 +1120,7 @@ model Agent {
 
   tenant          Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   dataSources     DataSource[]
+  dataSyncs       DataSync[]
   ingestionJobs   IngestionJob[]
   knowledgeChunks KnowledgeChunk[]
   promptConfigs   SystemPromptConfig[]
@@ -1200,6 +1204,10 @@ model DataSource {
   tokenCount       Int              @default(0) @map("token_count")
   lastIngestedAt   DateTime?        @map("last_ingested_at")
   uploadedById     String?          @map("uploaded_by_id") @db.Uuid
+  /// 2026-12-11: a RECORD's own id in the customer's system, and the sync it came from.
+  externalId       String?          @map("external_id")
+  syncId           String?          @map("sync_id") @db.Uuid
+  contentHash      String?          @map("content_hash")
   metadata         Json?
   createdAt        DateTime         @default(now()) @map("created_at")
   updatedAt        DateTime         @updatedAt @map("updated_at")
@@ -1208,9 +1216,11 @@ model DataSource {
   tenant   Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   agent    Agent            @relation(fields: [agentId], references: [id], onDelete: Cascade)
   uploader TenantUser?      @relation("SourceUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
+  sync     DataSync?        @relation(fields: [syncId], references: [id], onDelete: SetNull)
   chunks   KnowledgeChunk[]
   jobs     IngestionJob[]
 
+  @@unique([syncId, externalId])
   @@index([tenantId, agentId])
   @@index([status])
   @@index([tenantId, deletedAt])
@@ -2167,4 +2177,41 @@ model SiteConfig {
   updatedAt   DateTime @updatedAt @map("updated_at")
 
   @@map("site_config")
+}
+
+
+/// 2026-12-11: how one agent stays in step with the customer's platform.
+/// PUSH: their server sends records to /v1/knowledge/records (one per agent).
+/// URL: one JSON endpoint of theirs, fetched on a schedule.
+/// DATABASE: a read-only SELECT on their connected database, on a schedule.
+model DataSync {
+  id            String    @id @default(uuid()) @db.Uuid
+  tenantId      String    @map("tenant_id") @db.Uuid
+  agentId       String    @map("agent_id") @db.Uuid
+  kind          String
+  name          String
+  /// ACTIVE | PAUSED
+  status        String    @default("ACTIVE")
+  /// What to fetch and how to read it; never a secret.
+  config        Json      @default("{}")
+  /// The auth header value for a URL sync, encrypted.
+  secret        String?
+  /// hourly | every6h | daily | null (only by hand / by push)
+  interval      String?
+  /// Remove records that are no longer in the feed.
+  deleteMissing Boolean   @default(false) @map("delete_missing")
+  nextRunAt     DateTime? @map("next_run_at")
+  lastRunAt     DateTime? @map("last_run_at")
+  lastResult    Json?     @map("last_result")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+  deletedAt     DateTime? @map("deleted_at")
+
+  tenant  Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  agent   Agent        @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  records DataSource[]
+
+  @@index([tenantId, agentId])
+  @@index([nextRunAt])
+  @@map("data_syncs")
 }
