@@ -35,13 +35,13 @@ const log = createLogger('tenant-overview');
 export async function getTenantOverview(tenantId, { days = 30, now = new Date() } = {}) {
   const since = new Date(now.getTime() - days * 86_400_000);
 
-  const [plan, subscription, agents, sources, team, conversations, messages, setupSignals] =
+  const [plan, subscription, agents, sources, team, conversations, messages, setupSignals, calling] =
     await Promise.all([
       resolvePlanForTenant(tenantId),
       getLiveSubscription(tenantId, { required: false }),
       runAsSystem('load agents for the overview', () =>
         prisma.agent.findMany({
-          where: { tenantId, deletedAt: null },
+          where: { tenantId, deletedAt: null, purpose: 'CHAT' },
           select: {
             id: true,
             name: true,
@@ -56,7 +56,7 @@ export async function getTenantOverview(tenantId, { days = 30, now = new Date() 
       runAsSystem('count data sources by status', () =>
         prisma.dataSource.groupBy({
           by: ['status'],
-          where: { tenantId, deletedAt: null, type: { not: 'RECORD' } },
+          where: { tenantId, deletedAt: null, type: { notIn: ['RECORD', 'DATABASE_TABLE'] } },
           _count: { _all: true },
         }),
       ),
@@ -72,6 +72,13 @@ export async function getTenantOverview(tenantId, { days = 30, now = new Date() 
         prisma.message.count({ where: { tenantId, createdAt: { gte: since } } }),
       ),
       loadSetupSignals(tenantId, now),
+      // 2026-12-21: the calling agent's knowledge, for the Training Studio only.
+      runAsSystem('find the calling agent’s knowledge', () =>
+        prisma.agent.findFirst({
+          where: { tenantId, deletedAt: null, purpose: 'CALLING' },
+          select: { id: true, name: true, status: true },
+        }),
+      ),
     ]);
 
   const sourceCounts = Object.fromEntries(sources.map((r) => [r.status, r._count._all]));
@@ -136,6 +143,7 @@ export async function getTenantOverview(tenantId, { days = 30, now = new Date() 
       training: agents.filter((a) => a.status === 'TRAINING').length,
       draft: agents.filter((a) => a.status === 'DRAFT').length,
       list: agents.slice(0, 5),
+      calling,
     },
     dataSources: {
       total: totalSources,
@@ -333,7 +341,7 @@ export async function searchWorkspace(tenantId, query, { limit = 5 } = {}) {
   const [agents, sources, conversations] = await runAsSystem('search a workspace', () =>
     Promise.all([
       prisma.agent.findMany({
-        where: { tenantId, deletedAt: null, OR: [{ name: like }, { description: like }] },
+        where: { tenantId, deletedAt: null, purpose: 'CHAT', OR: [{ name: like }, { description: like }] },
         select: { id: true, name: true, slug: true, status: true },
         take: limit,
       }),

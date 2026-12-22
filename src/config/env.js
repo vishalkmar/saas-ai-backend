@@ -202,6 +202,13 @@ const schema = z.object({
   /// more. One request per second is the widely accepted floor for politeness.
   CRAWL_DELAY_MS: z.coerce.number().int().min(0).default(1_000),
   CRAWL_TIMEOUT_MS: z.coerce.number().int().positive().default(20_000),
+  /// 2026-12-22: pages drawn by JavaScript are opened in headless Chrome. `auto`
+  /// uses BROWSER_PATH or a Chrome/Chromium/Edge found in the usual places.
+  BROWSER_RENDERING: z.enum(['auto', 'off']).default('auto'),
+  /// 2026-12-22: connect databases on private addresses (localhost, 10.x, …).
+  /// For a developer's own machine only; refused in production.
+  DATABASE_ALLOW_PRIVATE_HOSTS: bool('false'),
+  BROWSER_PATH: z.string().optional(),
 
   // --- Phase 13: queue -------------------------------------------------------
   REDIS_URL: z.string().optional(),
@@ -212,6 +219,10 @@ const schema = z.object({
   LLM_API_KEY: z.string().optional(),
   LLM_TEMPERATURE: z.coerce.number().min(0).max(2).default(0.4),
   LLM_MAX_TOKENS: z.coerce.number().int().positive().default(2048),
+  /// 2026-12-22: the most one request may carry, input and answer together.
+  /// Groq's free tier refuses more than about 7,000; a paid tier takes far more
+  /// (set 30000 or above, and the full 500-line instructions are sent).
+  LLM_REQUEST_TOKEN_LIMIT: z.coerce.number().int().min(3000).default(7000),
   LLM_FIRST_TOKEN_TIMEOUT_MS: z.coerce.number().int().positive().default(15_000),
   /// Per model in the failover chain, not for the request as a whole. The
   /// chain deliberately ends in a slow last resort — measured at 42s — so one
@@ -469,6 +480,9 @@ export function productionProblems(config) {
     .filter(Boolean);
   if (new Set(keys).size !== keys.length) {
     problems.push('JWT_*_SECRET and API_KEY_PEPPER must all be different values.');
+  }
+  if (config.DATABASE_ALLOW_PRIVATE_HOSTS) {
+    problems.push('DATABASE_ALLOW_PRIVATE_HOSTS must be off in production: customers could reach this server’s own network.');
   }
   if (config.ADMIN_MFA_REQUIRED === false) {
     problems.push('ADMIN_MFA_REQUIRED must stay true in production: every staff sign-in needs a second step.');

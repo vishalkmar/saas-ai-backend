@@ -11,7 +11,7 @@ import { contentMatchesType } from '../../src/lib/file-signature.js';
 import { sentMailbox } from '../../src/lib/mailer.js';
 import { prisma } from '../../src/lib/prisma.js';
 import { runAsSystem } from '../../src/lib/tenant-scope.js';
-import { assertPublicHost, publicDispatcher } from '../../src/lib/url-guard.js';
+import { assertPublicHost, classifyAddress, publicDispatcher } from '../../src/lib/url-guard.js';
 import { __setBotGuardForTests, leadingZeroBits } from '../../src/middleware/bot-guard.middleware.js';
 import { mayReadKey } from '../../src/routes/files.routes.js';
 import { publicLeadSchema } from '../../src/schemas/lead.schemas.js';
@@ -401,6 +401,16 @@ describe('server-side request forgery', () => {
     await expect(assertPublicHost('10.0.0.5')).rejects.toThrow(/private network/);
     await expect(assertPublicHost('169.254.169.254')).rejects.toThrow(/private network/);
     await expect(assertPublicHost('::ffff:0.0.0.0')).rejects.toThrow(/private network/);
+  });
+
+  it('judges a NAT64 address by the IPv4 address inside it', () => {
+    // What DNS answers for an ordinary public site on an IPv6-only network.
+    expect(classifyAddress('64:ff9b::808:808')).toBeNull();
+    for (const inside of ['a00:1', '7f00:1', 'a9fe:a9fe', 'c0a8:101', '0:0']) {
+      expect(classifyAddress(`64:ff9b::${inside}`), inside).not.toBeNull();
+    }
+    // The local-use prefix is never trusted, whatever is embedded.
+    expect(classifyAddress('64:ff9b:1::808:808')).not.toBeNull();
   });
 
   it('blocks a private address at connect time (DNS rebinding)', async () => {

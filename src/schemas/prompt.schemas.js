@@ -28,7 +28,8 @@ const personaFields = {
    * in-product guidance.
    */
   tone: z.string().trim().max(60).nullable(),
-  systemPrompt: z.string().trim().min(1).max(8000),
+  // 2026-12-22: room for the recommended 500-line instructions and more.
+  systemPrompt: z.string().trim().min(1).max(40000),
   fallbackMessage: z.string().trim().min(1).max(1000),
   /*
    * Twenty is generous for a real restriction list. Beyond that a customer is

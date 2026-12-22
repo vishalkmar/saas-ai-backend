@@ -158,7 +158,7 @@ export async function getTenantDetail(id) {
     'count a tenant’s activity for the 360 view',
     () =>
       Promise.all([
-        prisma.dataSource.count({ where: { tenantId: id, deletedAt: null, type: { not: 'RECORD' } } }),
+        prisma.dataSource.count({ where: { tenantId: id, deletedAt: null, type: { notIn: ['RECORD', 'DATABASE_TABLE'] } } }),
         prisma.conversation.count({ where: { tenantId: id } }),
         prisma.supportTicket.count({ where: { tenantId: id, status: { not: 'CLOSED' } } }),
         prisma.apiKey.count({ where: { tenantId: id, revokedAt: null } }),

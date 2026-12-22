@@ -33,6 +33,10 @@ import webhookRoutes from './webhooks.routes.js';
 import publicPlanRoutes from './plans.public.routes.js';
 import publicSiteRoutes from './site.public.routes.js';
 import dataSyncRoutes from './data-sync.routes.js';
+import knowledgeDatabaseRoutes from './knowledge-databases.routes.js';
+import callingRoutes from './calling.routes.js';
+import callingWebhookRoutes from './calling.webhook.routes.js';
+import adminCallingRoutes from './admin/calling.routes.js';
 import publicApiRoutes from './public-api.routes.js';
 import reportRoutes from './reports.routes.js';
 import telegramWebhookRoutes from './telegram.webhook.routes.js';
@@ -119,6 +123,8 @@ router.use('/notifications', notificationRoutes);
 // authorised the same way: a signature over the request, not a bearer token,
 // because a telephone network has nowhere to put one.
 router.use('/voice/telephony', voiceWebhookRoutes);
+// 2026-12-21: the calling agent's line, signed per workspace account.
+router.use('/voice/agent', callingWebhookRoutes);
 
 // Phase 22 — one URL for every customer's WhatsApp. Which tenant a delivery
 // belongs to is decided by the phone number inside the payload, and the
@@ -158,6 +164,11 @@ router.use('/inbox', inboxRoutes);
 router.use('/training', trainingRoutes);
 // 2026-12-11: keeping an agent in step with the customer's platform.
 router.use('/data-sync', dataSyncRoutes);
+// 2026-12-22: databases an agent learns from, table by table.
+router.use('/knowledge-databases', knowledgeDatabaseRoutes);
+// 2026-12-21: the calling agent, and our controls over it.
+router.use('/calling', callingRoutes);
+router.use('/admin/calling', adminCallingRoutes);
 
 // Phase 36: staff, the audit log and the system overview (Super Admin).
 router.use('/admin/console', adminConsoleRoutes);

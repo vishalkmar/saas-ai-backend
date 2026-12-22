@@ -93,6 +93,7 @@ export async function listPublicAgents(apiKey) {
     where: {
       tenantId: apiKey.tenantId,
       deletedAt: null,
+      purpose: 'CHAT',
       ...(apiKey.agentId ? { id: apiKey.agentId } : {}),
     },
     orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }],
@@ -129,7 +130,7 @@ export async function resolveAgent(apiKey, requested) {
 
   if (requested) {
     const agent = await prisma.agent.findFirst({
-      where: { id: requested, tenantId: apiKey.tenantId, deletedAt: null },
+      where: { id: requested, tenantId: apiKey.tenantId, deletedAt: null, purpose: 'CHAT' },
       select: { id: true },
     });
     if (!agent) throw new NotFoundError('Agent');
@@ -137,7 +138,7 @@ export async function resolveAgent(apiKey, requested) {
   }
 
   const fallback = await prisma.agent.findFirst({
-    where: { tenantId: apiKey.tenantId, deletedAt: null },
+    where: { tenantId: apiKey.tenantId, deletedAt: null, purpose: 'CHAT' },
     orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }],
     select: { id: true },
   });

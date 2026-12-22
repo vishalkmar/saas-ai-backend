@@ -1,5 +1,5 @@
 import { createApp } from './app.js';
-import { env } from './config/env.js';
+import { env, isProduction } from './config/env.js';
 import { registerAllJobs } from './jobs/index.js';
 import { logger } from './lib/logger.js';
 import { applyMigrations } from './lib/migrate.js';
@@ -13,7 +13,7 @@ import { startScheduler, stopScheduler } from './lib/scheduler.js';
 import { startTelegramPoller, stopTelegramPoller } from './services/telegram-channel.service.js';
 // Registers the pipeline's stages and the queue handler as a side effect of
 // being imported, so the worker started below has something to run.
-import './services/ingestion.service.js';
+import { runIngestionSweep } from './services/ingestion.service.js';
 import './services/parsing.service.js';
 import './services/embedding.service.js';
 
@@ -59,6 +59,19 @@ async function main() {
    * does the work instead.
    */
   startIngestionWorker();
+  /*
+   * 2026-12-22: without the scheduler (a developer's machine), failed jobs were
+   * never retried — a database whose reads timed out stayed half-learned. Here
+   * the sweep runs in-process; in production the scheduler does it, once.
+   */
+  if (!env.SCHEDULER_ENABLED && !isProduction) {
+    // Chained, not on an interval, so two sweeps can never overlap.
+    const sweep = () =>
+      runIngestionSweep({ limit: 5 })
+        .catch((error) => logger.warn({ err: error }, 'The development ingestion sweep failed'))
+        .finally(() => setTimeout(sweep, 60_000).unref());
+    setTimeout(sweep, 60_000).unref();
+  }
 
   // Telegram bots on a deployment Telegram cannot reach (no public HTTPS)
   // fetch their updates; with a public address this does nothing.

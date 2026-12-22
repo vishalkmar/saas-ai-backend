@@ -3,9 +3,11 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { env } from '../config/env.js';
 import { InvalidStateError, NotFoundError, ValidationError } from '../lib/errors.js';
 import { createLogger } from '../lib/logger.js';
+import { decodeEntities } from '../lib/ooxml.js';
 import { prisma } from '../lib/prisma.js';
 import { robotsFor, USER_AGENT } from '../lib/robots.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
+import { browserPath, looksScriptRendered, renderPage } from '../lib/page-renderer.js';
 import { assertAllowedUrl, assertPublicUrl, guardedFetch, readCapped } from '../lib/url-guard.js';
 import {
   extractLinks,
@@ -13,6 +15,7 @@ import {
   pageDescription,
   pageOutlineBlocks,
   pageSource,
+  renderedSource,
 } from '../parsers/html.parser.js';
 import { DocumentBuilder } from '../parsers/parsed-document.js';
 import { exposeMessage } from '../parsers/parse-error.js';
@@ -107,6 +110,8 @@ export async function crawlSite({
   }
   const pages = [];
   const skipped = [];
+  /** Pages drawn by JavaScript: read in a browser, or thin because none was available. */
+  const rendering = { rendered: 0, unavailable: 0, failed: 0 };
 
   let lastRequestAt = 0;
   /** Links the page budget stopped us queueing. */
@@ -149,6 +154,7 @@ export async function crawlSite({
     }
 
     if (!page) continue;
+    if (page.rendering) rendering[page.rendering] += 1;
 
     pages.push({
       url: page.url.href,
@@ -175,11 +181,17 @@ export async function crawlSite({
       text: `Page address: ${href} (route ${page.url.pathname || '/'})${isHome ? `. This is the home page — the landing page — of ${page.url.hostname}.` : '.'}`,
       url: href,
     });
-    if (page.description) builder.add({ kind: 'paragraph', text: `Page description: ${page.description}`, url: href });
+    if (page.description)
+      {builder.add({ kind: 'paragraph', text: `Page description: ${page.description}`, url: href });}
     for (const block of page.blocks) builder.add({ ...block, url: href });
     for (const block of page.outline) builder.add({ ...block, url: href });
     if (page.source) {
-      builder.add({ kind: 'heading', level: 2, text: `Source code of ${isHome ? 'the landing page' : page.title || href}`, url: href });
+      builder.add({
+        kind: 'heading',
+        level: 2,
+        text: `Source code of ${isHome ? 'the landing page' : page.title || href}`,
+        url: href,
+      });
       builder.add({ kind: 'code', language: 'html', text: page.source, url: href });
     }
 
@@ -229,6 +241,16 @@ export async function crawlSite({
     );
   }
 
+  if (rendering.unavailable > 0 || rendering.failed > 0) {
+    builder.warn(
+      `${rendering.unavailable + rendering.failed} page(s) are built by JavaScript and could not be opened in a browser, ${
+        browserPath()
+          ? 'so only their plain download was read. Try the crawl again; if it repeats, paste the page HTML instead.'
+          : 'because this server has no Chrome or Chromium. Install one (or set BROWSER_PATH) and crawl again to read them fully.'
+      }`,
+    );
+  }
+
   for (const { url: skippedUrl, reason } of skipped.slice(0, 5)) {
     builder.warn(`Skipped ${skippedUrl}: ${reason}`);
   }
@@ -254,7 +276,7 @@ export async function crawlSite({
 
   return builder
     .withTitle(pages[0].title || start.hostname)
-    .withMeta({ pageCount: pages.length, pages, skippedCount: skipped.length, fromSitemap })
+    .withMeta({ pageCount: pages.length, pages, skippedCount: skipped.length, fromSitemap, rendering })
     .build();
 }
 
@@ -350,22 +372,60 @@ async function fetchPage(url) {
     throw new Error(`it is ${contentType}, not a web page`);
   }
 
-  const html = (await readCapped(response, MAX_PAGE_BYTES)).toString('utf8');
+  let html = (await readCapped(response, MAX_PAGE_BYTES)).toString('utf8');
+  let blocks = htmlToBlocks(html);
+  let pageUrl = finalUrl;
+  let rendering = null;
+
+  /*
+   * 2026-12-22: an app shell — scripts and an empty root — is opened in a
+   * browser and read as people see it. Without a browser the download is used,
+   * and the crawl says why the page is thin.
+   */
+  if (looksScriptRendered(html, textOf(blocks))) {
+    rendering = 'unavailable';
+    try {
+      const rendered = await renderPage(finalUrl);
+      if (rendered) {
+        // The browser may have been sent somewhere else; it is checked like any link.
+        pageUrl = await assertPublicUrl(rendered.url);
+        html = rendered.html;
+        blocks = htmlToBlocks(html);
+        rendering = 'rendered';
+      }
+    } catch (error) {
+      rendering = 'failed';
+      log.warn(
+        { url: finalUrl.href, err: error },
+        'Could not open a page in the browser; using the download',
+      );
+    }
+  }
 
   return {
-    url: finalUrl,
+    url: pageUrl,
+    rendering,
     title: titleOf(html),
     description: pageDescription(html),
-    blocks: htmlToBlocks(html),
-    outline: pageOutlineBlocks(html, finalUrl),
-    source: pageSource(html),
-    links: extractLinks(html, finalUrl),
+    blocks,
+    outline: pageOutlineBlocks(html, pageUrl),
+    source: rendering === 'rendered' ? renderedSource(html) : pageSource(html),
+    links: extractLinks(html, pageUrl),
   };
 }
 
+/** Characters of readable text in a page's blocks. */
+const textOf = (blocks) => blocks.reduce((sum, block) => sum + String(block.text ?? '').length, 0);
+
 function titleOf(html) {
   const match = /<title(?:\s[^>]*)?>([\s\S]*?)<\/title\s*>/i.exec(html);
-  return match ? match[1].replace(/\s+/g, ' ').trim() : null;
+  // `&amp;` in a title is a `&` to a reader.
+  return match
+    ? decodeEntities(match[1])
+        .replace(/&nbsp;/gi, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+    : null;
 }
 
 /**

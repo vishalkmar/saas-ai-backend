@@ -21,6 +21,7 @@ export const TENANT_SCOPED_MODELS = new Set([
   'SystemPromptConfig',
   'DataSource',
   'DataSync',
+  'KnowledgeDatabase',
   'IngestionJob',
   'KnowledgeChunk',
   'Integration',
@@ -43,6 +44,11 @@ export const TENANT_SCOPED_MODELS = new Set([
   // 2026-11-18 — answers the workspace wrote, and the APIs the agent may read.
   'TrainedAnswer',
   'LiveApi',
+  // 2026-12-21: the calling agent, its campaigns, calls and do-not-call list.
+  'CallingAgent',
+  'CallCampaign',
+  'PhoneCall',
+  'DoNotCall',
   /*
    * A customer's record of what the agent read from their own database. Scoped
    * like any other tenant data — the opposite of `ProcessedWebhook` below,

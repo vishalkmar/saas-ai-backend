@@ -89,7 +89,12 @@ export function telephonyCapability() {
  * @returns {boolean}
  */
 export function verifyWebhook({ url, body = {}, signature }) {
-  if (!env.TELEPHONY_AUTH_TOKEN) {
+  return signedByProvider({ url, body, signature, token: env.TELEPHONY_AUTH_TOKEN });
+}
+
+/** The same check with a given account's token (2026-12-21): a workspace may bring its own. */
+export function signedByProvider({ url, body = {}, signature, token }) {
+  if (!token) {
     // Never "allowed because unconfigured". An unverifiable webhook on a
     // deployment with no telephony is a request that should not be there.
     log.error('A telephony webhook arrived but no auth token is configured');
@@ -101,7 +106,7 @@ export function verifyWebhook({ url, body = {}, signature }) {
     .sort()
     .reduce((accumulator, key) => accumulator + key + String(body[key]), url);
 
-  const expected = createHmac('sha1', env.TELEPHONY_AUTH_TOKEN).update(payload, 'utf8').digest();
+  const expected = createHmac('sha1', token).update(payload, 'utf8').digest();
 
   let given;
   try {

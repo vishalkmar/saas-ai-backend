@@ -301,7 +301,7 @@ export async function botOptions(tenantId) {
       orderBy: { firstName: 'asc' },
     }),
     prisma.agent.findMany({
-      where: { tenantId, deletedAt: null },
+      where: { tenantId, deletedAt: null, purpose: 'CHAT' },
       select: { id: true, name: true },
       orderBy: { name: 'asc' },
     }),

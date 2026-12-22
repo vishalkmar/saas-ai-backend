@@ -183,6 +183,32 @@ export const authIpLimiter = rateLimit(
   baseOptions({ windowMs: 15 * 60_000, limit: 60, prefix: 'rl:authip:', keyGenerator: (req) => `ip:${ipKeyGenerator(req.ip ?? '')}` }),
 );
 
+/**
+ * Keeping a session alive (2026-12-22): every page load and every token renewal.
+ *
+ * It used to share `authLimiter`, whose key is IP + the name typed — and a
+ * refresh types no name, so everybody behind one office address shared twenty
+ * refreshes per quarter hour, and the twenty-first person was signed out for
+ * fifteen minutes. A refresh token is 32 random bytes: limiting tries buys no
+ * protection against guessing it. What is limited is load — per session, and a
+ * generous ceiling per address for made-up session ids.
+ */
+export const refreshLimiter = rateLimit(
+  baseOptions({
+    windowMs: 15 * 60_000,
+    limit: 120,
+    prefix: 'rl:refresh:',
+    keyGenerator: (req) => {
+      const presented = req.cookies?.refresh_token ?? req.body?.refreshToken;
+      const session = typeof presented === 'string' ? presented.split('.')[0].slice(0, 64) : '';
+      return session ? `session:${session}` : `ip:${ipKeyGenerator(req.ip ?? '')}`;
+    },
+  }),
+);
+export const refreshIpLimiter = rateLimit(
+  baseOptions({ windowMs: 15 * 60_000, limit: 3000, prefix: 'rl:refreship:', keyGenerator: (req) => `ip:${ipKeyGenerator(req.ip ?? '')}` }),
+);
+
 /** Password reset is more expensive than a login — it sends mail. */
 export const passwordResetLimiter = rateLimit(
   baseOptions({ windowMs: 60 * 60_000, limit: 5, prefix: 'rl:pwreset:' }),

@@ -168,6 +168,8 @@ enum DataSourceType {
   HTML_SNIPPET
   /// 2026-12-11: one record pushed or synced from the customer's platform.
   RECORD
+  /// 2026-12-22: one table (or collection) of a connected database, read row by row.
+  DATABASE_TABLE
 }
 
 enum DataSourceStatus {
@@ -1065,36 +1067,41 @@ model Tenant {
   accountManager AdminStaff? @relation("TenantAccountManager", fields: [accountManagerId], references: [id], onDelete: SetNull)
   sourceLead     Lead?       @relation("LeadConversion")
 
-  users             TenantUser[]       @relation("TenantMembers")
-  customRoles       Role[]             @relation("TenantRoles")
-  agents            Agent[]
-  dataSources       DataSource[]
-  dataSyncs         DataSync[]
-  ingestionJobs     IngestionJob[]
-  knowledgeChunks   KnowledgeChunk[]
-  integrations      Integration[]
-  apiKeys           ApiKey[]
-  conversations     Conversation[]
-  messages          Message[]
-  usageRecords      UsageRecord[]
-  usageRollups      UsageRollup[]
-  reports           Report[]
-  subscriptions     Subscription[]
-  invoices          Invoice[]
-  payments          Payment[]
-  credits           TenantCredit[]
-  contracts         Contract[]
-  tickets           SupportTicket[]
-  notifications     Notification[]
-  webhookEndpoints  WebhookEndpoint[]
-  bots              Bot[]
-  trainedAnswers    TrainedAnswer[]
-  liveApis          LiveApi[]
-  botSessions       BotSession[]
-  conversationNotes ConversationNote[]
-  emailLogs         EmailLog[]
-  auditLogs         AuditLog[]
-  databaseQueryLogs DatabaseQueryLog[]
+  users              TenantUser[]        @relation("TenantMembers")
+  customRoles        Role[]              @relation("TenantRoles")
+  agents             Agent[]
+  dataSources        DataSource[]
+  dataSyncs          DataSync[]
+  knowledgeDatabases KnowledgeDatabase[]
+  callingAgent       CallingAgent?
+  callCampaigns      CallCampaign[]
+  phoneCalls         PhoneCall[]
+  doNotCall          DoNotCall[]
+  ingestionJobs      IngestionJob[]
+  knowledgeChunks    KnowledgeChunk[]
+  integrations       Integration[]
+  apiKeys            ApiKey[]
+  conversations      Conversation[]
+  messages           Message[]
+  usageRecords       UsageRecord[]
+  usageRollups       UsageRollup[]
+  reports            Report[]
+  subscriptions      Subscription[]
+  invoices           Invoice[]
+  payments           Payment[]
+  credits            TenantCredit[]
+  contracts          Contract[]
+  tickets            SupportTicket[]
+  notifications      Notification[]
+  webhookEndpoints   WebhookEndpoint[]
+  bots               Bot[]
+  trainedAnswers     TrainedAnswer[]
+  liveApis           LiveApi[]
+  botSessions        BotSession[]
+  conversationNotes  ConversationNote[]
+  emailLogs          EmailLog[]
+  auditLogs          AuditLog[]
+  databaseQueryLogs  DatabaseQueryLog[]
 
   @@index([status])
   @@index([deletedAt])
@@ -1112,26 +1119,32 @@ model Agent {
   avatarUrl          String?     @map("avatar_url")
   defaultLanguage    String      @default("en") @map("default_language")
   isDefault          Boolean     @default(false) @map("is_default")
+  /// 2026-12-21: CHAT, or CALLING for the knowledge behind the workspace's
+  /// calling agent. A CALLING agent is trained like any other but never listed
+  /// among the chat agents, counted against their limit, or used by a key.
+  purpose            String      @default("CHAT")
   livePromptConfigId String?     @map("live_prompt_config_id") @db.Uuid
   lastTrainedAt      DateTime?   @map("last_trained_at")
   createdAt          DateTime    @default(now()) @map("created_at")
   updatedAt          DateTime    @updatedAt @map("updated_at")
   deletedAt          DateTime?   @map("deleted_at")
 
-  tenant          Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  dataSources     DataSource[]
-  dataSyncs       DataSync[]
-  ingestionJobs   IngestionJob[]
-  knowledgeChunks KnowledgeChunk[]
-  promptConfigs   SystemPromptConfig[]
-  integrations    Integration[]
-  databaseQueries DatabaseQueryLog[]
-  conversations   Conversation[]
-  apiKeys         ApiKey[]
-  usageRecords    UsageRecord[]
-  reports         Report[]
-  trainedAnswers  TrainedAnswer[]
-  liveApis        LiveApi[]
+  tenant             Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  dataSources        DataSource[]
+  dataSyncs          DataSync[]
+  knowledgeDatabases KnowledgeDatabase[]
+  callingAgent       CallingAgent?
+  ingestionJobs      IngestionJob[]
+  knowledgeChunks    KnowledgeChunk[]
+  promptConfigs      SystemPromptConfig[]
+  integrations       Integration[]
+  databaseQueries    DatabaseQueryLog[]
+  conversations      Conversation[]
+  apiKeys            ApiKey[]
+  usageRecords       UsageRecord[]
+  reports            Report[]
+  trainedAnswers     TrainedAnswer[]
+  liveApis           LiveApi[]
 
   /// Which embedding version this agent's retrieval reads (Phase 17).
   ///
@@ -1213,12 +1226,15 @@ model DataSource {
   updatedAt        DateTime         @updatedAt @map("updated_at")
   deletedAt        DateTime?        @map("deleted_at")
 
-  tenant   Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  agent    Agent            @relation(fields: [agentId], references: [id], onDelete: Cascade)
-  uploader TenantUser?      @relation("SourceUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
-  sync     DataSync?        @relation(fields: [syncId], references: [id], onDelete: SetNull)
-  chunks   KnowledgeChunk[]
-  jobs     IngestionJob[]
+  tenant              Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  agent               Agent              @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  uploader            TenantUser?        @relation("SourceUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
+  sync                DataSync?          @relation(fields: [syncId], references: [id], onDelete: SetNull)
+  /// 2026-12-22: the database a DATABASE_TABLE source reads.
+  knowledgeDatabaseId String?            @map("knowledge_database_id") @db.Uuid
+  knowledgeDatabase   KnowledgeDatabase? @relation(fields: [knowledgeDatabaseId], references: [id], onDelete: SetNull)
+  chunks              KnowledgeChunk[]
+  jobs                IngestionJob[]
 
   @@unique([syncId, externalId])
   @@index([tenantId, agentId])
@@ -2179,7 +2195,6 @@ model SiteConfig {
   @@map("site_config")
 }
 
-
 /// 2026-12-11: how one agent stays in step with the customer's platform.
 /// PUSH: their server sends records to /v1/knowledge/records (one per agent).
 /// URL: one JSON endpoint of theirs, fetched on a schedule.
@@ -2214,4 +2229,224 @@ model DataSync {
   @@index([tenantId, agentId])
   @@index([nextRunAt])
   @@map("data_syncs")
+}
+
+/// 2026-12-21: the workspace's calling agent (one per workspace): who it is on
+/// the phone, when it may call, how it reaches the phone network, and the
+/// limits our staff set for it.
+model CallingAgent {
+  id               String  @id @default(uuid()) @db.Uuid
+  tenantId         String  @unique @map("tenant_id") @db.Uuid
+  /// The CALLING-purpose agent that holds its training.
+  agentId          String  @unique @map("agent_id") @db.Uuid
+  name             String
+  companyName      String  @map("company_name")
+  /// DRAFT | ACTIVE | PAUSED. The customer's own switch.
+  status           String  @default("DRAFT")
+  /// LEAD | SALES | SUPPORT | REMINDER | SURVEY | CUSTOM
+  purpose          String  @default("LEAD")
+  language         String  @default("en-IN")
+  voice            String
+  tone             String  @default("friendly")
+  opening          String  @default("")
+  instructions     String  @default("")
+  /// [{ key, label }]: what to find out on every call.
+  questions        Json    @default("[]")
+  voicemailMessage String? @map("voicemail_message")
+  transferNumber   String? @map("transfer_number")
+  recordCalls      Boolean @default(false) @map("record_calls")
+  maxCallMinutes   Int     @default(5) @map("max_call_minutes")
+  windowStart      Int     @default(10) @map("window_start")
+  windowEnd        Int     @default(19) @map("window_end")
+  /// 0 = Sunday … 6 = Saturday
+  days             Int[]   @default([1, 2, 3, 4, 5, 6])
+  timezone         String  @default("Asia/Kolkata")
+  maxAttempts      Int     @default(2) @map("max_attempts")
+  retryMinutes     Int     @default(120) @map("retry_minutes")
+
+  /// NONE | OWN (their Twilio account) | PLATFORM (a number we gave them)
+  phoneMode      String    @default("NONE") @map("phone_mode")
+  accountSid     String?   @map("account_sid")
+  /// Encrypted.
+  authToken      String?   @map("auth_token")
+  fromNumber     String?   @map("from_number")
+  phoneCheckedAt DateTime? @map("phone_checked_at")
+
+  /// Staff controls. NONE | PENDING | APPROVED | SUSPENDED
+  approval         String    @default("NONE")
+  approvalNote     String?   @map("approval_note")
+  requestedAt      DateTime? @map("requested_at")
+  platformNumber   String?   @unique @map("platform_number")
+  maxConcurrent    Int       @default(2) @map("max_concurrent")
+  dailyCallLimit   Int       @default(100) @map("daily_call_limit")
+  monthlyMinuteCap Int?      @map("monthly_minute_cap")
+  allowedPrefixes  String[]  @default(["+91"]) @map("allowed_prefixes")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  tenant    Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  agent     Agent          @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  campaigns CallCampaign[]
+  calls     PhoneCall[]
+
+  @@map("calling_agents")
+}
+
+/// A list of people to call for one reason, with what the agent should know.
+model CallCampaign {
+  id             String    @id @default(uuid()) @db.Uuid
+  tenantId       String    @map("tenant_id") @db.Uuid
+  callingAgentId String    @map("calling_agent_id") @db.Uuid
+  name           String
+  purpose        String    @default("LEAD")
+  brief          String    @default("")
+  /// DRAFT | RUNNING | PAUSED | COMPLETED
+  status         String    @default("DRAFT")
+  startAt        DateTime? @map("start_at")
+  /// Who confirmed these people agreed to be called, and when.
+  consentAt      DateTime? @map("consent_at")
+  consentById    String?   @map("consent_by_id") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+  deletedAt      DateTime? @map("deleted_at")
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  callingAgent CallingAgent @relation(fields: [callingAgentId], references: [id], onDelete: Cascade)
+  calls        PhoneCall[]
+
+  @@index([tenantId, createdAt])
+  @@map("call_campaigns")
+}
+
+/// One call: who, when, what was said, and what came of it.
+model PhoneCall {
+  id              String    @id @default(uuid()) @db.Uuid
+  tenantId        String    @map("tenant_id") @db.Uuid
+  callingAgentId  String    @map("calling_agent_id") @db.Uuid
+  campaignId      String?   @map("campaign_id") @db.Uuid
+  /// OUTBOUND | INBOUND | TEST
+  direction       String    @default("OUTBOUND")
+  contactName     String?   @map("contact_name")
+  phone           String?
+  /// What the customer told us about this person.
+  context         Json      @default("{}")
+  /// QUEUED | DIALING | RINGING | IN_PROGRESS | COMPLETED | NO_ANSWER | BUSY |
+  /// VOICEMAIL | FAILED | CANCELLED
+  status          String    @default("QUEUED")
+  attempt         Int       @default(0)
+  scheduledAt     DateTime? @map("scheduled_at")
+  startedAt       DateTime? @map("started_at")
+  answeredAt      DateTime? @map("answered_at")
+  endedAt         DateTime? @map("ended_at")
+  durationSeconds Int       @default(0) @map("duration_seconds")
+  billedMinutes   Int       @default(0) @map("billed_minutes")
+  providerCallId  String?   @unique @map("provider_call_id")
+  recordingSid    String?   @map("recording_sid")
+  /// [{ role: agent|contact, text, at }]
+  transcript      Json      @default("[]")
+  silentTurns     Int       @default(0) @map("silent_turns")
+  outcome         String?
+  /// AI | HUMAN
+  outcomeBy       String?   @map("outcome_by")
+  converted       Boolean?
+  sentiment       String?
+  summary         String?
+  collected       Json      @default("{}")
+  callbackNote    String?   @map("callback_note")
+  notes           String?
+  endReason       String?   @map("end_reason")
+  error           String?
+  tokensIn        Int       @default(0) @map("tokens_in")
+  tokensOut       Int       @default(0) @map("tokens_out")
+  /// Paise, fractional: one call's tokens cost less than a paisa each.
+  aiCost          Float     @default(0) @map("ai_cost")
+  createdById     String?   @map("created_by_id") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  callingAgent CallingAgent  @relation(fields: [callingAgentId], references: [id], onDelete: Cascade)
+  campaign     CallCampaign? @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, createdAt])
+  @@index([callingAgentId, status, scheduledAt])
+  @@index([campaignId])
+  @@map("phone_calls")
+}
+
+/// Numbers this workspace must never call again.
+model DoNotCall {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  phone     String
+  reason    String?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, phone])
+  @@map("do_not_call")
+}
+
+/// 2026-12-22: a customer database an agent learns from — read-only, table by
+/// table, optionally through an SSH tunnel. Secrets are encrypted with
+/// FIELD_ENCRYPTION_KEY; nothing here is ever sent back to a browser.
+model KnowledgeDatabase {
+  id            String    @id @default(uuid()) @db.Uuid
+  tenantId      String    @map("tenant_id") @db.Uuid
+  agentId       String    @map("agent_id") @db.Uuid
+  name          String
+  /// postgres | mysql | mongodb
+  engine        String
+  host          String
+  port          Int?
+  database      String
+  username      String
+  /// Encrypted.
+  password      String?
+  ssl           Boolean   @default(false)
+  /// 2026-12-22: check the server's certificate (off only for a self-signed one the customer accepts).
+  sslVerify     Boolean   @default(true) @map("ssl_verify")
+  /// A CA certificate (PEM) to verify a self-signed server against. Public, not a secret.
+  sslCa         String?   @map("ssl_ca")
+  /// MongoDB: the database that holds the user (often "admin").
+  authSource    String?   @map("auth_source")
+  sshHost       String?   @map("ssh_host")
+  sshPort       Int?      @map("ssh_port")
+  sshUser       String?   @map("ssh_user")
+  /// Encrypted.
+  sshPassword   String?   @map("ssh_password")
+  /// Encrypted.
+  sshPrivateKey String?   @map("ssh_private_key")
+  /// Encrypted.
+  sshPassphrase String?   @map("ssh_passphrase")
+  /// Pinned on the first successful connection; a different key is refused.
+  sshHostKey    String?   @map("ssh_host_key")
+  /// CONNECTED | ERROR | SYNCING
+  status        String    @default("CONNECTED")
+  writable      Boolean   @default(false)
+  serverVersion String?   @map("server_version")
+  /// [{ schema, name, kind, columns: [{ name, type }], rowCount, enabled }]
+  tables        Json      @default("[]")
+  /// Rows read per table, at most.
+  rowLimit      Int       @default(2000) @map("row_limit")
+  /// manual | hourly | every6h | daily
+  interval      String    @default("daily")
+  nextSyncAt    DateTime? @map("next_sync_at")
+  lastSyncedAt  DateTime? @map("last_synced_at")
+  lastCheckedAt DateTime? @map("last_checked_at")
+  lastError     String?   @map("last_error")
+  createdById   String?   @map("created_by_id") @db.Uuid
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+  deletedAt     DateTime? @map("deleted_at")
+
+  tenant  Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  agent   Agent        @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  sources DataSource[]
+
+  @@index([tenantId, agentId])
+  @@index([nextSyncAt])
+  @@map("knowledge_databases")
 }

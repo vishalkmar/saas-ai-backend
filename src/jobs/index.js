@@ -5,7 +5,9 @@ import {
   runRenewalReminders as runContractRenewalReminders,
 } from '../services/contract.service.js';
 import { runCrawlRefresh } from '../services/crawl.service.js';
+import { dispatchCalls } from '../services/calling-line.service.js';
 import { runDueSyncs } from '../services/data-sync.service.js';
+import { runDueDatabaseSyncs } from '../services/knowledge-database.service.js';
 import { pollAllMailboxes } from '../services/email-channel.service.js';
 import { runIngestionSweep } from '../services/ingestion.service.js';
 // Registers the PARSING and CHUNKING stages as an import side effect, so a
@@ -268,6 +270,15 @@ export function registerAllJobs() {
   });
 
   registerJob({
+    name: 'calling:dial',
+    // Every minute: a retry or a scheduled call goes out on the minute it is due.
+    schedule: '* * * * *',
+    description: 'Dial the calling agents’ calls that are due, within hours and limits',
+    lockTtlMs: 55_000,
+    handler: () => dispatchCalls({}),
+  });
+
+  registerJob({
     name: 'data-sync:run',
     /*
      * 2026-12-11: URL and database syncs that are due. Every ten minutes, so
@@ -277,6 +288,15 @@ export function registerAllJobs() {
     description: 'Run the data syncs (URL feeds, database queries) that are due',
     lockTtlMs: 9 * 60_000,
     handler: () => runDueSyncs({}),
+  });
+
+  registerJob({
+    name: 'knowledge-databases:sync',
+    // 2026-12-22: connected databases whose hourly / 6-hourly / daily sync is due.
+    schedule: '*/10 * * * *',
+    description: 'Re-read the connected databases whose sync is due, so agents keep learning their tables',
+    lockTtlMs: 9 * 60_000,
+    handler: () => runDueDatabaseSyncs({}),
   });
 
   // --- support (Phase 31) ----------------------------------------------------

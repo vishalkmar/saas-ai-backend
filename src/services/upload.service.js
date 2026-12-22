@@ -485,7 +485,7 @@ export async function listDataSources(tenantId, { agentId, status, limit = 100 }
       tenantId,
       deletedAt: null,
       // Synced records (2026-12-11) are listed on the Data Sync tab, not here.
-      type: { not: 'RECORD' },
+      type: { notIn: ['RECORD', 'DATABASE_TABLE'] },
       ...(agentId ? { agentId } : {}),
       ...(status ? { status } : {}),
     },

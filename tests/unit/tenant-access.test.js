@@ -20,6 +20,7 @@ const ROUTERS = {
   '/v1/api-keys': '../../src/routes/api-keys.routes.js',
   '/v1/billing': '../../src/routes/billing.routes.js',
   '/v1/bots': '../../src/routes/bots.routes.js',
+  '/v1/calling': '../../src/routes/calling.routes.js',
   '/v1/inbox': '../../src/routes/inbox.routes.js',
   '/v1/reports': '../../src/routes/reports.routes.js',
   '/v1/tickets': '../../src/routes/tickets.routes.js',
@@ -83,6 +84,12 @@ const OWNER_ONLY_TENANT = new Set([
 function before({ id, method, path }) {
   if (OWNER_ONLY_TENANT.has(id)) return ['OWNER'];
   if (path.startsWith('/v1/billing')) return ['OWNER'];
+  // New on 2026-12-21: everybody sees; Editors run calls; only Owners set it up.
+  if (path.startsWith('/v1/calling')) {
+    if (method === 'GET') return ['OWNER', 'EDITOR', 'DEVELOPER'];
+    const setup = ['/agent', '/phone', '/approval'].some((part) => path.startsWith(`/v1/calling${part}`));
+    return setup || (method === 'DELETE' && path.includes('do-not-call')) ? ['OWNER'] : ['OWNER', 'EDITOR'];
+  }
   if (path.startsWith('/v1/reports')) return ['OWNER', 'EDITOR'];
   if (path.startsWith('/v1/webhooks') || path.startsWith('/v1/api-keys')) return ['OWNER', 'DEVELOPER'];
   if (path.startsWith('/v1/ai-agents') && method !== 'GET') return ['OWNER', 'DEVELOPER'];

@@ -41,6 +41,7 @@ const B = {};
 function idFor(path, param) {
   if (param === 'version') return '1';
   if (param === 'token') return null;
+  if (path.startsWith('/v1/calling/calls') || path.startsWith('/v1/voice/agent/calls')) return A.phoneCallId;
 
   const segment = path
     .split('/')
@@ -53,6 +54,7 @@ function idFor(path, param) {
     team: A.editorId,
     uploads: A.dataSourceId,
     'data-sources': A.dataSourceId,
+    'knowledge-databases': A.knowledgeDatabaseId,
     documents: A.dataSourceId,
     agents: A.agentId,
     'ai-agents': A.agentId,
@@ -72,11 +74,27 @@ function idFor(path, param) {
     'live-apis': A.liveApiId,
     roles: A.roleId,
     syncs: A.syncId,
+    campaigns: A.campaignId,
+    tests: A.testCallId,
+    'do-not-call': A.doNotCallId,
   }[segment];
 }
 
 /** A body each route accepts, so the request gets past validation. */
+/** A query each GET route needs to get past validation. */
+const QUERIES = {
+  'GET /v1/knowledge-databases/:id/rows': { table: 'public.customers' },
+};
+
 const BODIES = {
+  'POST /v1/knowledge-databases/agents/:agentId': { engine: 'postgres', host: 'db.example.com', database: 'shop', username: 'reader', password: 'x' },
+  'POST /v1/knowledge-databases/agents/:agentId/test': { engine: 'postgres', host: 'db.example.com', database: 'shop' },
+  'PATCH /v1/knowledge-databases/:id': { name: 'Taken over' },
+  'POST /v1/calling/campaigns/:id/contacts': { contacts: [{ phone: '+919876500003' }] },
+  'PATCH /v1/calling/campaigns/:id': { name: 'Taken over' },
+  'POST /v1/calling/campaigns/:id/status': { status: 'PAUSED' },
+  'PATCH /v1/calling/calls/:id': { outcome: 'CONVERTED' },
+  'POST /v1/calling/tests/:id/say': { text: 'hello' },
   'POST /v1/data-sync/agents/:agentId/syncs': { kind: 'URL', name: 'Hijack', url: 'https://example.com/feed' },
   'POST /v1/data-sync/agents/:agentId/preview': { kind: 'URL', url: 'https://example.com/feed' },
   'PATCH /v1/data-sync/syncs/:id': { status: 'PAUSED' },
@@ -162,6 +180,9 @@ async function snapshot() {
     liveApis: await prisma.liveApi.findMany({ where: { tenantId: A.tenantId }, orderBy: { id: 'asc' } }),
     role: await prisma.role.findUnique({ where: { id: A.roleId } }),
     sync: await prisma.dataSync.findUnique({ where: { id: A.syncId } }),
+    knowledgeDatabase: await prisma.knowledgeDatabase.findUnique({ where: { id: A.knowledgeDatabaseId } }),
+    calling: await prisma.callingAgent.findUnique({ where: { tenantId: A.tenantId }, include: { campaigns: true, calls: { orderBy: { id: 'asc' } } } }),
+    doNotCall: await prisma.doNotCall.findMany({ where: { tenantId: A.tenantId } }),
   }));
 }
 
@@ -385,6 +406,35 @@ beforeAll(async () => {
       })
     ).id;
 
+    // 2026-12-21: tenant A's calling agent, a campaign, a call, a test and a blocked number.
+    const brain = await prisma.agent.create({
+      data: { tenantId: A.tenantId, name: 'A calls', slug: `a-calls-${suffix}`, purpose: 'CALLING' },
+    });
+    const caller = await prisma.callingAgent.create({
+      data: { tenantId: A.tenantId, agentId: brain.id, name: 'Asha', companyName: 'A Co', voice: 'Polly.Kajal-Neural' },
+    });
+    A.campaignId = (await prisma.callCampaign.create({ data: { tenantId: A.tenantId, callingAgentId: caller.id, name: 'A leads' } })).id;
+    const callBase = { tenantId: A.tenantId, callingAgentId: caller.id, phone: '+919876500001' };
+    A.phoneCallId = (await prisma.phoneCall.create({ data: { ...callBase, status: 'QUEUED', campaignId: A.campaignId } })).id;
+    A.testCallId = (await prisma.phoneCall.create({ data: { ...callBase, status: 'IN_PROGRESS', direction: 'TEST' } })).id;
+    A.doNotCallId = (await prisma.doNotCall.create({ data: { tenantId: A.tenantId, phone: '+919876500002' } })).id;
+
+    // 2026-12-22: a database tenant A's agent learns from.
+    A.knowledgeDatabaseId = (
+      await prisma.knowledgeDatabase.create({
+        data: {
+          tenantId: A.tenantId,
+          agentId: A.agentId,
+          name: 'A shop',
+          engine: 'postgres',
+          host: 'db.a.example.com',
+          database: 'shop',
+          username: 'reader',
+          tables: [{ schema: 'public', name: 'customers', kind: 'table', columns: [], rowCount: 1, enabled: true }],
+        },
+      })
+    ).id;
+
     // 2026-12-11: a data sync of tenant A's agent.
     A.syncId = (
       await prisma.dataSync.create({
@@ -486,6 +536,7 @@ describe('tenant B attacking tenant A’s records over HTTP', () => {
       if (RAW.has(key)) {
         req = req.set('content-type', 'application/octet-stream').send(Buffer.from('payload'));
       } else if (['POST', 'PUT', 'PATCH'].includes(route.method)) req = req.send(BODIES[key] ?? {});
+      if (QUERIES[key]) req = req.query(QUERIES[key]);
 
       const res = await req;
       if (res.status >= 200 && res.status < 300) breaches.push(`${key} → ${res.status}`);

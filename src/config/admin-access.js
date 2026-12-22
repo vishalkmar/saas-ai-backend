@@ -89,6 +89,15 @@ export const ADMIN_RESOURCES = [
     ],
   },
   {
+    key: 'calling',
+    label: 'Calling agents',
+    description: 'Customers’ calling agents: usage, cost, approval and limits. Never transcripts.',
+    actions: [
+      { key: 'read', label: 'View calling usage, cost and limits', level: 'read' },
+      { key: 'manage', label: 'Approve or suspend calling, set limits and numbers', level: 'manage' },
+    ],
+  },
+  {
     key: 'invoices',
     label: 'Payments & Invoices',
     description: 'Invoices, payments and refunds.',
@@ -183,7 +192,7 @@ export const ADMIN_RESOURCES = [
   {
     key: 'site',
     label: 'Site Configuration',
-    description: 'The public website: company and contact details, logo, legal pages and theme (Phase 41).',
+    description: 'The public website: company and contact details, logo, legal pages and theme.',
     actions: [{ key: 'manage', label: 'Edit the website, its legal pages and theme', level: 'manage' }],
   },
 ];
@@ -237,6 +246,7 @@ export const SYSTEM_ADMIN_ROLES = {
       ...of('invoices'),
       'revenue:read',
       'usage:read',
+      'calling:read',
       'tickets:read',
       'emails:read',
       'notifications:read',

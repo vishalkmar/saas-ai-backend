@@ -153,6 +153,16 @@ export const TENANT_RESOURCES = [
     ],
   },
   {
+    key: 'calling',
+    label: 'Calling agent',
+    description: 'The AI that makes phone calls: its setup, campaigns and calls.',
+    actions: [
+      { key: 'read', label: 'View the calling dashboard, calls and transcripts', level: 'read' },
+      { key: 'operate', label: 'Run campaigns, make and test calls, mark results', level: 'write' },
+      { key: 'manage', label: 'Set up the agent and its phone number', level: 'manage' },
+    ],
+  },
+  {
     key: 'billing',
     label: 'Billing',
     description: 'Plan, subscription, invoices and payments.',
@@ -232,7 +242,7 @@ export const SYSTEM_TENANT_ROLES = {
     key: 'tenant_editor',
     name: 'Editor',
     description: 'Train agents, manage content and reports.',
-    permissions: [...EVERY_MEMBER, ...of('answers'), ...of('reports')],
+    permissions: [...EVERY_MEMBER, ...of('answers'), ...of('reports'), ...of('calling', ['read', 'write'])],
   },
   DEVELOPER: {
     key: 'tenant_developer',
@@ -244,6 +254,7 @@ export const SYSTEM_TENANT_ROLES = {
       ...of('live_apis'),
       ...of('api_keys'),
       ...of('webhooks'),
+      ...of('calling', ['read']),
     ],
   },
 };

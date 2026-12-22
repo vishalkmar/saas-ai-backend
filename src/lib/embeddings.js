@@ -46,6 +46,8 @@ export const BATCH_SIZE = 32;
 
 /** Retries, then backoff. Short, because a whole document is waiting. */
 const MAX_ATTEMPTS = 4;
+/** Rate limits reset each minute: worth more patience than other failures. */
+const MAX_RATE_LIMITED_ATTEMPTS = 6;
 const BASE_BACKOFF_MS = 500;
 
 /** @returns {{ available: boolean, reason?: string }} */
@@ -109,17 +111,29 @@ export async function embedOne(text, { inputType }) {
 async function embedBatchWithRetry(batch, inputType) {
   let lastError;
 
-  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+  for (let attempt = 1; attempt <= MAX_RATE_LIMITED_ATTEMPTS; attempt += 1) {
     try {
       return await embedBatch(batch, inputType);
     } catch (error) {
       lastError = error;
 
+      /*
+       * 2026-12-22: a rate limit is per minute, so a few seconds of backoff
+       * only spends the attempts. Wait as long as the provider says, or up to a
+       * minute — a large website no longer fails half-way through indexing.
+       */
+      if (error.rateLimited && attempt < MAX_RATE_LIMITED_ATTEMPTS) {
+        const wait = Math.min(60_000, error.retryAfterMs ?? 10_000 * attempt);
+        log.warn({ attempt, wait }, 'Embedding provider rate limit; waiting before retrying');
+        await sleep(wait);
+        continue;
+      }
+      if (attempt >= MAX_ATTEMPTS) break;
+
       // A bad request stays bad: the model name is wrong, the key is wrong, or
       // an input is over the token limit. Retrying costs time and changes
       // nothing.
       if (error.permanent) throw error;
-      if (attempt === MAX_ATTEMPTS) break;
 
       /*
        * Full jitter. Several batches from the same document hit a rate limit at
@@ -175,6 +189,18 @@ async function embedBatch(batch, inputType) {
   if (!response.ok) {
     const body = await response.text().catch(() => '');
     const error = new UpstreamError('embeddings', new Error(`Embeddings returned ${response.status}`));
+    if (response.status === 429) {
+      error.rateLimited = true;
+      // A used-up quota, not a busy minute: say so, in words a customer can act on.
+      if (/exceeded your current quota|quota/i.test(body)) {
+        error.expose = true;
+        error.message =
+          'The embedding provider’s quota is used up, so new passages cannot be learned right now. ' +
+          'They are learned automatically once the quota resets, or sooner on a paid plan.';
+      }
+      const seconds = Number(response.headers.get('retry-after'));
+      if (Number.isFinite(seconds) && seconds > 0) error.retryAfterMs = seconds * 1000;
+    }
 
     /*
      * 4xx is about this request and will fail identically forever — except 408

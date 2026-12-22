@@ -5,7 +5,7 @@ import { adminAccessOf, tenantAccessOf } from '../middleware/authorize.middlewar
 import { asyncHandler } from '../lib/async-handler.js';
 import { UnauthorizedError } from '../lib/errors.js';
 import { identify, requireAuth } from '../middleware/authenticate.middleware.js';
-import { authIpLimiter, authLimiter, passwordResetLimiter } from '../middleware/rate-limit.middleware.js';
+import { authIpLimiter, authLimiter, passwordResetLimiter, refreshIpLimiter, refreshLimiter } from '../middleware/rate-limit.middleware.js';
 import { requireTrustedOrigin } from '../middleware/transport-security.middleware.js';
 import { noBody, validate } from '../middleware/validate.middleware.js';
 import {
@@ -198,7 +198,8 @@ function sendTenantSession(res, result) {
 
 router.post(
   '/refresh',
-  authLimiter,
+  refreshIpLimiter,
+  refreshLimiter,
   requireTrustedOrigin(REFRESH_COOKIE),
   validate({ body: refreshSchema }),
   asyncHandler(async (req, res) => {

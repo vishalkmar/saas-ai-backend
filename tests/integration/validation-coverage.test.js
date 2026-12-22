@@ -26,6 +26,11 @@ const BODY_EXEMPT = {
   'POST /v1/webhooks/telegram/:botId': 'Telegram secret-token header, per bot',
   'POST /v1/voice/telephony/incoming': 'Telephony provider signature',
   'POST /v1/voice/telephony/status': 'Telephony provider signature',
+  'POST /v1/voice/agent/calls/:callId/answer': 'Telephony provider signature, per workspace account',
+  'POST /v1/voice/agent/calls/:callId/turn': 'Telephony provider signature, per workspace account',
+  'POST /v1/voice/agent/calls/:callId/status': 'Telephony provider signature, per workspace account',
+  'POST /v1/voice/agent/incoming': 'Telephony provider signature, per workspace account',
+  'POST /v1/voice/agent/incoming/status': 'Telephony provider signature, per workspace account',
   // Binary uploads: type sniffed, size capped and virus-scanned downstream.
   'POST /v1/tenant/uploads/:id/content': 'Raw file bytes (express.raw, size-capped, scanned)',
   'POST /v1/tenant/voice/calls/:id/utterance': 'Raw audio bytes (express.raw, size-capped)',

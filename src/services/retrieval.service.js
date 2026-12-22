@@ -288,7 +288,9 @@ export async function codePassagesFor({ tenantId, agentId, question, passages, l
   const codeWhere = {
     tenantId,
     agentId,
-    embeddingVersion: agent.embeddingVersion,
+    // The live index is on the vectors, not the chunk row (whose column keeps
+    // the version it was first written at): 2026-12-22.
+    embeddings: { some: { version: agent.embeddingVersion } },
     dataSource: { deletedAt: null },
     metadata: { path: ['kind'], equals: 'code' },
   };
@@ -353,6 +355,194 @@ export async function codePassagesFor({ tenantId, agentId, question, passages, l
         metadata: row.metadata,
         similarity: null,
         matchedBy: ['code'],
+        tokenCount: row.tokenCount,
+      }),
+    );
+}
+
+// =============================================================================
+//  Questions about a whole site (2026-12-22)
+// =============================================================================
+
+/**
+ * "Show me all the pages", "what is on each page", "list the routes", "sare
+ * pages ka content do". Six passages that happen to rank highest cannot answer
+ * these; the site map and the start of every page can.
+ *
+ * @param {string} question
+ */
+export function wantsOverview(question) {
+  const text = String(question ?? '');
+  return (
+    /\b(site ?map|how many pages|kitne pages|all (the )?(pages|routes|links|sections))\b/i.test(text) ||
+    (/\b(all|every|each|whole|entire|complete|full|list|overview|sab|sabhi|saare|sare|har|poor[ai]|pura)\b/i.test(text) &&
+      /\b(pages?|routes?|sections?|links?|menus?|website|site|content|urls?|islands?|hotels?|packages?|products?|services?|blogs?|posts?|articles?|tours?|excursions?|courses?|plans?)\b/i.test(text))
+  );
+}
+
+/**
+ * The site map of every crawled site, then the opening passage of each page —
+ * in page order, at most `pages` of them, never one retrieval already found.
+ *
+ * @param {object} params
+ * @param {string} params.tenantId
+ * @param {string} params.agentId
+ * @param {string} params.question
+ * @param {Array<object>} params.passages
+ * @param {number} [params.pages]
+ * @returns {Promise<Array<object>>}
+ */
+export async function overviewPassagesFor({ tenantId, agentId, question, passages, pages = 20 }) {
+  if (!wantsOverview(question)) return [];
+
+  const agent = await prisma.agent.findFirst({
+    where: { id: agentId, tenantId, deletedAt: null },
+    select: { embeddingVersion: true },
+  });
+  if (!agent) return [];
+
+  const where = {
+    tenantId,
+    agentId,
+    // The live index is on the vectors, not the chunk row (whose column keeps
+    // the version it was first written at): 2026-12-22.
+    embeddings: { some: { version: agent.embeddingVersion } },
+    dataSource: { deletedAt: null, type: 'WEBPAGE' },
+  };
+  const include = { dataSource: { select: { name: true, type: true, sourceUrl: true } } };
+
+  const siteMaps = await prisma.knowledgeChunk.findMany({
+    where: { ...where, section: { contains: 'Site map of' } },
+    include,
+    orderBy: [{ dataSourceId: 'asc' }, { chunkIndex: 'asc' }],
+    take: 6,
+  });
+
+  // The first prose passage of each page, by the page each passage records.
+  const outline = await prisma.knowledgeChunk.findMany({
+    where,
+    select: { id: true, metadata: true, section: true },
+    orderBy: [{ dataSourceId: 'asc' }, { chunkIndex: 'asc' }],
+    take: 4000,
+  });
+  const firstOfPage = new Map();
+  for (const row of outline) {
+    const url = row.metadata?.url;
+    if (!url || row.metadata?.kind === 'code' || row.section?.includes('Site map of')) continue;
+    if (!firstOfPage.has(url)) firstOfPage.set(url, row.id);
+    if (firstOfPage.size >= pages) break;
+  }
+  const heads = await prisma.knowledgeChunk.findMany({
+    where: { id: { in: [...firstOfPage.values()] } },
+    include,
+  });
+  const order = new Map([...firstOfPage.values()].map((id, index) => [id, index]));
+  heads.sort((a, b) => order.get(a.id) - order.get(b.id));
+
+  const already = new Set(passages.map((passage) => passage.id));
+  return [...siteMaps, ...heads]
+    .filter((row) => !already.has(row.id))
+    .map((row) =>
+      shapePassage({
+        id: row.id,
+        content: row.content,
+        dataSourceId: row.dataSourceId,
+        sourceName: row.dataSource?.name,
+        sourceType: row.dataSource?.type,
+        sourceUrl: row.metadata?.url ?? row.dataSource?.sourceUrl ?? null,
+        page: row.page,
+        section: row.section,
+        metadata: row.metadata,
+        similarity: null,
+        matchedBy: ['overview'],
+        tokenCount: row.tokenCount,
+      }),
+    );
+}
+
+/**
+ * How much room an answer gets. A whole-site or code question needs a long
+ * answer; everything else keeps the agent's own setting (at least 2,048, so a
+ * detailed answer is not cut off mid-list).
+ *
+ * @param {string} question
+ * @param {{ maxTokens: number }} config
+ */
+export function answerTokens(question, config) {
+  if (wantsOverview(question)) return Math.max(config.maxTokens, 4096);
+  if (wantsCode(question)) return Math.max(config.maxTokens, 3072);
+  return Math.max(config.maxTokens, 2048);
+}
+
+/**
+ * The page a question is about — the home page ("landing page", "home page")
+ * or a route it names ("/transfers") — passage by passage in page order
+ * (2026-12-22). Search ranks a page's link list above its banner and sections
+ * for "what is on the landing page"; reading the page itself answers it.
+ *
+ * @returns {Promise<Array<object>>}
+ */
+export async function pagePassagesFor({ tenantId, agentId, question, passages, limit = 8 }) {
+  const text = String(question ?? '');
+  const route = /(?:^|\s)(\/[\w-]+(?:\/[\w-]+)*)/.exec(text)?.[1] ?? null;
+  if (!route && !HOME_WORDS.test(text)) return [];
+
+  const agent = await prisma.agent.findFirst({
+    where: { id: agentId, tenantId, deletedAt: null },
+    select: { embeddingVersion: true },
+  });
+  if (!agent) return [];
+
+  const where = {
+    tenantId,
+    agentId,
+    // The live index is on the vectors, not the chunk row (whose column keeps
+    // the version it was first written at): 2026-12-22.
+    embeddings: { some: { version: agent.embeddingVersion } },
+    dataSource: { deletedAt: null, type: 'WEBPAGE' },
+  };
+  const outline = await prisma.knowledgeChunk.findMany({
+    where,
+    select: { id: true, metadata: true, section: true },
+    orderBy: [{ dataSourceId: 'asc' }, { chunkIndex: 'asc' }],
+    take: 4000,
+  });
+  const pathOf = (url) => {
+    try {
+      return new URL(url).pathname.replace(/\/+$/, '') || '/';
+    } catch {
+      return null;
+    }
+  };
+  const wanted = route ? route.replace(/\/+$/, '') : '/';
+  const ids = outline
+    .filter((row) => row.metadata?.kind !== 'code' && !row.section?.includes('Site map of'))
+    .filter((row) => pathOf(row.metadata?.url) === wanted)
+    .slice(0, limit)
+    .map((row) => row.id);
+  if (ids.length === 0) return [];
+
+  const rows = await prisma.knowledgeChunk.findMany({
+    where: { id: { in: ids } },
+    include: { dataSource: { select: { name: true, type: true, sourceUrl: true } } },
+    orderBy: { chunkIndex: 'asc' },
+  });
+  const already = new Set(passages.map((passage) => passage.id));
+  return rows
+    .filter((row) => !already.has(row.id))
+    .map((row) =>
+      shapePassage({
+        id: row.id,
+        content: row.content,
+        dataSourceId: row.dataSourceId,
+        sourceName: row.dataSource?.name,
+        sourceType: row.dataSource?.type,
+        sourceUrl: row.metadata?.url ?? row.dataSource?.sourceUrl ?? null,
+        page: row.page,
+        section: row.section,
+        metadata: row.metadata,
+        similarity: null,
+        matchedBy: ['page'],
         tokenCount: row.tokenCount,
       }),
     );

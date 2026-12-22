@@ -67,7 +67,7 @@ export async function ensureConversation({ tenantId, agentId, channel, contact }
     agentId ??
     (
       await prisma.agent.findFirst({
-        where: { tenantId, deletedAt: null },
+        where: { tenantId, deletedAt: null, purpose: 'CHAT' },
         orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }],
         select: { id: true },
       })

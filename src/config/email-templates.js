@@ -80,7 +80,7 @@ export const EMAIL_TEMPLATES = {
     name: 'Staff invitation',
     category: 'transactional',
     subject: 'You have been added to the admin console',
-    description: 'Sent when a Super Admin adds a member of staff (Phase 36).',
+    description: 'Sent when a Super Admin adds a member of staff.',
     body: [
       h1('Welcome to the team'),
       p('Hi {{firstName}},'),

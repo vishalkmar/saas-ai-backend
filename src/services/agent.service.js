@@ -94,7 +94,7 @@ const withDetail = {
   apiKeys: activeKeys,
   _count: {
     select: {
-      dataSources: { where: { deletedAt: null, type: { not: 'RECORD' } } },
+      dataSources: { where: { deletedAt: null, type: { notIn: ['RECORD', 'DATABASE_TABLE'] } } },
       trainedAnswers: true,
       liveApis: { where: { deletedAt: null } },
       conversations: true,
@@ -105,7 +105,8 @@ const withDetail = {
 export async function listAgents(tenantId) {
   const [agents, limit] = await Promise.all([
     prisma.agent.findMany({
-      where: { tenantId, deletedAt: null },
+      // Never the calling agent's knowledge (2026-12-21): it has its own console.
+      where: { tenantId, deletedAt: null, purpose: 'CHAT' },
       include: withDetail,
       orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }],
     }),
@@ -115,7 +116,7 @@ export async function listAgents(tenantId) {
 }
 
 async function findOwn(tenantId, id) {
-  const agent = await prisma.agent.findFirst({ where: { id, tenantId, deletedAt: null } });
+  const agent = await prisma.agent.findFirst({ where: { id, tenantId, deletedAt: null, purpose: 'CHAT' } });
   if (!agent) throw new NotFoundError('Agent');
   return agent;
 }
@@ -167,7 +168,7 @@ async function freeSlug(tenantId, name) {
  */
 export async function createAgent({ tenantId, userId, name, description }) {
   const limit = await agentLimit(tenantId);
-  const count = await prisma.agent.count({ where: { tenantId, deletedAt: null } });
+  const count = await prisma.agent.count({ where: { tenantId, deletedAt: null, purpose: 'CHAT' } });
   if (count >= limit) throw new AgentLimitError(limit);
 
   await assertNameFree(tenantId, name);
@@ -239,7 +240,7 @@ export async function updateAgent(tenantId, id, { name, description }) {
 export async function deleteAgent(tenantId, id) {
   const agent = await findOwn(tenantId, id);
   const others = await prisma.agent.findMany({
-    where: { tenantId, deletedAt: null, id: { not: id } },
+    where: { tenantId, deletedAt: null, purpose: 'CHAT', id: { not: id } },
     orderBy: { createdAt: 'asc' },
     select: { id: true },
   });

@@ -106,7 +106,9 @@ export const NO_ANSWER = 'NO_ANSWER';
 export function buildSystemPrompt({ config, restrictedTopics = [] }) {
   const parts = [];
 
-  const persona = String(config?.systemPrompt ?? '').trim();
+  // `{company}` in the instructions is the workspace's own name (2026-12-22).
+  const company = String(config?.companyName ?? '').trim() || 'our company';
+  const persona = String(config?.systemPrompt ?? '').trim().replaceAll('{company}', company);
   const name = String(config?.personaName ?? '').trim();
   const tone = String(config?.tone ?? '').trim();
 

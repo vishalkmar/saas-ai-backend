@@ -4,6 +4,7 @@ import { ConflictError, NotFoundError, ValidationError } from '../lib/errors.js'
 import { createLogger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
+import { instructionsFor } from '../config/default-instructions.js';
 import { answerQuestion, defaultPromptConfig } from './agent-graph.service.js';
 import { recordAudit } from './audit.service.js';
 import { TOO_COMMON } from './guardrails.service.js';
@@ -87,7 +88,9 @@ export async function getPromptWorkspace(tenantId, agentId) {
      * agent is doing right now, rather than with an empty box next to an agent
      * that is already answering.
      */
-    live: live ?? { ...defaultPromptConfig(), isDefault: true },
+    live: live ?? { ...defaultPromptConfig(), systemPrompt: instructionsFor(agent.tenant?.name), isDefault: true },
+    // 2026-12-22: offered on the page, ready to use, with the workspace's name in it.
+    recommended: instructionsFor(agent.tenant?.name),
     draft: draft ? withHints(draft) : null,
     versions,
     guidance: PROMPT_GUIDANCE,
@@ -365,7 +368,7 @@ export async function rollbackTo(tenantId, agentId, version, actor) {
  * @param {boolean} [params.run]     false renders the prompt without calling a model
  */
 export async function previewPrompt({ tenantId, agentId, question, config, run = true }) {
-  await requireAgent(tenantId, agentId);
+  const agent = await requireAgent(tenantId, agentId);
 
   const resolved = config
     ? { ...baseFrom(defaultPromptConfig()), ...sanitise(config) }
@@ -376,7 +379,7 @@ export async function previewPrompt({ tenantId, agentId, question, config, run =
   assertUsable(resolved);
 
   const systemPrompt = buildSystemPrompt({
-    config: resolved,
+    config: { ...resolved, companyName: agent.tenant?.name },
     restrictedTopics: resolved.restrictedTopics ?? [],
   });
 
@@ -389,7 +392,12 @@ export async function previewPrompt({ tenantId, agentId, question, config, run =
     };
   }
 
-  const result = await answerQuestion({ tenantId, agentId, question, config: resolved });
+  const result = await answerQuestion({
+    tenantId,
+    agentId,
+    question,
+    config: { ...resolved, companyName: agent.tenant?.name },
+  });
 
   return {
     config: resolved,
@@ -507,7 +515,7 @@ export function assertUsable(config) {
 async function requireAgent(tenantId, agentId) {
   const agent = await prisma.agent.findFirst({
     where: { id: agentId, tenantId, deletedAt: null },
-    select: { id: true, name: true, defaultLanguage: true, livePromptConfigId: true },
+    select: { id: true, name: true, defaultLanguage: true, livePromptConfigId: true, tenant: { select: { name: true } } },
   });
 
   if (!agent) throw new NotFoundError('Agent');

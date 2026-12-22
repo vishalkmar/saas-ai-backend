@@ -339,6 +339,26 @@ export function pageSource(html) {
   return out.length > MAX_SOURCE_CHARS ? `${out.slice(0, MAX_SOURCE_CHARS)}\n<!-- … truncated -->` : out;
 }
 
+/**
+ * The markup of a page drawn by JavaScript (2026-12-22): what the browser
+ * built, without the styling attributes that make up most of it, and shorter.
+ * It is not the site's source file — there is none to quote — but it shows
+ * the page's structure, and a third of it is worth embedding, not all.
+ *
+ * @param {string} html
+ */
+export function renderedSource(html) {
+  const out = pageSource(html);
+  if (!out) return null;
+  const lean = out
+    .replace(/\s(?:class|style|data-[\w-]+|aria-hidden|tabindex|role)="[^"]*"/gi, '')
+    .replace(/<(div|span)>\s*<\/\1>/gi, '')
+    .replace(/\n{3,}/g, '\n\n');
+  return lean.length > RENDERED_SOURCE_CHARS ? `${lean.slice(0, RENDERED_SOURCE_CHARS)}\n<!-- … truncated -->` : lean;
+}
+
+const RENDERED_SOURCE_CHARS = 15_000;
+
 const attrIn = (tag, name) =>
   decodeEntities(
     new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'i')

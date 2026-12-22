@@ -1,6 +1,7 @@
 import mysql from 'mysql2/promise';
 import pg from 'pg';
 
+import { env, isProduction } from '../config/env.js';
 import { UpstreamError } from './errors.js';
 import { createLogger } from './logger.js';
 import { assertPublicHost, tlsName } from './url-guard.js';
@@ -10,6 +11,10 @@ import net from 'node:net';
 import ssh2 from 'ssh2';
 
 const { Client: SshClient } = ssh2;
+
+// 2026-12-22: a DATE is a calendar day, not a moment — read as written, or a
+// server east of UTC turns 2025-02-11 into the 10th.
+pg.types.setTypeParser(1082, (value) => value);
 
 const log = createLogger('db-connector');
 
@@ -47,6 +52,9 @@ const log = createLogger('db-connector');
  * costs a retrieval and a model call, so one handshake is not what makes it
  * slow.
  */
+
+/** Each engine's usual port. */
+export const DEFAULT_PORTS = { postgres: 5432, mysql: 3306, mongodb: 27017 };
 
 /** Nothing a question needs takes longer than this. */
 const STATEMENT_TIMEOUT_MS = 10_000;
@@ -133,7 +141,10 @@ export async function introspect(credentials) {
 
     const byTable = new Map();
 
-    for (const row of rows) {
+    for (const raw of rows) {
+      // Whatever case the server answers in.
+      const row = Object.fromEntries(Object.entries(raw).map(([name, value]) => [name.toLowerCase(), value]));
+      if (!row.table_name || !row.column_name) continue;
       const key = `${row.table_schema}.${row.table_name}`;
 
       if (!byTable.has(key)) {
@@ -209,8 +220,14 @@ const INTROSPECTION = {
     WHERE c.table_schema NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
     ORDER BY c.table_schema, c.table_name, c.ordinal_position
   `,
+  /*
+   * Aliased on purpose (2026-12-22): MySQL 8 returns information_schema
+   * columns in capitals (TABLE_NAME), so an unaliased `table_name` read back
+   * as undefined and every table collapsed into one nameless one.
+   */
   mysql: `
-    SELECT c.table_schema, c.table_name, t.table_type, c.column_name, c.data_type, c.is_nullable
+    SELECT c.table_schema AS table_schema, c.table_name AS table_name, t.table_type AS table_type,
+           c.column_name AS column_name, c.data_type AS data_type, c.is_nullable AS is_nullable
     FROM information_schema.columns c
     JOIN information_schema.tables t
       ON t.table_schema = c.table_schema AND t.table_name = c.table_name
@@ -218,6 +235,83 @@ const INTROSPECTION = {
     ORDER BY c.table_schema, c.table_name, c.ordinal_position
   `,
 };
+
+/**
+ * Every table and view with its columns and how many rows it holds
+ * (2026-12-22, the Databases tab). Counts are exact within a short timeout,
+ * and the planner's estimate for a table too large to count in time.
+ *
+ * @param {DatabaseCredentials} credentials
+ * @returns {Promise<Array<{ schema: string, name: string, kind: string, columns: Array<object>, rowCount: number|null }>>}
+ */
+export async function listTables(credentials, { maxTables = 100 } = {}) {
+  const engine = engineOf(credentials);
+  const tables = (await introspect(credentials)).slice(0, maxTables);
+  return withConnection(credentials, async (connection) =>
+    inReadOnlyTransaction(connection, engine, 5_000, async () => {
+      for (const table of tables) {
+        try {
+          table.rowCount = Number(await readScalar(connection, engine, `SELECT COUNT(*) AS n FROM ${quoteTable(engine, table)}`));
+        } catch {
+          // Too big to count in time: Postgres aborts the transaction, so start again.
+          table.rowCount = null;
+          if (engine === 'postgres') {
+            await readRows(connection, engine, 'ROLLBACK').catch(() => {});
+            await readRows(connection, engine, 'BEGIN READ ONLY').catch(() => {});
+            await readRows(connection, engine, 'SET LOCAL statement_timeout = 5000').catch(() => {});
+          }
+        }
+      }
+      return tables;
+    }),
+  );
+}
+
+/**
+ * One page of a table's rows, in a stable order, read-only (2026-12-22).
+ * `table` must come from `listTables` — its name is quoted, never trusted.
+ *
+ * @param {DatabaseCredentials} credentials
+ * @param {{ schema: string, name: string }} table
+ * @param {{ limit?: number, offset?: number }} [options]
+ */
+export async function readTable(credentials, table, { limit = 50, offset = 0, timeoutMs = 20_000 } = {}) {
+  const engine = engineOf(credentials);
+  const take = Math.max(1, Math.min(Number(limit) || 50, 10_000));
+  const skip = Math.max(0, Number(offset) || 0);
+  return withConnection(credentials, (connection) =>
+    inReadOnlyTransaction(connection, engine, timeoutMs, () =>
+      readRows(
+        connection,
+        engine,
+        `SELECT * FROM ${quoteTable(engine, table)} ORDER BY 1 LIMIT ${take} OFFSET ${skip}`,
+      ),
+    ),
+  );
+}
+
+/**
+ * The first `limit` rows of a table in one statement, on one connection
+ * (2026-12-22, for learning a table). No ORDER BY: sorting a large table that
+ * has no index on its first column took a shared host past its time limit, and
+ * one pass needs no stable paging.
+ */
+export async function readTableHead(credentials, table, { limit = 2000, timeoutMs = 60_000 } = {}) {
+  const engine = engineOf(credentials);
+  const take = Math.max(1, Math.min(Number(limit) || 2000, 10_000));
+  return withConnection(credentials, (connection) =>
+    inReadOnlyTransaction(connection, engine, timeoutMs, () =>
+      readRows(connection, engine, `SELECT * FROM ${quoteTable(engine, table)} LIMIT ${take}`),
+    ),
+  );
+}
+
+/** `"schema"."table"` or `` `schema`.`table` ``, with the quote character doubled inside. */
+export function quoteTable(engine, { schema, name }) {
+  const quote = (part) =>
+    engine === 'mysql' ? `\`${String(part).replaceAll('`', '``')}\`` : `"${String(part).replaceAll('"', '""')}"`;
+  return schema ? `${quote(schema)}.${quote(name)}` : quote(name);
+}
 
 async function withConnection(credentials, fn) {
   const engine = engineOf(credentials);
@@ -246,6 +340,16 @@ async function withConnection(credentials, fn) {
  * connection goes to that vetted address (the name is kept for TLS), so a
  * second DNS answer cannot swap in a private address.
  */
+/**
+ * The address to connect to. Public only — unless the deployment is a
+ * developer's own machine and says so (`DATABASE_ALLOW_PRIVATE_HOSTS`, refused
+ * in production), so a local database can be connected while building.
+ */
+export async function vettedHost(host, field) {
+  if (env.DATABASE_ALLOW_PRIVATE_HOSTS && !isProduction) return String(host ?? '').trim();
+  return assertPublicHost(host, field);
+}
+
 async function open(credentials, engine) {
   /*
    * 2026-12-11: through an SSH tunnel when one is configured — for a database
@@ -265,9 +369,22 @@ async function open(credentials, engine) {
 }
 
 async function openDirect(credentials, engine, tunnel) {
-  const address = tunnel ? tunnel.host : await assertPublicHost(credentials.host, 'host');
+  const address = tunnel ? tunnel.host : await vettedHost(credentials.host, 'host');
   const port = tunnel ? tunnel.port : Number(credentials.port) || (engine === 'mysql' ? 3306 : 5432);
-  const tls = credentials.ssl ? { ssl: { rejectUnauthorized: true, servername: tlsName(credentials.host) } } : {};
+  /*
+   * 2026-12-22: the certificate is checked unless the customer turned that off
+   * for a self-signed one; better still, they give its CA and it is checked
+   * against that.
+   */
+  const tls = credentials.ssl
+    ? {
+        ssl: {
+          rejectUnauthorized: credentials.sslVerify !== false,
+          servername: tlsName(credentials.host),
+          ...(credentials.sslCa ? { ca: credentials.sslCa } : {}),
+        },
+      }
+    : {};
   if (engine === 'mysql') {
     return mysql.createConnection({
       host: address,
@@ -279,6 +396,7 @@ async function openDirect(credentials, engine, tunnel) {
       // Off: it is what turns one statement into several, and this product
       // sends exactly one.
       multipleStatements: false,
+      dateStrings: ['DATE'],
       ...tls,
     });
   }
@@ -322,8 +440,8 @@ export function hostKeyFingerprint(key) {
  * - The listener accepts connections only from loopback and closes with the
  *   database connection.
  */
-async function openTunnel(credentials, engine) {
-  const sshAddress = await assertPublicHost(credentials.sshHost, 'sshHost');
+export async function openTunnel(credentials, engine) {
+  const sshAddress = await vettedHost(credentials.sshHost, 'sshHost');
   const pinned = credentials.sshHostKey || null;
   let seen = null;
 
@@ -361,7 +479,7 @@ async function openTunnel(credentials, engine) {
     throw error;
   }
 
-  const targetPort = Number(credentials.port) || (engine === 'mysql' ? 3306 : 5432);
+  const targetPort = Number(credentials.port) || DEFAULT_PORTS[engine] || 5432;
   const server = net.createServer((socket) => {
     if (!['127.0.0.1', '::ffff:127.0.0.1', '::1'].includes(socket.remoteAddress)) {
       socket.destroy();
@@ -509,8 +627,30 @@ async function probeWritable(connection, engine) {
  * What is *not* passed through is the query. A failure message can carry the
  * SQL that caused it, and that is not something to surface into a chat reply.
  */
+/** Certificate failures, by the codes Node's TLS uses. */
+const CERTIFICATE_CODES = new Set([
+  'SELF_SIGNED_CERT_IN_CHAIN',
+  'DEPTH_ZERO_SELF_SIGNED_CERT',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+  'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+  'CERT_HAS_EXPIRED',
+  'ERR_TLS_CERT_ALTNAME_INVALID',
+]);
+
+/** What to do about a certificate the connection did not trust. */
+export function certificateAdvice(cause) {
+  const message = String(cause?.message ?? cause);
+  if (!CERTIFICATE_CODES.has(cause?.code) && !/self[- ]signed|certificate/i.test(message)) return null;
+  if (/expired/i.test(message)) return 'The database server’s TLS certificate has expired. Renew it on the server, or turn off certificate checking for now.';
+  if (/altname|hostname|does not match/i.test(message)) {
+    return 'The database server’s certificate is for a different name than the host you entered. Use the name on the certificate, or turn off certificate checking.';
+  }
+  return 'The database server uses a self-signed TLS certificate, so it could not be verified. Paste the server’s CA certificate (safest), or choose “Encrypt, don’t verify the certificate”.';
+}
+
 function exposeDbError(cause) {
-  const detail = String(cause?.message ?? cause).split('\n')[0].slice(0, 300);
+  const advice = certificateAdvice(cause);
+  const detail = advice ?? String(cause?.message ?? cause).split('\n')[0].slice(0, 300);
 
   const error = new UpstreamError('database', cause);
   error.expose = true;

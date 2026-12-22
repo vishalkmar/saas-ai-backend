@@ -1,3 +1,4 @@
+import { COMPACT_INSTRUCTIONS, DEFAULT_INSTRUCTIONS } from '../config/default-instructions.js';
 import { env } from '../config/env.js';
 import { buildRewritePrompt, buildSystemPrompt, buildUserPrompt, REWRITE_SYSTEM } from '../config/prompts.js';
 import { NotFoundError } from '../lib/errors.js';
@@ -8,7 +9,14 @@ import { runAsSystem } from '../lib/tenant-scope.js';
 import { applyGuardrails, checkRestrictedTopics, fallbackFor } from './guardrails.service.js';
 import { answerFromDatabase, renderRows } from './database-connector.service.js';
 import { resolvePlanForTenant } from './plan.service.js';
-import { citationFor, codePassagesFor, retrieve, wantsCode } from './retrieval.service.js';
+import {
+  answerTokens,
+  citationFor,
+  codePassagesFor,
+  overviewPassagesFor,
+  pagePassagesFor,
+  retrieve,
+} from './retrieval.service.js';
 import { liveDataFor } from './live-api.service.js';
 import { findTrainedAnswer } from './trained-answer.service.js';
 
@@ -235,26 +243,23 @@ export async function answerQuestion({
 
   // --- 4. generate -----------------------------------------------------------
 
-  const userPrompt = buildUserPrompt({ question, passages });
-
-  const messages = [
-    { role: 'system', content: buildSystemPrompt({ config, restrictedTopics: config.restrictedTopics }) },
-    // Prior turns go in as themselves so the model can resolve "it" and "that",
-    // and so its own tone stays consistent across a conversation.
-    ...history.slice(-HISTORY_TURNS).map((turn) => ({
-      role: turn.role === 'ASSISTANT' ? 'assistant' : 'user',
-      content: turn.content,
-    })),
-    { role: 'user', content: userPrompt },
-  ];
+  const { messages, maxTokens } = fitToBudget({
+    config,
+    restrictedTopics: config.restrictedTopics,
+    history,
+    question,
+    passages,
+    wantedTokens: answerTokens(question, config),
+  });
+  const userPrompt = messages.at(-1).content;
 
   let completion;
   try {
     completion = await complete({
       messages,
       temperature: config.temperature,
-      // Quoted code needs room: a code answer gets at least 3,072 tokens.
-      maxTokens: wantsCode(question) ? Math.max(config.maxTokens, 3072) : config.maxTokens,
+      // The room left in the request: see fitToBudget.
+      maxTokens,
       startAt,
       signal: deadline,
     });
@@ -358,7 +363,13 @@ async function codeStep({ tenantId, agentId, question, found, step }) {
   try {
     const code = await codePassagesFor({ tenantId, agentId, question, passages: found });
     if (code.length > 0) step('code', { added: code.length });
-    return code;
+    // 2026-12-22: a question about one page gets that page, in order; one
+    // about the whole site gets its map and the start of every page.
+    const page = await pagePassagesFor({ tenantId, agentId, question, passages: [...found, ...code] });
+    if (page.length > 0) step('page', { added: page.length });
+    const overview = await overviewPassagesFor({ tenantId, agentId, question, passages: [...found, ...code, ...page] });
+    if (overview.length > 0) step('overview', { added: overview.length });
+    return [...page, ...code, ...overview];
   } catch (error) {
     log.warn({ err: error, agentId }, 'Could not add code passages');
     return [];
@@ -621,17 +632,17 @@ export async function loadPromptConfig(tenantId, agentId) {
   const config = await runAsSystem('load a prompt config', async () => {
     const agent = await prisma.agent.findFirst({
       where: { id: agentId, tenantId },
-      select: { livePromptConfigId: true },
+      select: { livePromptConfigId: true, tenant: { select: { name: true } } },
     });
 
-    if (!agent?.livePromptConfigId) return null;
-
-    return prisma.systemPromptConfig.findFirst({
-      where: { id: agent.livePromptConfigId, tenantId, agentId },
-    });
+    const stored = agent?.livePromptConfigId
+      ? await prisma.systemPromptConfig.findFirst({ where: { id: agent.livePromptConfigId, tenantId, agentId } })
+      : null;
+    return { stored, companyName: agent?.tenant?.name ?? null };
   });
 
-  return config ?? defaultPromptConfig();
+  // The workspace's name fills `{company}` in the instructions.
+  return { ...(config.stored ?? defaultPromptConfig()), companyName: config.companyName };
 }
 
 /**
@@ -686,16 +697,21 @@ async function generateFromData({
 }) {
   step('decide', { branch: 'database', rows: data.rowCount });
 
+  // Rows are not passages, so only the instructions and history give way here.
+  const rowsPrompt = `${renderRows(data)}\n\nQUESTION: ${question}`;
+  const room = env.LLM_REQUEST_TOKEN_LIMIT - MIN_ANSWER_TOKENS - tokensIn(rowsPrompt);
+  const fullSystem = buildSystemPrompt({ config, restrictedTopics: config.restrictedTopics });
+  const system =
+    tokensIn(fullSystem) > room / 2
+      ? buildSystemPrompt({ config: { ...config, systemPrompt: COMPACT_INSTRUCTIONS }, restrictedTopics: config.restrictedTopics })
+      : fullSystem;
   const messages = [
-    {
-      role: 'system',
-      content: buildSystemPrompt({ config, restrictedTopics: config.restrictedTopics }),
-    },
-    ...history.slice(-HISTORY_TURNS).map((turn) => ({
+    { role: 'system', content: system },
+    ...history.slice(-2).map((turn) => ({
       role: turn.role === 'ASSISTANT' ? 'assistant' : 'user',
       content: turn.content,
     })),
-    { role: 'user', content: `${renderRows(data)}\n\nQUESTION: ${question}` },
+    { role: 'user', content: rowsPrompt },
   ];
 
   let completion;
@@ -703,8 +719,7 @@ async function generateFromData({
     completion = await complete({
       messages,
       temperature: config.temperature,
-      // Quoted code needs room: a code answer gets at least 3,072 tokens.
-      maxTokens: wantsCode(question) ? Math.max(config.maxTokens, 3072) : config.maxTokens,
+      maxTokens: Math.max(MIN_ANSWER_TOKENS, Math.min(answerTokens(question, config), env.LLM_REQUEST_TOKEN_LIMIT - tokensIn(system) - tokensIn(rowsPrompt))),
       startAt,
       signal: deadline,
     });
@@ -789,18 +804,94 @@ export function defaultPromptConfig() {
   return {
     personaName: 'Assistant',
     tone: null,
-    systemPrompt:
-      'You are a support assistant for this company. Answer questions from the company’s own ' +
-      'documentation, accurately and briefly.',
+    // 2026-12-22: the recommended instructions — how to read, join up and
+    // structure an answer — until the workspace publishes its own.
+    systemPrompt: DEFAULT_INSTRUCTIONS,
     fallbackMessage: "I'm not sure about that yet — let me connect you with the team.",
     restrictedTopics: [],
     languages: ['en'],
     temperature: 0.2,
-    maxTokens: 1024,
+    maxTokens: 2048,
     topK: env.RAG_TOP_K,
     scoreThreshold: env.RAG_MIN_SCORE,
     isDefault: true,
   };
+}
+
+// =============================================================================
+//  Fitting a request into what the provider accepts (2026-12-22)
+// =============================================================================
+
+/** A conservative token count: HTML, Hindi and numbers cost more than English prose. */
+const tokensIn = (text) => Math.ceil(String(text ?? '').length / 3.2);
+
+/** The least room an answer is left, even when the context is long. */
+const MIN_ANSWER_TOKENS = 1200;
+
+/**
+ * Build the messages for one answer within `LLM_REQUEST_TOKEN_LIMIT`.
+ *
+ * A provider refuses a request over its limit outright — the customer then sees
+ * the fallback message for a question their material answers. So, in order,
+ * until it fits: the recommended instructions give way to their distilled form,
+ * the least relevant passages are left out (search results from the bottom up,
+ * then page overviews, then code, never the first three or live data), and
+ * older turns of the conversation are dropped. The answer gets the room left.
+ *
+ * `passages` is trimmed in place, so citation numbers still match the prompt.
+ *
+ * @returns {{ messages: Array<object>, maxTokens: number }}
+ */
+export function fitToBudget({ config, restrictedTopics, history, question, passages, wantedTokens }) {
+  const limit = env.LLM_REQUEST_TOKEN_LIMIT;
+  const inputLimit = limit - MIN_ANSWER_TOKENS;
+  let turns = history.slice(-HISTORY_TURNS);
+
+  const usingRecommended = String(config.systemPrompt ?? '').trim() === DEFAULT_INSTRUCTIONS.trim() ||
+    String(config.systemPrompt ?? '').includes('# MISTAKES TO AVOID');
+  let system = buildSystemPrompt({ config, restrictedTopics });
+  const size = () =>
+    tokensIn(system) + tokensIn(buildUserPrompt({ question, passages })) + turns.reduce((sum, turn) => sum + tokensIn(turn.content), 0);
+
+  if (size() > inputLimit && usingRecommended) {
+    system = buildSystemPrompt({ config: { ...config, systemPrompt: COMPACT_INSTRUCTIONS }, restrictedTopics });
+  }
+
+  // Least useful first: search results from the bottom, then overviews, then code.
+  const rank = (passage, index) => {
+    const how = passage.matchedBy ?? [];
+    if (how.includes('live_api') || index < 3) return Infinity;
+    if (how.includes('page')) return 4000 - index;
+    if (how.includes('code')) return 3000 - index;
+    if (how.includes('overview')) return 2000 - index;
+    return 1000 - index;
+  };
+  const before = passages.length;
+  while (size() > inputLimit && passages.length > 3) {
+    let worst = -1;
+    for (let i = 0; i < passages.length; i += 1) {
+      if (worst === -1 || rank(passages[i], i) < rank(passages[worst], worst)) worst = i;
+    }
+    if (rank(passages[worst], worst) === Infinity) break;
+    passages.splice(worst, 1);
+  }
+  while (size() > inputLimit && turns.length > 0) turns = turns.slice(1);
+
+  // Said to the model, or it reports content as missing that only did not fit.
+  const left = before - passages.length;
+  const asked = left > 0
+    ? `${question}\n\n(Note: ${left} more relevant passages exist but were left out of this request for length. Their content is in the knowledge base: never say it is missing or not captured — answer from what is here, list the rest by name if known, and offer to go into any of them.)`
+    : question;
+
+  const messages = [
+    { role: 'system', content: system },
+    // Prior turns go in as themselves so the model can resolve "it" and "that",
+    // and so its own tone stays consistent across a conversation.
+    ...turns.map((turn) => ({ role: turn.role === 'ASSISTANT' ? 'assistant' : 'user', content: turn.content })),
+    { role: 'user', content: buildUserPrompt({ question: asked, passages }) },
+  ];
+  const room = limit - size() - tokensIn(asked) + tokensIn(question);
+  return { messages, maxTokens: Math.max(MIN_ANSWER_TOKENS, Math.min(wantedTokens, room)) };
 }
 
 /** Whether this deployment can answer at all. */
@@ -974,16 +1065,15 @@ export async function* answerQuestionStream({
 
   // --- 4. generate, releasing only what is safe -----------------------------
 
-  const userPrompt = buildUserPrompt({ question, passages });
-
-  const messages = [
-    { role: 'system', content: buildSystemPrompt({ config, restrictedTopics: topics }) },
-    ...history.slice(-HISTORY_TURNS).map((turn) => ({
-      role: turn.role === 'ASSISTANT' ? 'assistant' : 'user',
-      content: turn.content,
-    })),
-    { role: 'user', content: userPrompt },
-  ];
+  const { messages, maxTokens } = fitToBudget({
+    config,
+    restrictedTopics: topics,
+    history,
+    question,
+    passages,
+    wantedTokens: answerTokens(question, config),
+  });
+  const userPrompt = messages.at(-1).content;
 
   const holdBack = topics.reduce((longest, topic) => Math.max(longest, String(topic).length), 0);
 
@@ -1006,8 +1096,8 @@ export async function* answerQuestionStream({
     for await (const event of completeStream({
       messages,
       temperature: config.temperature,
-      // Quoted code needs room: a code answer gets at least 3,072 tokens.
-      maxTokens: wantsCode(question) ? Math.max(config.maxTokens, 3072) : config.maxTokens,
+      // The room left in the request: see fitToBudget.
+      maxTokens,
       startAt,
       signal: streamSignal,
     })) {

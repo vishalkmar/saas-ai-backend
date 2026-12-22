@@ -247,8 +247,16 @@ function classifyV6(address) {
   if (groups.slice(0, 4).every((g) => g === 0) && groups[4] === 0xffff && groups[5] === 0) {
     return classifyV4(v4At(groups[6], groups[7])) ?? 'IPv4-translated address';
   }
+  /*
+   * 2026-12-21: 64:ff9b::/96 is how an IPv6-only network (many mobile and home
+   * connections) reaches every ordinary IPv4 site: its DNS hands these out. So
+   * it is judged by the IPv4 address inside, and a public one is fine; refusing
+   * them all refused normal websites. 64:ff9b:1::/48 is for a network's own
+   * use, where the embedded address says nothing reliable: always refused.
+   */
   if (groups[0] === 0x64 && groups[1] === 0xff9b) {
-    return classifyV4(v4At(groups[6], groups[7])) ?? 'NAT64 address';
+    const wellKnown = groups.slice(2, 6).every((g) => g === 0);
+    return wellKnown ? classifyV4(v4At(groups[6], groups[7])) : 'local-use NAT64 address';
   }
   if (groups[0] === 0x2002) {
     return classifyV4(v4At(groups[1], groups[2])) ?? null;

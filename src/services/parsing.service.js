@@ -10,6 +10,7 @@ import { runAsSystem } from '../lib/tenant-scope.js';
 import { chunkDocument, cleanDocument, parseDocument, parseHtml } from '../parsers/index.js';
 import { exposeMessage } from '../parsers/parse-error.js';
 import { recordAudit } from './audit.service.js';
+import { readTableDocument } from './knowledge-database.service.js';
 import { crawlSite } from './crawl.service.js';
 import { registerStage } from './ingestion.service.js';
 import { getQuota } from './plan.service.js';
@@ -94,6 +95,8 @@ registerStage('PARSING', {
       durationSeconds: cleaned.meta.durationSeconds ?? dataSource.durationSeconds ?? null,
       metadata: {
         ...(dataSource.metadata ?? {}),
+        // A database table: how many rows were read, for its status line.
+        ...(cleaned.meta.rowsRead !== undefined ? { rowsRead: cleaned.meta.rowsRead } : {}),
         parsed: {
           title: cleaned.title,
           blockCount: cleaned.meta.blockCount,
@@ -271,6 +274,12 @@ async function readAndParse(dataSource, reportProgress) {
       sameHostOnly: settings.sameHostOnly !== false,
       onProgress: reportProgress,
     });
+  }
+
+  // 2026-12-22: one table of a connected database, read row by row now.
+  if (dataSource.type === 'DATABASE_TABLE') {
+    reportProgress?.(5, 'Reading the table');
+    return readTableDocument(dataSource, reportProgress);
   }
 
   // 2026-12-11: a record pushed or synced from the customer's platform.
