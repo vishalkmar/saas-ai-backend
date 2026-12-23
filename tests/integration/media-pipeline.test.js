@@ -5,6 +5,7 @@ import { hashPassword } from '../../src/lib/crypto.js';
 import { prisma } from '../../src/lib/prisma.js';
 import { runAsSystem } from '../../src/lib/tenant-scope.js';
 import { makeTextPng } from '../helpers/text-image.js';
+import { versionData } from '../helpers/plan-version.js';
 
 /*
  * The pipeline's last stage is EMBEDDING, so a document is not finished until
@@ -154,7 +155,7 @@ beforeAll(async () => {
     cleanup.plans.push(plan.id);
 
     planVersion = await prisma.planVersion.create({
-      data: {
+      data: versionData({
         planId: plan.id,
         version: 1,
         isCurrent: true,
@@ -164,7 +165,7 @@ beforeAll(async () => {
         // Small, so a test can exceed it without generating an hour of audio.
         maxMediaMinutes: 5,
         features: {},
-      },
+      }), include: { limits: true },
     });
 
     tenant = await prisma.tenant.create({

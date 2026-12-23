@@ -18,6 +18,7 @@ import { complete } from '../lib/llm.js';
 import { createLogger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
+import { withLimitSlot } from './quota.service.js';
 
 const log = createLogger('live-api');
 
@@ -164,7 +165,8 @@ export async function createLiveApi(tenantId, agentId, input, userId) {
     throw invalid(`An agent can have at most ${LIVE_LIMITS.perAgent} APIs.`);
   }
   await assertUniqueName(tenantId, agentId, api.name);
-  const row = await prisma.liveApi.create({
+  // Phase 48.5: the plan's live API limit, held while it is created.
+  const row = await withLimitSlot(tenantId, 'live_apis', () => prisma.liveApi.create({
     data: {
       tenantId,
       agentId,
@@ -178,7 +180,7 @@ export async function createLiveApi(tenantId, agentId, input, userId) {
       enabled: false,
       createdById: userId ?? null,
     },
-  });
+  }));
   return present(row);
 }
 

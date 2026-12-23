@@ -11,6 +11,7 @@ import {
   upsertVectors,
 } from '../lib/vector-store.js';
 import { registerStage } from './ingestion.service.js';
+import { monthlyLimitReached, monthlyRoom } from './quota.service.js';
 
 const log = createLogger('embedding');
 
@@ -62,6 +63,12 @@ registerStage('EMBEDDING', {
       error.expose = true;
       throw error;
     }
+
+    // Phase 48.5: the month's training volume. Estimated at four characters a
+    // token, which is what the meter is close to for these models.
+    const room = await monthlyRoom(dataSource.tenantId, 'embedding_tokens_per_period');
+    const estimate = chunks.reduce((sum, chunk) => sum + Math.ceil(chunk.content.length / 4), 0);
+    if (estimate > room.remaining) throw monthlyLimitReached('embedding_tokens_per_period', room);
 
     reportProgress?.(5, `Embedding ${chunks.length} passages`);
 

@@ -22,7 +22,9 @@ import { storage } from '../lib/storage.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
 import { queueIngestion } from './ingestion.service.js';
 import { recordAudit } from './audit.service.js';
-import { getQuota } from './plan.service.js';
+import { contentClassForSource, releaseSources, storageTotals, trackObject } from './storage-inventory.service.js';
+import { getLimit } from './entitlement.service.js';
+import { holdRoom, withLimitSlot } from './quota.service.js';
 
 const log = createLogger('upload');
 
@@ -63,30 +65,25 @@ const MB = 1024 * 1024;
  * log's follow-ups.
  */
 export async function storageUsage(tenantId) {
-  const [aggregate, limitMb] = await Promise.all([
-    runAsSystem('sum stored bytes', () =>
-      prisma.dataSource.aggregate({
-        where: { tenantId, deletedAt: null },
-        _sum: { sizeBytes: true },
-      }),
-    ),
-    getQuota(tenantId, 'storageMbQuota'),
-  ]);
+  // Phase 48.2: everything the workspace stores — files, learned text, search
+  // index, parsed copies, bot media, recordings, reports — from the inventory.
+  const [totals, limit] = await Promise.all([storageTotals(tenantId), getLimit(tenantId, 'storage_bytes')]);
 
-  const usedBytes = aggregate._sum.sizeBytes ?? 0;
-  // `0` is the schema's "unlimited", which is also what a tenant with no
-  // subscription resolves to. Those are different situations with the same
-  // number, so the caller is told which by `hasPlan`.
-  const unlimited = !limitMb || limitMb <= 0;
+  // Phase 48.4: the effective limit (plan, override, add-ons, Free fallback).
+  // 0 means no space; only `unlimited` means no limit.
+  const usedBytes = totals.totalBytes;
+  const { unlimited } = limit;
+  const limitBytes = unlimited ? null : limit.value;
 
   return {
     usedBytes,
     usedMb: Math.round((usedBytes / MB) * 10) / 10,
-    limitMb: unlimited ? null : limitMb,
-    limitBytes: unlimited ? null : limitMb * MB,
-    remainingBytes: unlimited ? null : Math.max(0, limitMb * MB - usedBytes),
+    limitMb: unlimited ? null : Math.round((limitBytes / MB) * 10) / 10,
+    limitBytes,
+    remainingBytes: unlimited ? null : Math.max(0, limitBytes - usedBytes),
     unlimited,
-    percentUsed: unlimited ? null : Math.min(100, Math.round((usedBytes / (limitMb * MB)) * 100)),
+    percentUsed: unlimited ? null : limitBytes > 0 ? Math.min(100, Math.round((usedBytes / limitBytes) * 100)) : 100,
+    byCategory: totals.byCategory,
   };
 }
 
@@ -197,7 +194,7 @@ export async function prepareUpload(tenantId, { agentId, filename, sizeBytes, mi
 
   const publicId = `tenants/${tenantId}/sources/${randomUUID()}`;
 
-  const dataSource = await runAsSystem('create a pending data source', () =>
+  const dataSource = await withLimitSlot(tenantId, 'data_sources', () => runAsSystem('create a pending data source', () =>
     prisma.dataSource.create({
       data: {
         tenantId,
@@ -217,7 +214,7 @@ export async function prepareUpload(tenantId, { agentId, filename, sizeBytes, mi
         metadata: { claimedSizeBytes: sizeBytes },
       },
     }),
-  );
+  ));
 
   /*
    * Without Cloudinary the browser cannot upload directly, so it posts to this
@@ -288,9 +285,12 @@ export async function completeUpload(tenantId, dataSourceId) {
     throw new ConflictError('That upload has not arrived at the storage provider.');
   }
 
-  // The real size, from the provider, checked against the real allowance.
+  // The real size, from the provider, checked against the real allowance and
+  // held (Phase 48.5) until the file is in the inventory, so two uploads
+  // finishing at once cannot both squeeze into the last of the space.
+  let releaseStorage = async () => {};
   try {
-    await assertFits(tenantId, resource.sizeBytes);
+    releaseStorage = await holdRoom(tenantId, 'storage_bytes', resource.sizeBytes);
   } catch (error) {
     await discard(dataSource, entry?.resourceType, 'It would have exceeded your storage allowance.');
     throw error;
@@ -298,6 +298,7 @@ export async function completeUpload(tenantId, dataSourceId) {
 
   const ceilingMb = Math.min(entry?.maxMb ?? env.MAX_UPLOAD_MB, env.MAX_UPLOAD_MB);
   if (resource.sizeBytes > ceilingMb * MB) {
+    await releaseStorage();
     await discard(dataSource, entry?.resourceType, `It is larger than the ${ceilingMb}MB limit.`);
     throw new ValidationError(
       { maxMb: ceilingMb, sizeBytes: resource.sizeBytes },
@@ -324,6 +325,23 @@ export async function completeUpload(tenantId, dataSourceId) {
       },
     }),
   );
+
+  // Phase 48.2: the uploaded file, in the storage inventory.
+  await trackObject({
+    tenantId,
+    agentId: dataSource.agentId,
+    category: 'TRAINING_FILE',
+    contentClass: contentClassForSource(dataSource.type),
+    bytes: resource.sizeBytes,
+    ownerType: 'data_source',
+    ownerId: dataSource.id,
+    name: dataSource.originalFilename ?? dataSource.name,
+    storageKey: dataSource.storagePublicId,
+    provider: dataSource.storageProvider,
+    ...(dataSource.uploadedById ? { createdByType: 'MEMBER', createdById: dataSource.uploadedById } : {}),
+  });
+
+  await releaseStorage();
 
   const job = await queueIngestion({
     tenantId,
@@ -424,6 +442,7 @@ async function discard(dataSource, resourceType, reason) {
       data: { status: 'FAILED', statusMessage: `This file was not kept. ${reason}`, deletedAt: new Date() },
     }),
   );
+  await releaseSources(dataSource.id);
 
   log.info({ dataSourceId: dataSource.id, reason }, 'Discarded an upload');
 }
@@ -545,6 +564,7 @@ export async function removeDataSource(tenantId, dataSourceId) {
       data: { deletedAt: new Date(), status: 'ARCHIVED' },
     });
   });
+  await releaseSources(dataSourceId);
 
   await recordAudit({
     action: 'data_source.deleted',

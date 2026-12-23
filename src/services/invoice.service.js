@@ -218,7 +218,7 @@ export async function createSetupFeeInvoice({ tenantId, contract }) {
  * asking twice returns the same order rather than creating a second way to pay
  * the same bill.
  */
-export async function issuePaymentLink(invoiceId) {
+export async function issuePaymentLink(invoiceId, { returnUrl } = {}) {
   const invoice = await getInvoice(invoiceId);
 
   if (['PAID', 'VOID', 'REFUNDED'].includes(invoice.status)) {
@@ -238,6 +238,7 @@ export async function issuePaymentLink(invoiceId) {
       name: invoice.tenant.name,
     },
     note: `${invoice.type.replace('_', ' ').toLowerCase()} — ${invoice.tenant.name}`,
+    returnUrl,
   });
 
   // One intent row per order, not per click. Asking for the link again reuses
@@ -406,7 +407,37 @@ export async function settleInvoice({ invoiceNumber, gatewayPaymentId, amountMin
     'Payment applied',
   );
 
+  if (settled.invoice.status === 'PAID') await invoicePaid(settled.invoice);
+
   return { invoice: settled.invoice, payment: settled.payment, duplicate: false };
+}
+
+// -----------------------------------------------------------------------------
+// "An invoice was paid" (Phase 48.8)
+// -----------------------------------------------------------------------------
+
+/** @type {Set<(invoice: object) => Promise<void>>} */
+const paidListeners = new Set();
+
+/**
+ * Run `listener` whenever an invoice becomes fully paid — a checkout changing
+ * the plan, an add-on starting. Registered by those services, so this one does
+ * not have to import them.
+ */
+export function onInvoicePaid(listener) {
+  paidListeners.add(listener);
+  return () => paidListeners.delete(listener);
+}
+
+async function invoicePaid(invoice) {
+  for (const listener of paidListeners) {
+    try {
+      await listener(invoice);
+    } catch (error) {
+      // The payment is recorded; what it unlocks is retried by the checkout sweep.
+      log.error({ err: error, invoiceId: invoice.id }, 'Could not act on a paid invoice');
+    }
+  }
 }
 
 /** Record a failed attempt. The invoice stays open — the customer still owes it. */

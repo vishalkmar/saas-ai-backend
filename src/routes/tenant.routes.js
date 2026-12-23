@@ -1,4 +1,5 @@
 import express, { Router } from 'express';
+import { z } from 'zod';
 
 import { env } from '../config/env.js';
 import { uploadCatalog } from '../config/upload-types.js';
@@ -22,7 +23,7 @@ import {
   setMemberPermissions,
   updateTenantRole,
 } from '../services/tenant-role.service.js';
-import { chatLimiter } from '../middleware/rate-limit.middleware.js';
+import { chatLimiter, createLimiter } from '../middleware/rate-limit.middleware.js';
 import { noBody, validate } from '../middleware/validate.middleware.js';
 import { configureWidgetSchema } from '../schemas/widget.schemas.js';
 import { openEventStream, sendStreamError } from '../lib/sse.js';
@@ -156,6 +157,15 @@ import {
 } from '../services/voice.service.js';
 import { getTenantOverview, searchWorkspace } from '../services/tenant-overview.service.js';
 import { getTenantUsage } from '../services/usage-monitor.service.js';
+import { entitlementsWithUsage } from '../services/entitlement.service.js';
+import { usageOverview } from '../services/usage-overview.service.js';
+import { apiUsage } from '../services/usage-api.service.js';
+import { cancelRequest, listWorkspaceRequests, requestMore } from '../services/quota-request.service.js';
+import { alarmPreview, createAlarm, deleteAlarm, listAlarms, updateAlarm } from '../services/alarm.service.js';
+import { explorerCsv, exploreUsage } from '../services/usage-explorer.service.js';
+import { activityCsv, agentUsage, agentsUsage, usageActivity } from '../services/usage-activity.service.js';
+import { getLimit } from '../services/entitlement.service.js';
+import { largestItems, recentStorageChanges, storageBreakdown, storageGrowth } from '../services/storage-query.service.js';
 import {
   changeRole,
   getWorkspace,
@@ -257,6 +267,269 @@ router.get(
   requireTenantPermission('workspace:read'),
   asyncHandler(async (req, res) => {
     res.json({ data: await getTenantUsage(req.auth.tenantId) });
+  }),
+);
+
+/**
+ * Phase 48.4: every limit of the workspace's plan — after staff overrides and
+ * add-ons, or the Free limits without a subscription — with what is used
+ * against it now. The "My plan" page (48.9) is built on this.
+ */
+/**
+ * Phase 48.10: everything stored — by category, type, agent and person; how it
+ * grew; the largest items; what changed lately. `agentId` narrows it to one agent.
+ */
+router.get(
+  '/usage/storage',
+  requireTenantPermission('workspace:read'),
+  validate({
+    query: z
+      .object({ agentId: z.string().uuid().optional(), days: z.coerce.number().int().min(7).max(365).default(30) })
+      .strict(),
+  }),
+  asyncHandler(async (req, res) => {
+    const { agentId, days } = req.query;
+    const tenantId = req.auth.tenantId;
+    const [breakdown, growth, largest, recent, limit] = await Promise.all([
+      storageBreakdown(tenantId, { agentId }),
+      storageGrowth(tenantId, { days, agentId }),
+      largestItems(tenantId, { agentId, limit: 25 }),
+      recentStorageChanges(tenantId, { limit: 20 }),
+      getLimit(tenantId, 'storage_bytes'),
+    ]);
+    res.set('Cache-Control', 'private, max-age=30');
+    res.json({ data: { breakdown, growth, largest, recent, limit: { value: limit.value, unlimited: limit.unlimited, mode: limit.mode } } });
+  }),
+);
+
+/**
+ * Phase 48.11: the usage explorer — one metric, grouped and bucketed, over a
+ * range, against the range before it. Inputs are checked against the meter
+ * catalogue in the service; the CSV is capped and rate limited.
+ */
+const exploreQuery = z
+  .object({
+    metric: z.string().max(40),
+    groupBy: z.enum(['none', 'agent', 'feature', 'channel', 'person', 'api_key']).default('none'),
+    granularity: z.enum(['hour', 'day', 'month']).optional(),
+    from: z.coerce.date().optional(),
+    to: z.coerce.date().optional(),
+  })
+  .strict();
+const exploreRange = (query) => {
+  const to = query.to ?? new Date();
+  const from = query.from ?? new Date(to.getTime() - 30 * 86_400_000);
+  return { ...query, from, to };
+};
+const exportLimiter = createLimiter({
+  windowMs: 10 * 60_000,
+  limit: 10,
+  prefix: 'rl:usage-export:',
+  keyGenerator: (req) => `export:${req.auth?.tenantId ?? req.ip}`,
+});
+
+router.get(
+  '/usage/explore',
+  requireTenantPermission('workspace:read'),
+  validate({ query: exploreQuery }),
+  asyncHandler(async (req, res) => {
+    res.set('Cache-Control', 'private, max-age=30');
+    res.json({ data: await exploreUsage(req.auth.tenantId, exploreRange(req.query)) });
+  }),
+);
+
+router.get(
+  '/usage/explore.csv',
+  requireTenantPermission('workspace:read'),
+  exportLimiter,
+  validate({ query: exploreQuery }),
+  asyncHandler(async (req, res) => {
+    const result = await exploreUsage(req.auth.tenantId, exploreRange(req.query));
+    res.set('Content-Type', 'text/csv; charset=utf-8');
+    res.set('Content-Disposition', `attachment; filename="usage-${result.metric.key.toLowerCase()}-${result.groupBy}.csv"`);
+    res.set('Cache-Control', 'no-store');
+    res.send(explorerCsv(result));
+  }),
+);
+
+/** Phase 48.12: every agent's usage this month and what it stores. */
+router.get(
+  '/usage/agents',
+  requireTenantPermission('workspace:read'),
+  asyncHandler(async (req, res) => {
+    res.set('Cache-Control', 'private, max-age=30');
+    res.json({ data: await agentsUsage(req.auth.tenantId) });
+  }),
+);
+
+router.get(
+  '/usage/agents/:id',
+  requireTenantPermission('workspace:read'),
+  validate({ params: z.object({ id: z.string().uuid() }) }),
+  asyncHandler(async (req, res) => {
+    res.set('Cache-Control', 'private, max-age=30');
+    res.json({ data: await agentUsage(req.auth.tenantId, req.params.id) });
+  }),
+);
+
+/** Phase 48.12: who used what, where and when — the usage events, by cursor. */
+const activityQuery = z
+  .object({
+    cursor: z.string().max(200).optional(),
+    limit: z.coerce.number().int().min(1).max(200).optional(),
+    metric: z.string().max(40).optional(),
+    feature: z.enum(['CHAT', 'BOT', 'TRAINING', 'CALLING', 'API', 'REPORTS', 'INBOX', 'INTEGRATION', 'SYSTEM']).optional(),
+    agentId: z.string().uuid().optional(),
+    actorType: z.enum(['MEMBER', 'API_KEY', 'END_USER', 'SYSTEM']).optional(),
+    actorId: z.string().uuid().optional(),
+    from: z.coerce.date().optional(),
+    to: z.coerce.date().optional(),
+  })
+  .strict();
+
+router.get(
+  '/usage/activity',
+  requireTenantPermission('workspace:read'),
+  validate({ query: activityQuery }),
+  asyncHandler(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json(await usageActivity(req.auth.tenantId, req.query));
+  }),
+);
+
+router.get(
+  '/usage/activity.csv',
+  requireTenantPermission('workspace:read'),
+  exportLimiter,
+  validate({ query: activityQuery }),
+  asyncHandler(async (req, res) => {
+    res.set('Content-Type', 'text/csv; charset=utf-8');
+    res.set('Content-Disposition', 'attachment; filename="usage-activity.csv"');
+    res.set('Cache-Control', 'no-store');
+    res.send(await activityCsv(req.auth.tenantId, req.query));
+  }),
+);
+
+/** Phase 48.13: API calls this month, and the last 7 days of requests. */
+router.get(
+  '/usage/api',
+  requireTenantPermission('workspace:read'),
+  asyncHandler(async (req, res) => {
+    res.set('Cache-Control', 'private, max-age=15');
+    res.json({ data: await apiUsage(req.auth.tenantId) });
+  }),
+);
+
+/** Phase 48.14: alarms and budgets. Members read them; billing managers change them. */
+const alarmBody = z
+  .object({
+    name: z.string().trim().min(1).max(80),
+    source: z.enum(['metric', 'limit', 'budget']),
+    metric: z.string().max(40).optional(),
+    limitKey: z.string().max(60).optional(),
+    agentId: z.string().uuid().nullable().optional(),
+    window: z.enum(['HOUR', 'DAY', 'PERIOD']).optional(),
+    comparator: z.enum(['ABOVE', 'BELOW']).optional(),
+    threshold: z.coerce.number().min(0).max(1e12),
+    enabled: z.boolean().optional(),
+  })
+  .strict();
+const alarmId = z.object({ id: z.string().uuid() });
+
+router.get(
+  '/usage/alarms',
+  requireTenantPermission('workspace:read'),
+  asyncHandler(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json({ data: await listAlarms(req.auth.tenantId) });
+  }),
+);
+
+router.post(
+  '/usage/alarms',
+  requireTenantPermission('billing:manage'),
+  validate({ body: alarmBody }),
+  asyncHandler(async (req, res) => {
+    res.status(201).json({ data: await createAlarm(req.auth.tenantId, req.body, { userId: req.auth.userId }) });
+  }),
+);
+
+router.post(
+  '/usage/alarms/preview',
+  requireTenantPermission('workspace:read'),
+  validate({ body: alarmBody.partial({ name: true }) }),
+  asyncHandler(async (req, res) => {
+    res.json({ data: await alarmPreview(req.auth.tenantId, req.body) });
+  }),
+);
+
+router.patch(
+  '/usage/alarms/:id',
+  requireTenantPermission('billing:manage'),
+  validate({ params: alarmId, body: alarmBody.partial() }),
+  asyncHandler(async (req, res) => {
+    res.json({ data: await updateAlarm(req.auth.tenantId, req.params.id, req.body) });
+  }),
+);
+
+router.delete(
+  '/usage/alarms/:id',
+  requireTenantPermission('billing:manage'),
+  validate({ params: alarmId }),
+  asyncHandler(async (req, res) => {
+    await deleteAlarm(req.auth.tenantId, req.params.id);
+    res.status(204).end();
+  }),
+);
+
+/** Phase 48.16: asking for a higher limit. */
+router.get(
+  '/usage/requests',
+  requireTenantPermission('workspace:read'),
+  asyncHandler(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json({ data: await listWorkspaceRequests(req.auth.tenantId) });
+  }),
+);
+
+router.post(
+  '/usage/requests',
+  requireTenantPermission('billing:manage'),
+  validate({
+    body: z
+      .object({ key: z.string().max(60), requestedValue: z.coerce.number().int().min(1).max(Number.MAX_SAFE_INTEGER), reason: z.string().trim().min(10, 'Say what you need it for').max(1000) })
+      .strict(),
+  }),
+  asyncHandler(async (req, res) => {
+    res.status(201).json({ data: await requestMore(req.auth.tenantId, req.body, { userId: req.auth.userId }) });
+  }),
+);
+
+router.post(
+  '/usage/requests/:id/cancel',
+  requireTenantPermission('billing:manage'),
+  validate({ params: z.object({ id: z.string().uuid() }), body: noBody }),
+  asyncHandler(async (req, res) => {
+    res.json({ data: await cancelRequest(req.auth.tenantId, req.params.id) });
+  }),
+);
+
+/** Phase 48.9: the Usage & Billing overview, one request. */
+router.get(
+  '/usage/overview',
+  requireTenantPermission('workspace:read'),
+  asyncHandler(async (req, res) => {
+    res.set('Cache-Control', 'private, max-age=30');
+    res.json({ data: await usageOverview(req.auth.tenantId) });
+  }),
+);
+
+router.get(
+  '/usage/entitlements',
+  requireTenantPermission('workspace:read'),
+  asyncHandler(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json({ data: await entitlementsWithUsage(req.auth.tenantId) });
   }),
 );
 

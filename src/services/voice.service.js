@@ -11,6 +11,7 @@ import { runAsSystem } from '../lib/tenant-scope.js';
 import { ask } from './conversation.service.js';
 import { emitEvent } from './notification.service.js';
 import { recordUsage } from './usage.service.js';
+import { trackObject } from './storage-inventory.service.js';
 
 const log = createLogger('voice');
 
@@ -463,6 +464,12 @@ export async function closeSession(sessionId, { reason = 'hangup', tenantId } = 
     metric: 'CALL_MINUTES',
     quantity: minutes,
     unit: 'minutes',
+    feature: 'CALLING',
+    channel: 'voice',
+    actorType: 'END_USER',
+    resourceType: 'conversation',
+    resourceId: session.conversationId,
+    idempotencyKey: `voice:${session.id}`,
     meta: { turns: session.turns, reason, transferred: session.transferredTo },
   });
 
@@ -498,6 +505,21 @@ async function storeRecording(session) {
   const key = `tenants/${session.tenantId}/calls/${session.id}.${extension}`;
 
   const stored = await storage().put(key, combined, { contentType: parts[0].mimeType });
+  // Phase 48.2: call recordings, in the storage inventory.
+  if (session.conversationId) {
+    await trackObject({
+      tenantId: session.tenantId,
+      agentId: session.agentId,
+      category: 'CALL_RECORDING',
+      contentClass: 'AUDIO',
+      bytes: combined.length,
+      ownerType: 'conversation',
+      ownerId: session.conversationId,
+      name: `Call recording ${new Date().toISOString().slice(0, 10)}`,
+      storageKey: key,
+      createdByType: 'END_USER',
+    });
+  }
 
   log.info({ sessionId: session.id, sizeBytes: combined.length }, 'Stored a call recording');
   return stored.url;

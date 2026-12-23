@@ -5,8 +5,9 @@ import { prisma } from '../lib/prisma.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
 import { recordAudit } from './audit.service.js';
 import { emitEvent } from './notification.service.js';
-import { createRefund, getOrder, getOrderPayments, toMinor } from './cashfree.service.js';
+import { createRefund, getOrder, getOrderPayments, invoiceNumberOfOrder, toMinor } from './cashfree.service.js';
 import { applyCreditToInvoice } from './credit.service.js';
+import { renewalAddOnLines } from './add-on.service.js';
 import { createInvoice, recordFailedPayment, settleInvoice } from './invoice.service.js';
 import { applyPendingChange } from './subscription.service.js';
 import { sendDunningEmail, sendPaymentReceiptEmail } from './billing-notification.service.js';
@@ -67,7 +68,7 @@ async function onPaymentSuccess(data) {
   const payment = data.payment ?? {};
 
   const result = await settleInvoice({
-    invoiceNumber: order.order_id,
+    invoiceNumber: invoiceNumberOfOrder(order.order_id),
     gatewayPaymentId: String(payment.cf_payment_id),
     amountMinor: toMinor(payment.payment_amount ?? order.order_amount),
     method: paymentMethodOf(payment),
@@ -106,7 +107,7 @@ async function onPaymentFailed(data, type) {
   const payment = data.payment ?? {};
 
   const invoice = await recordFailedPayment({
-    invoiceNumber: order.order_id,
+    invoiceNumber: invoiceNumberOfOrder(order.order_id),
     gatewayPaymentId: String(payment.cf_payment_id ?? `${order.order_id}-failed-${Date.now()}`),
     amountMinor: toMinor(payment.payment_amount ?? order.order_amount ?? 0),
     failureCode: data.error_details?.error_code ?? type,
@@ -485,18 +486,27 @@ export async function runReconciliation({ sinceDays = 7, dryRun = false } = {}) 
   const report = { checked: candidates.length, repaired: [], discrepancies: [], unreachable: 0 };
 
   for (const invoice of candidates) {
-    let order;
-    try {
-      order = await getOrder(invoice.number);
-    } catch {
-      report.unreachable += 1;
+    // Every order opened for the invoice: its number, and any `_R<n>` reopened
+    // after an order expired (48.18). The paid one, if any, settles it.
+    const orderIds = [...new Set([invoice.number, ...invoice.payments.map((p) => p.gatewayOrderId).filter(Boolean)])];
+    let order = null;
+    let unreachable = false;
+    for (const orderId of orderIds) {
+      try {
+        const found = await getOrder(orderId);
+        if (found && (found.order_status === 'PAID' || !order)) order = found;
+        if (found?.order_status === 'PAID') break;
+      } catch {
+        unreachable = true;
+      }
+    }
+    if (!order) {
+      if (unreachable) report.unreachable += 1;
       continue;
     }
 
-    if (!order) continue;
-
     if (order.order_status === 'PAID') {
-      const payments = await getOrderPayments(invoice.number).catch(() => []);
+      const payments = await getOrderPayments(order.order_id).catch(() => []);
       const captured = payments.find((p) => p.payment_status === 'SUCCESS');
       if (!captured) continue;
 
@@ -603,6 +613,21 @@ export async function runRecurringBilling({ now = new Date(), dryRun = false } =
     const cycle = terms.billingCycle ?? subscription.billingCycle;
     const periodEnd = periodEndFor(periodStart, cycle);
 
+    // Phase 48.15: add-ons kept into the new period are billed with it.
+    const addOnLines = await renewalAddOnLines(subscription.tenantId, periodStart, cycle);
+
+    // Phase 48.7: a free plan simply starts its next month — a ₹0 invoice
+    // every month would be noise in the customer's billing and in revenue.
+    if ((terms.amountMinor ?? subscription.amountMinor) === 0 && addOnLines.length === 0) {
+      await runAsSystem('start the next free month', () =>
+        prisma.subscription.update({
+          where: { id: subscription.id },
+          data: { currentPeriodStart: periodStart, currentPeriodEnd: periodEnd, renewalReminderSentAt: null },
+        }),
+      );
+      continue;
+    }
+
     // Guard against a double run: the same period must not be invoiced twice.
     const existing = await runAsSystem('check for an existing period invoice', () =>
       prisma.invoice.findFirst({
@@ -626,10 +651,15 @@ export async function runRecurringBilling({ now = new Date(), dryRun = false } =
       periodStart,
       periodEnd,
       lineItems: [
-        {
-          description: `${planName} — ${cycle === 'YEARLY' ? 'annual' : 'monthly'} subscription`,
-          unitAmountMinor: terms.amountMinor,
-        },
+        ...((terms.amountMinor ?? subscription.amountMinor) > 0
+          ? [
+              {
+                description: `${planName} — ${cycle === 'YEARLY' ? 'annual' : 'monthly'} subscription`,
+                unitAmountMinor: terms.amountMinor,
+              },
+            ]
+          : []),
+        ...addOnLines,
       ],
     });
 

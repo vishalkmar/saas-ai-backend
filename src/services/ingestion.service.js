@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { env } from '../config/env.js';
 import { NotFoundError } from '../lib/errors.js';
 import { createLogger } from '../lib/logger.js';
-import { withMeteringTenant } from '../lib/metering.js';
+import { withMetering } from '../lib/metering.js';
 import { prisma } from '../lib/prisma.js';
 import { enqueueIngestion, setIngestionHandler } from '../lib/queue.js';
 import { storage } from '../lib/storage.js';
@@ -11,6 +11,7 @@ import { runAsSystem } from '../lib/tenant-scope.js';
 import { scanBuffer } from '../lib/virus-scan.js';
 import { emitEvent } from './notification.service.js';
 import { recordUsage } from './usage.service.js';
+import { trackLearned } from './storage-inventory.service.js';
 
 const log = createLogger('ingestion');
 
@@ -208,7 +209,17 @@ export async function runIngestionJob(jobId) {
   try {
     // Embeddings, vision and transcription calls inside the stages are this
     // tenant's cost, though the job runs outside any request (Phase 29).
-    const reached = await withMeteringTenant(job.tenantId, () => walkStages(job));
+    const reached = await withMetering(
+      {
+        tenantId: job.tenantId,
+        agentId: job.agentId,
+        feature: 'TRAINING',
+        actorType: 'SYSTEM',
+        resourceType: 'data_source',
+        resourceId: job.dataSourceId,
+      },
+      () => walkStages(job),
+    );
 
     await finish(jobId, {
       status: 'SUCCEEDED',
@@ -231,7 +242,22 @@ export async function runIngestionJob(jobId) {
         metric: 'DOCUMENTS_INGESTED',
         quantity: 1,
         unit: 'documents',
+        feature: 'TRAINING',
+        actorType: 'SYSTEM',
+        resourceType: 'data_source',
+        resourceId: job.dataSourceId,
+        // A job reaches INDEXED once; a retry of the same job must not count twice.
+        idempotencyKey: `ingested:${job.id}`,
         meta: { dataSourceId: job.dataSourceId, type: job.dataSource.type },
+      });
+
+      // Phase 48.2: what learning left behind — text and search index, measured.
+      await trackLearned({
+        id: job.dataSourceId,
+        tenantId: job.tenantId,
+        agentId: job.agentId,
+        type: job.dataSource.type,
+        name: job.dataSource.name,
       });
 
       await emitEvent(

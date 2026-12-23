@@ -5,6 +5,7 @@ import { prisma } from '../lib/prisma.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
 import { recordAudit } from './audit.service.js';
 import { assertFeature } from './plan.service.js';
+import { assertRoom } from './quota.service.js';
 
 const log = createLogger('integration');
 
@@ -172,6 +173,8 @@ export async function connectIntegration({ tenantId, type, agentId, credentials,
   }
 
   const sealed = encryptFields(merged, definition.secrets);
+  // Phase 48.5: a new connection counts against the plan; editing one does not.
+  if (!existing) await assertRoom(tenantId, 'integrations');
 
   const saved = await runAsSystem('connect an integration', () =>
     existing

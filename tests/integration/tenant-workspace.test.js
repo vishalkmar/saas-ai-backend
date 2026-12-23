@@ -6,6 +6,7 @@ import { hashPassword } from '../../src/lib/crypto.js';
 import { sentMailbox } from '../../src/lib/mailer.js';
 import { prisma } from '../../src/lib/prisma.js';
 import { runAsSystem } from '../../src/lib/tenant-scope.js';
+import { versionData } from '../helpers/plan-version.js';
 
 /**
  * Phase 12, module 12.10 — the journey a customer actually takes.
@@ -59,7 +60,7 @@ beforeAll(async () => {
     cleanup.plans.push(plan.id);
 
     planVersion = await prisma.planVersion.create({
-      data: {
+      data: versionData({
         planId: plan.id,
         version: 1,
         isCurrent: true,
@@ -70,7 +71,7 @@ beforeAll(async () => {
         // Deliberately off: the branding write must fail on the flag alone,
         // with an Owner's token and a valid body.
         features: { api_access: true, custom_branding: false },
-      },
+      }), include: { limits: true },
     });
 
     tenant = await prisma.tenant.create({
@@ -365,7 +366,9 @@ describe('the team', () => {
       .post('/v1/tenant/team')
       .send({ email: `overflow-${suffix}@test.dev`, firstName: 'Ova', lastName: 'Flow', role: 'EDITOR' });
 
-    expect(res.status).toBe(403);
+    // Phase 48.5: a plan limit, like every other — 402 with the way out.
+    expect(res.status).toBe(402);
+    expect(res.body.error.code).toBe('QUOTA_EXCEEDED');
     // The message names the limit and the way out, rather than "forbidden".
     expect(res.body.error.message).toMatch(/upgrade/i);
   });

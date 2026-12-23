@@ -7,6 +7,7 @@ import { env, isTest } from '../config/env.js';
 import { getRedis } from '../lib/counter-store.js';
 import { RateLimitError } from '../lib/errors.js';
 import { createLogger } from '../lib/logger.js';
+import { getLimit } from '../services/entitlement.service.js';
 
 const log = createLogger('rate-limit');
 
@@ -214,6 +215,9 @@ export const passwordResetLimiter = rateLimit(
   baseOptions({ windowMs: 60 * 60_000, limit: 5, prefix: 'rl:pwreset:' }),
 );
 
+/** Phase 48.7: website sign-ups per address per hour — each sends mail and may make a workspace. */
+export const signupLimiter = rateLimit(baseOptions({ windowMs: 60 * 60_000, limit: 10, prefix: 'rl:signup:' }));
+
 /** The broad ceiling applied to every /v1 route. */
 export const globalLimiter = rateLimit(
   baseOptions({ windowMs: env.RATE_LIMIT_WINDOW_MS, limit: env.RATE_LIMIT_MAX, prefix: 'rl:global:' }),
@@ -225,7 +229,13 @@ export const globalLimiter = rateLimit(
  */
 export const apiKeyLimiter = rateLimit({
   ...baseOptions({ windowMs: 60_000, limit: 60, prefix: 'rl:apikey:' }),
-  limit: (req) => req.auth?.apiKey?.rateLimitPerMin ?? 60,
+  // Phase 48.13: the key's own budget, never above its plan's requests a minute.
+  limit: async (req) => {
+    const own = req.auth?.apiKey?.rateLimitPerMin ?? 60;
+    if (!req.auth?.tenantId) return own;
+    const plan = await getLimit(req.auth.tenantId, 'api_requests_per_minute').catch(() => null);
+    return !plan || plan.unlimited ? own : Math.max(1, Math.min(own, plan.value));
+  },
 });
 
 /**

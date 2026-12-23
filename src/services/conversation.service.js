@@ -1,5 +1,7 @@
+import { channelName, featureForChannel } from '../config/meters.js';
 import { NotFoundError, ValidationError } from '../lib/errors.js';
 import { createLogger } from '../lib/logger.js';
+import { meteredIterator, withMetering } from '../lib/metering.js';
 import { prisma } from '../lib/prisma.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
 import { answerQuestion, answerQuestionStream } from './agent-graph.service.js';
@@ -38,6 +40,21 @@ const log = createLogger('conversation');
  * every turn costs input tokens on every subsequent question, on every
  * conversation, forever.
  */
+
+/**
+ * Whose usage a model call inside `ask` is (Phase 48.1): the agent, the
+ * feature its channel belongs to, the API key when there is one, and the
+ * conversation as the resource.
+ */
+function meteringFor({ agentId, channel, apiKeyId, conversation }) {
+  return {
+    agentId,
+    feature: featureForChannel(channel),
+    channel: channelName(channel),
+    ...(apiKeyId ? { actorType: 'API_KEY', actorId: apiKeyId } : {}),
+    ...(conversation ? { resourceType: 'conversation', resourceId: conversation.id } : {}),
+  };
+}
 
 /** Turns replayed into the model. Three exchanges. */
 const MEMORY_TURNS = 6;
@@ -83,7 +100,9 @@ export async function ask({
 
   const history = conversation ? await loadHistory(tenantId, conversation.id) : [];
 
-  const result = await answerQuestion({ tenantId, agentId, question, history, config, signal });
+  const result = await withMetering(meteringFor({ agentId, channel, apiKeyId, conversation }), () =>
+    answerQuestion({ tenantId, agentId, question, history, config, signal }),
+  );
 
   if (!conversation) return { ...result, conversationId: null, messageId: null };
 
@@ -294,14 +313,10 @@ export async function* askStream({
   let result = null;
 
   try {
-    for await (const event of answerQuestionStream({
-      tenantId,
-      agentId,
-      question,
-      history,
-      config,
-      signal,
-    })) {
+    for await (const event of meteredIterator(
+      meteringFor({ agentId, channel, apiKeyId, conversation }),
+      answerQuestionStream({ tenantId, agentId, question, history, config, signal }),
+    )) {
       if (event.type === 'done') result = event.result;
       yield event;
     }

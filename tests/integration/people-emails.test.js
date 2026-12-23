@@ -7,6 +7,7 @@ import { extractVariables } from '../../src/lib/email-template.js';
 import { sentMailbox } from '../../src/lib/mailer.js';
 import { prisma } from '../../src/lib/prisma.js';
 import { runAsSystem } from '../../src/lib/tenant-scope.js';
+import { versionData } from '../helpers/plan-version.js';
 
 /**
  * Phase 40.9 — telling people what happened to them, and telling the right
@@ -75,7 +76,7 @@ beforeAll(async () => {
     });
     made.plans.push(plan.id);
     const version = await prisma.planVersion.create({
-      data: { planId: plan.id, version: 1, isCurrent: true, monthlyPriceMinor: 100_000, maxTeamMembers: 20 },
+      data: versionData({ planId: plan.id, version: 1, isCurrent: true, monthlyPriceMinor: 100_000, maxTeamMembers: 20 }), include: { limits: true },
     });
     const tenant = await prisma.tenant.create({
       data: { slug: `pe-${suffix}`, name: 'Email Co', status: 'ACTIVE', contactEmail: email('co') },

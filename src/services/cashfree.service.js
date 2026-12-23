@@ -237,9 +237,18 @@ export async function createPaymentLink({ orderId, amountMinor, currency, custom
      */
     if (response.status === 409) {
       const existing = await getOrder(orderId);
-      if (existing?.payment_session_id) {
+      // Reused only while it can still be paid, for the same amount (48.18):
+      // an expired order, or one for a different amount, shows the customer a
+      // dead or wrong checkout. Then a fresh order is opened as `<number>_R<n>`.
+      if (existing?.payment_session_id && existing.order_status === 'ACTIVE' && toMinor(existing.order_amount) === amountMinor) {
         log.info({ orderId }, 'Reusing the existing Cashfree order');
         return presentOrder(existing);
+      }
+      const base = invoiceNumberOfOrder(orderId);
+      const attempt = Number(/_R(\d+)$/.exec(orderId)?.[1] ?? 0) + 1;
+      if (attempt <= MAX_ORDER_ATTEMPTS) {
+        log.info({ orderId, status: existing?.order_status }, 'The Cashfree order can no longer be paid; opening a new one');
+        return createPaymentLink({ orderId: `${base}_R${attempt}`, amountMinor, currency, customer, note, returnUrl });
       }
     }
 
@@ -253,14 +262,22 @@ export async function createPaymentLink({ orderId, amountMinor, currency, custom
   return presentOrder(response.payload);
 }
 
+const MAX_ORDER_ATTEMPTS = 20;
+
+/** The invoice an order pays: its id, without a `_R<n>` retry suffix. */
+export function invoiceNumberOfOrder(orderId) {
+  return String(orderId ?? '').replace(/_R\d+$/, '');
+}
+
 function presentOrder(order) {
   return {
     orderId: order.order_id,
     cfOrderId: order.cf_order_id,
     paymentSessionId: order.payment_session_id,
-    // The session id is what the hosted checkout is opened with. Building the
-    // URL here keeps the Cashfree-specific shape out of the rest of the app.
-    checkoutUrl: `${checkoutBase()}/?payment_session_id=${order.payment_session_id}`,
+    // Cashfree's checkout opens only through its JS SDK with the session id
+    // (a plain URL is a 404: found in the 48.18 sandbox run). The /pay
+    // page (served by the API, pay.routes.js) loads the SDK and hands over.
+    checkoutUrl: `${env.API_PUBLIC_URL}/pay?${new URLSearchParams({ session: order.payment_session_id, mode: checkoutMode() })}`,
     status: order.order_status,
     expiresAt: order.order_expiry_time,
   };
@@ -392,10 +409,8 @@ function requireConfigured() {
  * mismatched — test keys pointing at the live checkout is the kind of mistake
  * that is only noticed by a customer.
  */
-function checkoutBase() {
-  return env.CASHFREE_ENV === 'production'
-    ? 'https://payments.cashfree.com/pay'
-    : 'https://payments-test.cashfree.com/pay';
+function checkoutMode() {
+  return env.CASHFREE_ENV === 'production' ? 'production' : 'sandbox';
 }
 
 /** Connectivity probe, surfaced on the Admin plans screen. */

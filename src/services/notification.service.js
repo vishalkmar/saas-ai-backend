@@ -233,6 +233,7 @@ const EVENT_EMAIL_TEMPLATE = {
   'support.ticket_raised': 'support.ticket_raised_internal',
   'support.ticket_updated': 'support.ticket_update',
   'usage.quota_warning': 'usage.quota_warning',
+  'usage.alarm': 'usage.alarm',
 };
 
 // =============================================================================
@@ -276,6 +277,8 @@ const ADMIN_PERMISSION_OF_EVENT = {
   'contract.sent': 'contracts:read',
   'contract.signed': 'contracts:read',
   'tenant.activated': 'customers:read',
+  'tenant.signed_up': 'customers:read',
+  'usage.quota_requested': 'customers:read',
   'tenant.suspended': 'customers:read',
   'billing.payment_succeeded': 'invoices:read',
   'billing.payment_failed': 'invoices:read',
@@ -285,6 +288,7 @@ const ADMIN_PERMISSION_OF_EVENT = {
   'subscription.cancelled': 'subscriptions:read',
   'usage.quota_exceeded': 'usage:read',
   'usage.margin_low': 'usage:read',
+  'usage.storage_drift': 'usage:read',
   'support.ticket_raised': 'tickets:read',
   'support.ticket_customer_replied': 'tickets:read',
   'support.sla_breached': 'tickets:read',
@@ -299,6 +303,8 @@ const TENANT_PERMISSION_OF_EVENT = {
   'subscription.plan_changed': 'billing:read',
   'subscription.expiring': 'billing:read',
   'usage.quota_warning': 'workspace:read',
+  'usage.alarm': 'workspace:read',
+  'usage.quota_request_decided': 'workspace:read',
   'usage.quota_exceeded': 'workspace:read',
   'support.ticket_updated': 'support:read',
   'agent.training_completed': 'agents:read',

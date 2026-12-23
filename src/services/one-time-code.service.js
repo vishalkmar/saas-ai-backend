@@ -39,6 +39,8 @@ export const OTP_PURPOSE = /** @type {const} */ ({
   MFA_DISABLE: 'mfa.disable',
   MFA_RECOVERY: 'mfa.recovery',
   STAFF_MFA_RESET: 'staff.mfa_reset',
+  // Phase 48.7: proving a website sign-up's email before its workspace exists.
+  SIGNUP: 'signup',
 });
 
 const PURPOSE_COPY = {
@@ -47,6 +49,7 @@ const PURPOSE_COPY = {
   [OTP_PURPOSE.MFA_DISABLE]: 'turn off two-step sign-in',
   [OTP_PURPOSE.MFA_RECOVERY]: 'make new recovery codes',
   [OTP_PURPOSE.STAFF_MFA_RESET]: "turn off a colleague's two-step sign-in",
+  [OTP_PURPOSE.SIGNUP]: 'create your workspace',
 };
 
 const HOURLY_CAP = 6;

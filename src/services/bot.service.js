@@ -5,6 +5,8 @@ import { createLogger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
 import { recordAudit } from './audit.service.js';
+import { releaseOwner, trackObject } from './storage-inventory.service.js';
+import { withLimitSlot } from './quota.service.js';
 
 const log = createLogger('bots');
 
@@ -84,10 +86,12 @@ export async function getBot(tenantId, botId) {
 export async function createBot({ tenantId, userId, ...settings }) {
   const values = await normaliseSettings(tenantId, settings);
 
-  const bot = await runAsSystem('create a bot', () =>
-    prisma.bot.create({
-      data: { tenantId, createdById: userId ?? null, draftFlow: emptyFlow(), ...values },
-    }),
+  const bot = await withLimitSlot(tenantId, 'bots', () =>
+    runAsSystem('create a bot', () =>
+      prisma.bot.create({
+        data: { tenantId, createdById: userId ?? null, draftFlow: emptyFlow(), ...values },
+      }),
+    ),
   );
 
   await recordAudit({
@@ -148,10 +152,10 @@ export async function publishBot(tenantId, botId) {
       (!ownedMediaKey(tenantId, node.data.mediaKey) ||
         MEDIA_TYPES[node.data.mimeType]?.kind !== node.data.mediaType)
     )
-      problems.push({
+      {problems.push({
         nodeId: node.id,
         message: 'Upload a supported media file belonging to this workspace.',
-      });
+      });}
   }
   if (bot.triggerType === 'KEYWORD' && bot.triggers.length === 0) {
     problems.unshift({ nodeId: null, message: 'Add at least one trigger phrase in the bot settings.' });
@@ -174,10 +178,10 @@ export async function publishBot(tenantId, botId) {
             where: { tenantId, deletedAt: null, status: 'ACTIVE', id: { in: ids } },
           });
     if (count !== ids.length)
-      throw new ValidationError(
+      {throw new ValidationError(
         [{ field: node.id, message: 'Choose active assignees belonging to this workspace.' }],
         'This bot is not ready to publish.',
-      );
+      );}
   }
 
   await assertNoCollision(tenantId, bot);
@@ -193,6 +197,16 @@ export async function publishBot(tenantId, botId) {
       },
     }),
   );
+  // Phase 48.2: the live flow is stored data too (its size, as saved).
+  await trackObject({
+    tenantId,
+    category: 'BOT_FLOW',
+    contentClass: 'JSON',
+    bytes: Buffer.byteLength(JSON.stringify(bot.draftFlow ?? {}), 'utf8'),
+    ownerType: 'bot',
+    ownerId: bot.id,
+    name: bot.name,
+  });
 
   await recordAudit({
     action: 'bot.published',
@@ -222,7 +236,7 @@ export async function unpublishBot(tenantId, botId) {
 export async function duplicateBot({ tenantId, userId, botId }) {
   const bot = await findBot(tenantId, botId);
 
-  const copy = await runAsSystem('duplicate a bot', () =>
+  const copy = await withLimitSlot(tenantId, 'bots', () => runAsSystem('duplicate a bot', () =>
     prisma.bot.create({
       data: {
         tenantId,
@@ -232,7 +246,7 @@ export async function duplicateBot({ tenantId, userId, botId }) {
         draftFlow: bot.draftFlow,
       },
     }),
-  );
+  ));
   return present(copy, { withFlow: false, sessions7d: 0 });
 }
 
@@ -243,6 +257,7 @@ export async function deleteBot(tenantId, botId) {
     await stopSessions(tenantId, bot.id, 'The bot was deleted.');
     await prisma.bot.update({ where: { id: bot.id }, data: { deletedAt: new Date(), status: 'DRAFT' } });
   });
+  await releaseOwner('bot', bot.id);
 
   await recordAudit({
     action: 'bot.deleted',

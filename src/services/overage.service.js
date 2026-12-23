@@ -4,6 +4,8 @@ import { prisma } from '../lib/prisma.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
 import { applyCreditToInvoice } from './credit.service.js';
 import { createInvoice } from './invoice.service.js';
+import { limitsOfVersion } from './entitlement.service.js';
+import { limitFor } from '../config/limits.js';
 
 const log = createLogger('overage');
 
@@ -61,7 +63,19 @@ const METERS = [
  * @param {Date} params.periodStart
  * @param {Date} params.periodEnd
  */
-export async function calculateOverage({ tenantId, planVersion, periodStart, periodEnd }) {
+export async function calculateOverage({ tenantId, planVersion: given, periodStart, periodEnd }) {
+  // A saved version read without its limit rows: load them (48.18), rather
+  // than fall back to what its dropped columns defaulted to.
+  const planVersion =
+    given?.id && !given.limits
+      ? ((await runAsSystem('load plan limits for overage', () => prisma.planVersion.findUnique({ where: { id: given.id }, include: { limits: true } }))) ?? given)
+      : given;
+  // Phase 48.15: every limit the version bills past (`mode: OVERAGE`), from its
+  // limits — rows, or its old columns translated — not two hard-coded meters.
+  const limits = limitsOfVersion(planVersion);
+  const billed = Object.entries(limits).filter(([, limit]) => limit.mode === 'OVERAGE' && !limit.unlimited && limit.overagePriceMinor > 0);
+  if (billed.length === 0) return { tenantId, periodStart, periodEnd, usage: {}, lines: [], totalMinor: 0 };
+
   const rollups = await runAsSystem('sum usage for an overage calculation', () =>
     prisma.usageRollup.groupBy({
       by: ['metric'],
@@ -69,41 +83,80 @@ export async function calculateOverage({ tenantId, planVersion, periodStart, per
       _sum: { quantity: true },
     }),
   );
-
   const usage = Object.fromEntries(rollups.map((row) => [row.metric, row._sum.quantity ?? 0]));
 
   const lines = [];
   let totalMinor = 0;
 
-  for (const meter of METERS) {
-    const used = usage[meter.metric] ?? 0;
-    const included = planVersion[meter.quotaKey] ?? 0;
-    const pricePerBlockMinor = planVersion[meter.priceKey] ?? 0;
+  for (const [key, limit] of billed) {
+    const definition = limitFor(key);
+    let used;
+    let unitWords;
+    if (key === 'storage_bytes') {
+      // Storage is billed in average bytes held over the period (a GB-month when the unit is a GB).
+      used = await averageStorage(tenantId, periodStart, periodEnd);
+      unitWords = `${formatBlock(limit.overageUnit, 'bytes')} a month`;
+    } else if (PERIOD_METRIC[key]) {
+      used = usage[PERIOD_METRIC[key]] ?? 0;
+      unitWords = limit.overageUnit > 1 ? `${limit.overageUnit.toLocaleString('en-IN')} ${definition.unit}` : definition.unit.replace(/s$/, '');
+    } else {
+      // Counts of things (agents, bots…) are refused at creation, not billed.
+      continue;
+    }
 
-    const result = overageFor({
-      used,
-      included,
-      blockSize: meter.blockSize,
-      pricePerBlockMinor,
-    });
-
+    const result = overageFor({ used, included: limit.value, blockSize: limit.overageUnit, pricePerBlockMinor: limit.overagePriceMinor });
     if (result.amountMinor <= 0) continue;
 
     lines.push({
-      metric: meter.metric,
-      description: `${meter.label} overage — ${result.excess.toLocaleString('en-IN')} over the ${included.toLocaleString('en-IN')} included (${meter.unit})`,
+      metric: PERIOD_METRIC[key] ?? 'STORAGE_MB',
+      limitKey: key,
+      description: `${definition.label} over the plan — ${formatUsed(result.excess, definition.unit)} over the ${formatUsed(limit.value, definition.unit)} included (per ${unitWords})`,
       quantity: result.blocks,
-      unitAmountMinor: pricePerBlockMinor,
+      unitAmountMinor: limit.overagePriceMinor,
       amountMinor: result.amountMinor,
       used,
-      included,
+      included: limit.value,
       excess: result.excess,
     });
-
     totalMinor += result.amountMinor;
   }
 
   return { tenantId, periodStart, periodEnd, usage, lines, totalMinor };
+}
+
+/** Which daily rollup metric backs each monthly limit. */
+const PERIOD_METRIC = {
+  messages_per_period: 'MESSAGES',
+  call_minutes_per_period: 'CALL_MINUTES',
+  api_calls_per_period: 'API_CALLS',
+  reports_per_period: 'REPORTS_GENERATED',
+  embedding_tokens_per_period: 'EMBEDDINGS',
+  pages_crawled_per_period: 'PAGES_CRAWLED',
+};
+
+/** Average stored bytes per day over a period, from the daily snapshots. */
+async function averageStorage(tenantId, from, to) {
+  const rows = await runAsSystem('average storage', () =>
+    prisma.storageSnapshot.groupBy({
+      by: ['snapshotDate'],
+      where: { tenantId, snapshotDate: { gte: from, lt: to } },
+      _sum: { bytes: true },
+    }),
+  );
+  if (rows.length === 0) return 0;
+  const days = Math.max(1, Math.round((to - from) / 86_400_000));
+  const total = rows.reduce((sum, row) => sum + Number(row._sum.bytes ?? 0n), 0);
+  // Days without a snapshot count as empty: storage is billed on what was measured.
+  return Math.round(total / days);
+}
+
+const MB = 1_048_576;
+function formatUsed(value, unit) {
+  if (unit === 'bytes') return value >= 1024 * MB ? `${(value / (1024 * MB)).toFixed(1)} GB` : `${Math.round(value / MB)} MB`;
+  return Math.round(value).toLocaleString('en-IN');
+}
+function formatBlock(value, unit) {
+  return unit === 'bytes' ? formatUsed(value, unit) : String(value);
 }
 
 /**
@@ -124,7 +177,7 @@ export async function runOverageBilling({ now = new Date(), dryRun = false } = {
         currentPeriodStart: { lte: now },
       },
       include: {
-        planVersion: true,
+        planVersion: { include: { limits: true } },
         plan: { select: { key: true, name: true } },
         tenant: { select: { id: true, slug: true, status: true } },
       },
@@ -184,7 +237,7 @@ export async function runOverageBilling({ now = new Date(), dryRun = false } = {
         description: line.description,
         quantity: line.quantity,
         unitAmountMinor: line.unitAmountMinor,
-        metadata: { metric: line.metric, used: line.used, included: line.included },
+        metadata: { metric: line.metric, limitKey: line.limitKey, used: line.used, included: line.included },
       })),
     });
 

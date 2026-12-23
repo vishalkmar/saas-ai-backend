@@ -23,6 +23,7 @@ import {
 import { executeApiCall, mapResponse } from '../lib/bot-http.js';
 import { env } from '../config/env.js';
 import { createLogger } from '../lib/logger.js';
+import { withMetering } from '../lib/metering.js';
 import { prisma } from '../lib/prisma.js';
 import { runWithContext } from '../lib/request-context.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
@@ -32,6 +33,7 @@ import { sendMessage, uploadBotMedia } from './whatsapp.service.js';
 import { ownedMediaKey, MEDIA_TYPES } from './bot-assets.service.js';
 import { storage } from '../lib/storage.js';
 import { ValidationError } from '../lib/errors.js';
+import { recordUsage } from './usage.service.js';
 
 const log = createLogger('bot-runtime');
 
@@ -338,6 +340,22 @@ async function startSession({ tenantId, bot, channel, integrationId, contact, co
     }),
   );
 
+  // The editor's test chat is the customer trying their own flow, not usage.
+  if (channel !== TEST_CHANNEL) {
+    await recordUsage({
+      tenantId,
+      metric: 'BOT_SESSIONS',
+      quantity: 1,
+      feature: 'BOT',
+      channel: String(channel ?? '').toLowerCase() || undefined,
+      actorType: 'END_USER',
+      resourceType: 'bot',
+      resourceId: bot.id,
+      conversationId,
+      idempotencyKey: `bot-session:${session.id}`,
+    });
+  }
+
   const flow = bot.publishedFlow;
   const start = flow.nodes.find((node) => node.type === 'start');
   await walk({ ...session, bot }, { from: start.id, handle: 'next' });
@@ -484,7 +502,21 @@ async function claim(session, expected, release) {
  * @param {object} session
  * @param {{ from: string, handle: string, set?: object }} position
  */
-async function walk(session, { from, handle, set = {} }) {
+async function walk(session, position) {
+  // Everything a flow does — AI answers, API calls — is the bot's usage (Phase 48.1).
+  return withMetering(
+    {
+      tenantId: session.tenantId,
+      feature: 'BOT',
+      channel: session.channel === TEST_CHANNEL ? 'bot_test' : String(session.channel ?? '').toLowerCase() || undefined,
+      resourceType: 'bot',
+      resourceId: session.botId ?? session.bot?.id,
+    },
+    () => walkSteps(session, position),
+  );
+}
+
+async function walkSteps(session, { from, handle, set = {} }) {
   const flow = session.bot.publishedFlow;
   const nodes = new Map(flow.nodes.map((node) => [node.id, node]));
   const variables = { ...(session.variables ?? {}), ...set };

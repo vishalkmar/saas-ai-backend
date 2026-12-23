@@ -65,6 +65,7 @@ export const listTenantsQuerySchema = z.object({
   status: z.enum(['PENDING', 'ACTIVE', 'SUSPENDED', 'CHURNED']).optional(),
   planId: z.string().uuid().optional(),
   accountManagerId: z.string().uuid().optional(),
+  source: z.enum(['self_serve', 'contract']).optional(),
   q: z.string().trim().max(120).optional(),
   sort: z.enum(['createdAt', 'activatedAt', 'name']).default('createdAt'),
   order: z.enum(['asc', 'desc']).default('desc'),

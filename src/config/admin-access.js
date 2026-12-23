@@ -59,6 +59,8 @@ export const ADMIN_RESOURCES = [
       { key: 'impersonate', label: 'View a workspace as the customer', level: 'manage' },
       { key: 'activate', label: 'Activate workspaces', level: 'manage' },
       { key: 'change_plan', label: 'Change a customer’s plan', level: 'manage' },
+      // Phase 48.16: overrides and quota requests.
+      { key: 'manage_limits', label: 'Raise or lower a workspace’s limits, and decide quota requests', level: 'manage' },
       { key: 'suspend', label: 'Suspend and reactivate workspaces', level: 'manage' },
       { key: 'offboard', label: 'Offboard (close) workspaces', level: 'manage' },
       { key: 'export_data', label: 'Export a customer’s data', level: 'manage' },

@@ -5,7 +5,7 @@ import { adminAccessOf, tenantAccessOf } from '../middleware/authorize.middlewar
 import { asyncHandler } from '../lib/async-handler.js';
 import { UnauthorizedError } from '../lib/errors.js';
 import { identify, requireAuth } from '../middleware/authenticate.middleware.js';
-import { authIpLimiter, authLimiter, passwordResetLimiter, refreshIpLimiter, refreshLimiter } from '../middleware/rate-limit.middleware.js';
+import { authIpLimiter, authLimiter, passwordResetLimiter, refreshIpLimiter, refreshLimiter, signupLimiter } from '../middleware/rate-limit.middleware.js';
 import { requireTrustedOrigin } from '../middleware/transport-security.middleware.js';
 import { noBody, validate } from '../middleware/validate.middleware.js';
 import {
@@ -49,6 +49,8 @@ import {
 } from '../services/two-factor.service.js';
 import { REALM, parseDuration, sessionOfRefreshToken } from '../services/token.service.js';
 import { botGuard } from '../middleware/bot-guard.middleware.js';
+import { signupResendSchema, signupSchema, signupVerifySchema } from '../schemas/auth.schemas.js';
+import { resendSignupCode, startSignup, verifySignup } from '../services/signup.service.js';
 
 const router = Router();
 
@@ -158,6 +160,40 @@ router.post(
   }),
 );
 
+/**
+ * Phase 48.7: website sign-up on the Free plan. The answer never says whether
+ * the email already has a workspace; the inbox does.
+ */
+router.post(
+  '/signup',
+  botGuard('signup'),
+  signupLimiter,
+  validate({ body: signupSchema }),
+  asyncHandler(async (req, res) => {
+    res.status(202).json({ data: await startSignup(req.body, clientMeta(req)) });
+  }),
+);
+
+router.post(
+  '/signup/resend',
+  botGuard('signup'),
+  authIpLimiter,
+  validate({ body: signupResendSchema }),
+  asyncHandler(async (req, res) => {
+    res.json({ data: await resendSignupCode(req.body.signupId) });
+  }),
+);
+
+router.post(
+  '/signup/verify',
+  authIpLimiter,
+  authLimiter,
+  validate({ body: signupVerifySchema }),
+  asyncHandler(async (req, res) => {
+    return sendTenantSession(res, await verifySignup(req.body, clientMeta(req)), 201);
+  }),
+);
+
 /** The second step of a workspace sign-in (security phase). */
 router.post(
   '/login/2fa',
@@ -181,9 +217,9 @@ router.post(
   }),
 );
 
-function sendTenantSession(res, result) {
+function sendTenantSession(res, result, status = 200) {
   setRefreshCookie(res, result.refreshToken);
-  res.json({
+  res.status(status).json({
     accessToken: result.accessToken,
     expiresIn: Math.floor(parseDuration(env.ACCESS_TOKEN_TTL) / 1000),
     user: result.user,

@@ -55,6 +55,10 @@ function idFor(path, param) {
     uploads: A.dataSourceId,
     'data-sources': A.dataSourceId,
     'knowledge-databases': A.knowledgeDatabaseId,
+    checkout: A.checkoutId,
+    alarms: A.alarmId,
+    'add-ons': A.tenantAddOnId,
+    requests: A.quotaRequestId,
     documents: A.dataSourceId,
     agents: A.agentId,
     'ai-agents': A.agentId,
@@ -90,6 +94,7 @@ const BODIES = {
   'POST /v1/knowledge-databases/agents/:agentId': { engine: 'postgres', host: 'db.example.com', database: 'shop', username: 'reader', password: 'x' },
   'POST /v1/knowledge-databases/agents/:agentId/test': { engine: 'postgres', host: 'db.example.com', database: 'shop' },
   'PATCH /v1/knowledge-databases/:id': { name: 'Taken over' },
+  'PATCH /v1/tenant/usage/alarms/:id': { threshold: 1 },
   'POST /v1/calling/campaigns/:id/contacts': { contacts: [{ phone: '+919876500003' }] },
   'PATCH /v1/calling/campaigns/:id': { name: 'Taken over' },
   'POST /v1/calling/campaigns/:id/status': { status: 'PAUSED' },
@@ -181,6 +186,10 @@ async function snapshot() {
     role: await prisma.role.findUnique({ where: { id: A.roleId } }),
     sync: await prisma.dataSync.findUnique({ where: { id: A.syncId } }),
     knowledgeDatabase: await prisma.knowledgeDatabase.findUnique({ where: { id: A.knowledgeDatabaseId } }),
+    checkout: await prisma.checkoutSession.findUnique({ where: { id: A.checkoutId } }),
+    alarm: await prisma.alarm.findUnique({ where: { id: A.alarmId } }),
+    tenantAddOn: await prisma.tenantAddOn.findUnique({ where: { id: A.tenantAddOnId } }),
+    quotaRequest: await prisma.quotaRequest.findUnique({ where: { id: A.quotaRequestId } }),
     calling: await prisma.callingAgent.findUnique({ where: { tenantId: A.tenantId }, include: { campaigns: true, calls: { orderBy: { id: 'asc' } } } }),
     doNotCall: await prisma.doNotCall.findMany({ where: { tenantId: A.tenantId } }),
   }));
@@ -466,6 +475,40 @@ beforeAll(async () => {
         },
       })
     ).id;
+
+    // 2026-12-24 (Phase 48.16): a request tenant A made.
+    A.quotaRequestId = (
+      await prisma.quotaRequest.create({ data: { tenantId: A.tenantId, key: 'bots', currentValue: 1n, requestedValue: 5n, reason: 'More bots for A' } })
+    ).id;
+
+    // 2026-12-24 (Phase 48.15): an add-on tenant A owns.
+    const addOn = await prisma.addOn.create({ data: { key: `iso-addon-${suffix}`, name: 'Iso add-on', limitKey: 'storage_bytes', amount: 1n, priceMinor: 100 } });
+    cleanup.addOns = [addOn.id];
+    A.tenantAddOnId = (await prisma.tenantAddOn.create({ data: { tenantId: A.tenantId, addOnId: addOn.id } })).id;
+
+    // 2026-12-24 (Phase 48.14): an alarm tenant A set.
+    A.alarmId = (
+      await prisma.alarm.create({
+        data: { tenantId: A.tenantId, name: 'A budget', source: 'budget', window: 'PERIOD', threshold: 100_000 },
+      })
+    ).id;
+
+    // 2026-12-24 (Phase 48.8): a checkout tenant A opened.
+    A.checkoutId = (
+      await prisma.checkoutSession.create({
+        data: {
+          tenantId: A.tenantId,
+          kind: 'upgrade',
+          planId: plan.id,
+          planVersionId: version.id,
+          billingCycle: 'MONTHLY',
+          priceMinor: 100_000,
+          amountMinor: 1000,
+          invoiceId: A.invoiceId,
+          expiresAt: new Date(Date.now() + 30 * 60_000),
+        },
+      })
+    ).id;
   });
 
   const issue = (tenantId, name) =>
@@ -498,6 +541,7 @@ afterAll(async () => {
   await runAsSystem('isolation teardown', async () => {
     await prisma.tenant.deleteMany({ where: { id: { in: cleanup.tenants } } });
     await prisma.planVersion.deleteMany({ where: { planId: { in: cleanup.plans } } });
+    await prisma.addOn.deleteMany({ where: { id: { in: cleanup.addOns ?? [] } } });
     await prisma.plan.deleteMany({ where: { id: { in: cleanup.plans } } });
   });
 }, 120_000);

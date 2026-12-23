@@ -76,6 +76,17 @@ export const EVENTS = {
   },
 
   // --------------------------------------------------------------- accounts
+  'tenant.signed_up': {
+    scope: 'ADMIN',
+    level: 'INFO',
+    channels: ['IN_APP'],
+    digestible: true,
+    description: 'A workspace was created from the website sign-up, on the Free plan (Phase 48.7).',
+    title: (p) => `New sign-up: ${p.tenantName}`,
+    body: (p) => `${p.ownerEmail} started on ${p.planName}.`,
+    link: (p) => `/admin/customers/${p.tenantId}`,
+  },
+
   'tenant.activated': {
     scope: 'BOTH',
     level: 'SUCCESS',
@@ -174,6 +185,42 @@ export const EVENTS = {
   },
 
   // ------------------------------------------------------------------ usage
+  'usage.quota_requested': {
+    scope: 'ADMIN',
+    level: 'INFO',
+    channels: ['IN_APP'],
+    digestible: true,
+    description: 'A workspace asked for a higher limit (Phase 48.16).',
+    title: (p) => `Limit request: ${p.tenantName}`,
+    body: (p) => `${p.limitLabel}: asked for ${Number(p.requested).toLocaleString('en-IN')}.`,
+    link: () => '/admin/quota-requests',
+  },
+
+  'usage.quota_request_decided': {
+    scope: 'TENANT',
+    level: 'INFO',
+    channels: ['IN_APP'],
+    digestible: false,
+    description: 'Staff decided a workspace’s request for a higher limit (Phase 48.16).',
+    title: (p) => (p.approved ? `${p.limitLabel} raised` : `${p.limitLabel} request declined`),
+    body: (p) =>
+      p.approved
+        ? `Your limit is now ${p.granted === null ? 'unlimited' : Number(p.granted).toLocaleString('en-IN')}.${p.note ? ` ${p.note}` : ''}`
+        : p.note ?? 'The request was declined.',
+    link: () => '/app/usage/requests',
+  },
+
+  'usage.alarm': {
+    scope: 'TENANT',
+    level: 'WARNING',
+    channels: ['IN_APP', 'EMAIL'],
+    digestible: false,
+    description: 'One of the workspace’s alarms went off (Phase 48.14). Once per change into ALARM.',
+    title: (p) => `Alarm: ${p.alarmName}`,
+    body: (p) => `Now ${p.valueText}, ${p.comparator} your threshold of ${p.thresholdText}.`,
+    link: () => '/app/usage/monitoring',
+  },
+
   'usage.quota_warning': {
     scope: 'TENANT',
     level: 'WARNING',
@@ -208,6 +255,18 @@ export const EVENTS = {
     description: 'A tenant’s projected margin this month fell below the alert level.',
     title: (p) => `Low margin: ${p.tenantName}`,
     body: (p) => `Projected ${p.marginPct}% this month, below the ${p.thresholdPct}% threshold`,
+    link: () => '/admin/usage',
+  },
+
+  'usage.storage_drift': {
+    scope: 'ADMIN',
+    level: 'WARNING',
+    channels: ['IN_APP'],
+    digestible: false,
+    description: 'A workspace’s stored total moved by more than 1% when re-measured overnight (Phase 48.3).',
+    title: () => 'Storage figures were corrected',
+    body: (p) =>
+      `A workspace's storage was ${Math.round(p.before / 1_048_576)} MB and measured ${Math.round(p.after / 1_048_576)} MB overnight. Something stores files without recording them.`,
     link: () => '/admin/usage',
   },
 

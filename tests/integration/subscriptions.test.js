@@ -23,6 +23,7 @@ import {
   runTrialExpiry,
   runWinBackCampaign,
 } from '../../src/services/subscription.service.js';
+import { versionData } from '../helpers/plan-version.js';
 
 /**
  * Phase 8, module 8.09 — every subscription state transition.
@@ -72,6 +73,7 @@ async function makeSubscriber({
 
     const version = await prisma.planVersion.findFirst({
       where: { planId: plan.id, isCurrent: true },
+      include: { limits: true },
     });
 
     const subscription = await prisma.subscription.create({
@@ -122,7 +124,7 @@ beforeAll(async () => {
     });
     cleanup.plans.push(smallPlan.id);
     await prisma.planVersion.create({
-      data: {
+      data: versionData({
         planId: smallPlan.id,
         version: 1,
         isCurrent: true,
@@ -132,7 +134,7 @@ beforeAll(async () => {
         overagePer1kMessagesMinor: 50_000,
         monthlyCallMinutes: 100,
         overagePerCallMinuteMinor: 200,
-      },
+      }), include: { limits: true },
     });
 
     bigPlan = await prisma.plan.create({
@@ -140,13 +142,13 @@ beforeAll(async () => {
     });
     cleanup.plans.push(bigPlan.id);
     await prisma.planVersion.create({
-      data: {
+      data: versionData({
         planId: bigPlan.id,
         version: 1,
         isCurrent: true,
         monthlyPriceMinor: 900_000,
         monthlyMessageQuota: 50_000,
-      },
+      }), include: { limits: true },
     });
   });
 });

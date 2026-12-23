@@ -1,6 +1,6 @@
 import { env } from '../config/env.js';
 import { hashPassword, hashSecret, randomToken } from '../lib/crypto.js';
-import { ConflictError, ForbiddenError, InvalidStateError, NotFoundError } from '../lib/errors.js';
+import { ConflictError, InvalidStateError, NotFoundError } from '../lib/errors.js';
 import { createLogger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
 import { getContext } from '../lib/request-context.js';
@@ -29,6 +29,8 @@ import { generateTemporaryPassword } from './staff.service.js';
 import { sendTemplatedEmail } from './email.service.js';
 import { assertFeature, resolvePlanForTenant } from './plan.service.js';
 import { revokeAllSessions } from './token.service.js';
+import { getLimit } from './entitlement.service.js';
+import { assertRoom, withLimitSlot } from './quota.service.js';
 import { maskEmail } from '../lib/pii.js';
 
 const log = createLogger('workspace');
@@ -101,6 +103,12 @@ export async function getWorkspace(tenantId) {
     usage,
     activatedAt: tenant.activatedAt,
   };
+}
+
+/** The team seats a workspace has, or null when unlimited (Phase 48.4). */
+async function seatLimit(tenantId) {
+  const seats = await getLimit(tenantId, 'team_members');
+  return seats.unlimited ? null : seats.value;
 }
 
 /** Live counts against the quotas that are countable today. */
@@ -252,7 +260,7 @@ function presentMember(row) {
 }
 
 export async function listTeam(tenantId) {
-  const [members, plan] = await Promise.all([
+  const [members, limit] = await Promise.all([
     runAsSystem('list the team', () =>
       prisma.tenantUser.findMany({
         where: { tenantId, deletedAt: null },
@@ -260,12 +268,12 @@ export async function listTeam(tenantId) {
         orderBy: [{ role: 'asc' }, { createdAt: 'asc' }],
       }),
     ),
-    resolvePlanForTenant(tenantId),
+    seatLimit(tenantId),
   ]);
 
   return {
     data: members.map(presentMember),
-    seats: { used: members.length, limit: plan?.quotas?.maxTeamMembers ?? null },
+    seats: { used: members.length, limit },
   };
 }
 
@@ -310,24 +318,11 @@ async function addMember(tenantId, payload, actor) {
   }
 
   /*
-   * The seat check lives here, at the write, and counts live rows.
-   *
-   * Checking it only on the screen means two people inviting at once both see a
-   * free seat and both succeed. This is not a transaction either — but it
-   * narrows the window to microseconds, and one seat over is a billing
-   * conversation rather than a security one.
+   * The seat check lives at the write (Phase 48.5: atomically). Two people
+   * inviting at once each take a hold on the last seat; only one gets it.
+   * Checked early too, so a full team is told before a password is made.
    */
-  const limit = plan?.quotas?.maxTeamMembers;
-  if (limit != null && limit > 0) {
-    const used = await runAsSystem('count seats', () =>
-      prisma.tenantUser.count({ where: { tenantId, deletedAt: null } }),
-    );
-    if (used >= limit) {
-      throw new ForbiddenError(
-        `Your plan includes ${limit} team ${limit === 1 ? 'member' : 'members'}. Upgrade to add more.`,
-      );
-    }
-  }
+  await assertRoom(tenantId, 'team_members');
 
   const token = randomToken(32);
   // Phase 40.8: ready at once, with a temporary password shown only now.
@@ -335,7 +330,7 @@ async function addMember(tenantId, payload, actor) {
   const temporaryPassword = withPassword ? (payload.temporaryPassword ?? generateTemporaryPassword()) : null;
   const passwordHash = withPassword ? await hashPassword(temporaryPassword) : null;
 
-  const member = await runAsSystem('invite a team member', () =>
+  const member = await withLimitSlot(tenantId, 'team_members', () => runAsSystem('invite a team member', () =>
     prisma.$transaction(async (tx) => {
       const created = await tx.tenantUser.create({
         data: {
@@ -368,7 +363,7 @@ async function addMember(tenantId, payload, actor) {
 
       return created;
     }),
-  );
+  ));
 
   await recordAudit({
     action: withPassword ? 'tenant.member_created' : 'tenant.member_invited',

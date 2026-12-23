@@ -3,6 +3,7 @@ import { createHmac, randomBytes } from 'node:crypto';
 
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setVersionLegacy, versionData } from '../helpers/plan-version.js';
 
 /**
  * The calling agent (2026-12-21), end to end: set up, trained apart from the
@@ -37,6 +38,7 @@ const { CALL_LANGUAGES } = await import('../../src/config/calling.js');
 const { hashPassword } = await import('../../src/lib/crypto.js');
 const { prisma } = await import('../../src/lib/prisma.js');
 const { runAsSystem } = await import('../../src/lib/tenant-scope.js');
+const { forgetEntitlements } = await import('../../src/services/entitlement.service.js');
 const { syncAdminCatalogue } = await import('../../src/services/admin-access.service.js');
 const { __setPublicAddressForTests, normalisePhone, withinHours } = await import('../../src/services/calling.service.js');
 const { dispatchCalls } = await import('../../src/services/calling-line.service.js');
@@ -131,7 +133,7 @@ beforeAll(async () => {
   await system(async () => {
     f.plan = await prisma.plan.create({ data: { key: `call-plan-${suffix}`, name: 'Calls', currency: 'INR' } });
     f.version = await prisma.planVersion.create({
-      data: { planId: f.plan.id, version: 1, isCurrent: true, monthlyPriceMinor: 100_000, monthlyCallMinutes: 100, features: {} },
+      data: versionData({ planId: f.plan.id, version: 1, isCurrent: true, monthlyPriceMinor: 100_000, monthlyCallMinutes: 100, features: {} }), include: { limits: true },
     });
     for (const key of ['tenant', 'other']) {
       f[key] = await prisma.tenant.create({
@@ -456,10 +458,13 @@ describe('limits', () => {
   });
 
   it('stops when the plan’s minutes are gone, unless the plan prices more', async () => {
-    await system(() => prisma.planVersion.update({ where: { id: f.version.id }, data: { monthlyCallMinutes: 1 } }));
+    await system(() => setVersionLegacy(prisma, f.version.id, { monthlyCallMinutes: 1 }));
+    // Written straight to the table, past the plan service that would forget cached limits (48.4).
+    forgetEntitlements();
     const gone = await as(f.ownerToken).post('/calling/calls').send({ phone: '9833333333', consent: true });
     expect(gone.body.error.message).toMatch(/call minutes available/);
-    await system(() => prisma.planVersion.update({ where: { id: f.version.id }, data: { overagePerCallMinuteMinor: 400 } }));
+    await system(() => setVersionLegacy(prisma, f.version.id, { overagePerCallMinuteMinor: 400 }));
+    forgetEntitlements();
     const priced = await as(f.adminToken).get('/admin/calling');
     const mine = priced.body.data.workspaces.find((row) => row.tenant.id === f.tenant.id);
     expect(mine.money.extraRevenueMinor).toBe((mine.money.minutesUsed - 1) * 400);

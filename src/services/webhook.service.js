@@ -7,6 +7,7 @@ import { createLogger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
 import { recordAudit } from './audit.service.js';
+import { recordUsage } from './usage.service.js';
 import { BlockedUrlError, assertAllowedUrl, publicDispatcher } from '../lib/url-guard.js';
 
 const log = createLogger('webhook');
@@ -434,7 +435,7 @@ async function attemptDelivery(delivery) {
 }
 
 async function recordSuccess(delivery, attempt, status, body) {
-  await runAsSystem('record a webhook delivery', () =>
+  const [, endpoint] = await runAsSystem('record a webhook delivery', () =>
     prisma.$transaction([
       prisma.webhookDelivery.update({
         where: { id: delivery.id },
@@ -455,6 +456,19 @@ async function recordSuccess(delivery, attempt, status, body) {
       }),
     ]),
   );
+
+  // Once per delivered event, whatever attempt got it through (Phase 48.1).
+  await recordUsage({
+    tenantId: endpoint.tenantId,
+    metric: 'WEBHOOK_DELIVERIES',
+    quantity: 1,
+    feature: 'INTEGRATION',
+    channel: 'webhook',
+    actorType: 'SYSTEM',
+    resourceType: 'webhook_endpoint',
+    resourceId: delivery.endpointId,
+    idempotencyKey: `webhook:${delivery.id}`,
+  });
 }
 
 async function recordFailure(delivery, attempt, status, body) {

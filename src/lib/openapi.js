@@ -843,11 +843,12 @@ export function buildOpenApiDocument({ serverUrl = '/v1' } = {}) {
           description: [
             SCOPE_NOTE('reports'),
             '',
-            'The calendar month in UTC, which is the window that is metered and invoiced. Note this is',
-            'not necessarily your subscription period.',
+            'Your usage month: monthly from the day your subscription started (the calendar month in',
+            'UTC without one). It is the window your monthly allowances are counted over;',
+            '`periodStart` and `periodEnd` give it exactly.',
           ].join('\n'),
           responses: {
-            200: jsonResponse('Usage', 'Usage for the current calendar month.'),
+            200: jsonResponse('Usage', 'Usage for the current usage month.'),
             ...errors(401, 403, 429),
           },
         },

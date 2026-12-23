@@ -179,13 +179,15 @@ export async function getTenantOverview(tenantId, { days = 30, now = new Date() 
   };
 }
 
-/** `calculateOverage` reads plan-version column names; hand it that shape. */
+/** `calculateOverage` reads a plan version: its limit rows, or the old fields translated. */
 function quotaShape(plan) {
   return {
     monthlyMessageQuota: plan.quotas?.monthlyMessageQuota ?? 0,
     monthlyCallMinutes: plan.quotas?.monthlyCallMinutes ?? 0,
     overagePer1kMessagesMinor: plan.pricing?.overagePer1kMessagesMinor ?? 0,
     overagePerCallMinuteMinor: plan.pricing?.overagePerCallMinuteMinor ?? 0,
+    // Phase 48.18: the real rows, so every billed limit is priced, not just two.
+    ...(plan.versionLimits?.length ? { limits: plan.versionLimits } : {}),
   };
 }
 

@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { prisma } from '../../src/lib/prisma.js';
 import { runAsSystem } from '../../src/lib/tenant-scope.js';
 import { call, listen, runLoad } from './harness.js';
+import { versionData } from '../helpers/plan-version.js';
 
 /**
  * Load: chat (32.02).
@@ -99,14 +100,14 @@ beforeAll(async () => {
   await runAsSystem('chat load fixtures', async () => {
     plan = await prisma.plan.create({ data: { key: `load-chat-${suffix}`, name: 'Load', currency: 'INR' } });
     const version = await prisma.planVersion.create({
-      data: {
+      data: versionData({
         planId: plan.id,
         version: 1,
         isCurrent: true,
         monthlyPriceMinor: 100_000,
         monthlyMessageQuota: 1_000_000,
         features: { hybrid_search: true, public_api: true },
-      },
+      }), include: { limits: true },
     });
     tenant = await prisma.tenant.create({
       data: {

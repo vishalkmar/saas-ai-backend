@@ -7,6 +7,7 @@ import { runAsSystem } from '../lib/tenant-scope.js';
 import { assertOriginAllowed, authenticateApiKey, issueApiKey, revokeApiKey } from './api-key.service.js';
 import { ask } from './conversation.service.js';
 import { recordUsage } from './usage.service.js';
+import { assertRoom } from './quota.service.js';
 
 const log = createLogger('widget');
 
@@ -118,6 +119,8 @@ export async function configureWidget({ tenantId, agentId, allowedDomains, appea
     const row = await prisma.integration.findFirst({
       where: { tenantId, type: 'WEBSITE_WIDGET', deletedAt: null },
     });
+    // Phase 48.5: the first widget is a new connection under the plan.
+    if (!row) await assertRoom(tenantId, 'integrations');
 
     return row
       ? prisma.integration.update({
@@ -293,6 +296,11 @@ export async function widgetAsk({ publicKey, question, sessionId, origin }) {
     metric: 'MESSAGES',
     quantity: 1,
     unit: 'messages',
+    channel: 'widget',
+    actorType: 'END_USER',
+    resourceType: 'conversation',
+    resourceId: result.conversationId,
+    idempotencyKey: result.messageId ? `message:${result.messageId}` : undefined,
     meta: { channel: 'widget', answered: result.answered, reason: result.reason },
   });
 

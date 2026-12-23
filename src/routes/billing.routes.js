@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { z } from 'zod';
 
 import { asyncHandler } from '../lib/async-handler.js';
 import { ForbiddenError } from '../lib/errors.js';
@@ -12,7 +13,10 @@ import {
   changeSubscriptionPlanSchema,
   resumeSubscriptionSchema,
 } from '../schemas/subscription.schemas.js';
+import { getCheckout, startAddOnCheckout, startCheckout } from '../services/checkout.service.js';
+import { cancelWorkspaceAddOn, workspaceAddOns } from '../services/add-on.service.js';
 import { getCreditBalance, listCreditEntries } from '../services/credit.service.js';
+import { createLimiter } from '../middleware/rate-limit.middleware.js';
 import { getInvoice, issuePaymentLink, renderInvoiceDocument } from '../services/invoice.service.js';
 import { calculateOverage } from '../services/overage.service.js';
 import {
@@ -113,6 +117,75 @@ router.post(
     // Returns a Cashfree-hosted checkout URL. The customer's card details go
     // to Cashfree and never touch this platform (module 7.08).
     res.json({ data: await issuePaymentLink(req.params.id) });
+  }),
+);
+
+// -----------------------------------------------------------------------------
+// Checkout (Phase 48.8): buy a plan through Cashfree
+// -----------------------------------------------------------------------------
+
+const checkoutLimiter = createLimiter({
+  windowMs: 10 * 60_000,
+  limit: 10,
+  prefix: 'rl:checkout:',
+  keyGenerator: (req) => `checkout:${req.auth?.tenantId ?? req.ip}`,
+});
+const checkoutSchema = z
+  .object({ planId: z.string().uuid(), billingCycle: z.enum(['MONTHLY', 'YEARLY']).default('MONTHLY') })
+  .strict();
+const checkoutIdParam = z.object({ id: z.string().uuid() });
+
+/**
+ * The amount is computed here from the plan; the body carries only a plan and
+ * a cycle. Returns the hosted checkout to open, or `status: 'DONE'` when no
+ * payment is needed (a downgrade is scheduled; credit covered it).
+ */
+router.post(
+  '/checkout',
+  requireTenantPermission('billing:manage'),
+  checkoutLimiter,
+  validate({ body: checkoutSchema }),
+  asyncHandler(async (req, res) => {
+    res.status(201).json({ data: await startCheckout(req.auth.tenantId, req.body, { userId: req.auth.userId }) });
+  }),
+);
+
+/** Phase 48.15: add-ons — what can be bought, what this workspace has. */
+router.get(
+  '/add-ons',
+  requireTenantPermission('billing:read'),
+  asyncHandler(async (req, res) => {
+    res.json({ data: await workspaceAddOns(req.auth.tenantId) });
+  }),
+);
+
+router.post(
+  '/add-ons/checkout',
+  requireTenantPermission('billing:manage'),
+  checkoutLimiter,
+  validate({ body: z.object({ addOnId: z.string().uuid(), quantity: z.coerce.number().int().min(1).max(20).default(1) }).strict() }),
+  asyncHandler(async (req, res) => {
+    res.status(201).json({ data: await startAddOnCheckout(req.auth.tenantId, req.body, { userId: req.auth.userId }) });
+  }),
+);
+
+router.post(
+  '/add-ons/:id/cancel',
+  requireTenantPermission('billing:manage'),
+  validate({ params: checkoutIdParam, body: noBody }),
+  asyncHandler(async (req, res) => {
+    res.json({ data: await cancelWorkspaceAddOn(req.auth.tenantId, req.params.id) });
+  }),
+);
+
+/** The page Cashfree returns to polls this until the payment is confirmed. */
+router.get(
+  '/checkout/:id',
+  requireTenantPermission('billing:read'),
+  validate({ params: checkoutIdParam }),
+  asyncHandler(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json({ data: await getCheckout(req.auth.tenantId, req.params.id) });
   }),
 );
 
@@ -285,6 +358,9 @@ function present(invoice) {
       quantity: line.quantity,
       unitAmountMinor: line.unitAmountMinor,
       amountMinor: line.amountMinor,
+      // Usage lines name their metric, so the page can link to the explorer (48.18).
+      metric: line.metadata?.metric ?? null,
+      limitKey: line.metadata?.limitKey ?? null,
     })),
   };
 }

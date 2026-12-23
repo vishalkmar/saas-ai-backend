@@ -2,7 +2,7 @@ import { CALL_LANGUAGES, CALL_LIMITS, LIVE_STATUSES, callLine, voiceFor } from '
 import { env } from '../config/env.js';
 import * as counters from '../lib/counter-store.js';
 import { createLogger } from '../lib/logger.js';
-import { withMeteringTenant } from '../lib/metering.js';
+import { withMetering } from '../lib/metering.js';
 import { prisma } from '../lib/prisma.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
 import { endMarkup, listenMarkup, placeCall, recordingSidFrom, transferMarkup } from '../lib/twilio-calls.js';
@@ -54,6 +54,20 @@ async function closeLostCalls() {
  * One dialler per agent at a time: the "how many lines are free" sum below is
  * only right if nobody else is spending those lines.
  */
+
+/** A phone call's model usage belongs to its agent, under Calling (Phase 48.1). */
+function callMetering(call, agent) {
+  return {
+    tenantId: call.tenantId,
+    agentId: agent?.agentId,
+    feature: 'CALLING',
+    channel: 'phone',
+    actorType: 'SYSTEM',
+    resourceType: 'phone_call',
+    resourceId: call.id,
+  };
+}
+
 export async function dispatchCalls({ tenantId } = {}) {
   return runAsSystem('dial due calls', async () => {
     if (!tenantId) await closeLostCalls();
@@ -268,7 +282,7 @@ export async function onTurn({ call, agent, account }, body) {
 
     let turn;
     try {
-      turn = await withMeteringTenant(call.tenantId, () => nextTurn({ agent, campaign: call.campaign, call, said }));
+      turn = await withMetering(callMetering(call, agent), () => nextTurn({ agent, campaign: call.campaign, call, said }));
     } catch (error) {
       log.warn({ err: error, callId: call.id }, 'The agent could not answer in time');
       return misheard();
@@ -335,6 +349,12 @@ export async function onStatus({ call, agent }, body) {
       metric: 'CALL_MINUTES',
       quantity: minutes,
       unit: 'minutes',
+      feature: 'CALLING',
+      channel: 'phone',
+      actorType: 'SYSTEM',
+      resourceType: 'phone_call',
+      resourceId: call.id,
+      idempotencyKey: `call:${call.id}:${call.attempt ?? 1}`,
       meta: { phoneCallId: call.id, direction: call.direction, status },
     });
 

@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { hashPassword } from '../../src/lib/crypto.js';
 import { prisma } from '../../src/lib/prisma.js';
 import { runAsSystem } from '../../src/lib/tenant-scope.js';
+import { versionData } from '../helpers/plan-version.js';
 
 /**
  * Phase 26 — the v1 public API (modules 26.01, 26.05, 26.06, 26.09).
@@ -185,14 +186,14 @@ beforeAll(async () => {
     cleanup.plans.push(plan.id);
 
     planVersion = await prisma.planVersion.create({
-      data: {
+      data: versionData({
         planId: plan.id,
         version: 1,
         isCurrent: true,
         monthlyPriceMinor: 100_000,
         monthlyMessageQuota: 1000,
         features: { hybrid_search: true, public_api: true },
-      },
+      }), include: { limits: true },
     });
 
     const makeTenant = async (label) => {

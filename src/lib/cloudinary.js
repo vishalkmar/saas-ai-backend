@@ -209,3 +209,39 @@ export async function destroyResource(publicId, resourceType = 'raw') {
   }
   return true;
 }
+
+/**
+ * Every stored file under a folder, page by page (Phase 48.3: finding files no
+ * record accounts for). Yields `{ publicId, bytes, resourceType }`.
+ *
+ * @param {string} prefix  e.g. `tenants/`
+ * @param {{ maxItems?: number }} [options]
+ */
+export async function* listResources(prefix, { maxItems = 100_000 } = {}) {
+  const { cloudName, apiKey, apiSecret } = requireConfig();
+  const auth = Buffer.from(`${apiKey}:${apiSecret}`).toString('base64');
+  let seen = 0;
+
+  for (const resourceType of ['raw', 'image', 'video']) {
+    let cursor = null;
+    do {
+      const query = new URLSearchParams({ type: 'upload', prefix, max_results: '500' });
+      if (cursor) query.set('next_cursor', cursor);
+      const response = await fetch(`${API_BASE}/${cloudName}/resources/${resourceType}?${query}`, {
+        headers: { authorization: `Basic ${auth}` },
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (!response.ok) {
+        log.error({ status: response.status, resourceType }, 'Cloudinary listing failed');
+        throw new AppError({ code: 'STORAGE_UNAVAILABLE', message: 'Could not list stored files.', status: 502 });
+      }
+      const body = await response.json();
+      for (const resource of body.resources ?? []) {
+        yield { publicId: resource.public_id, bytes: resource.bytes ?? 0, resourceType };
+        seen += 1;
+        if (seen >= maxItems) return;
+      }
+      cursor = body.next_cursor ?? null;
+    } while (cursor);
+  }
+}

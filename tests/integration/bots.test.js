@@ -146,6 +146,11 @@ async function until(check) {
   throw new Error('timed out waiting for the bot');
 }
 
+const botSessionsMetered = (botId) =>
+  runAsSystem('read bot usage', () =>
+    prisma.usageRecord.findMany({ where: { metric: 'BOT_SESSIONS', resourceId: botId } }),
+  );
+
 const sessionsOf = (botId) =>
   runAsSystem('read sessions', () =>
     prisma.botSession.findMany({ where: { botId }, orderBy: { startedAt: 'asc' } }),
@@ -444,6 +449,12 @@ describe('running bots on WhatsApp', () => {
     const [session] = await sessionsOf(bot.id);
     expect(session.variables).toMatchObject({ choice: 'I want to book' });
 
+    // Phase 48.1: one bot conversation metered, labelled as the bot's.
+    const metered = await botSessionsMetered(bot.id);
+    expect(metered.map((row) => [row.feature, row.channel, row.actorType, row.quantity])).toEqual([
+      ['BOT', 'whatsapp', 'END_USER', 1],
+    ]);
+
     const conversation = await runAsSystem('read', () =>
       prisma.conversation.findFirst({
         where: { tenantId: tenantA.id, externalId: CUSTOMER },
@@ -626,8 +637,9 @@ describe('the editor’s test chat', () => {
     expect(replied.body.data.status).toBe('COMPLETED');
     expect(replied.body.data.variables.choice).toBe('I want to book');
 
-    // Test runs are not counted as real sessions.
+    // Test runs are not counted as real sessions, nor metered as usage.
     expect((await as(tokenA).get('/v1/bots')).body.data[0].sessions7d).toBe(0);
+    expect(await botSessionsMetered(bot.id)).toEqual([]);
   });
 });
 

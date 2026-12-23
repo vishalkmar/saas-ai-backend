@@ -3,6 +3,7 @@ import { isTest } from '../config/env.js';
 import { ConflictError, InvalidStateError, NotFoundError, QuotaExceededError } from '../lib/errors.js';
 import { chainStartForPlan } from '../lib/llm.js';
 import { createLogger } from '../lib/logger.js';
+import { withMetering } from '../lib/metering.js';
 import { prisma } from '../lib/prisma.js';
 import { decideVisuals, FORMATS, renderReport } from '../lib/reports/report-document.js';
 import { buildTable, inferColumns } from '../lib/reports/table.js';
@@ -12,14 +13,17 @@ import { storage } from '../lib/storage.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
 import { queryDatabase } from './database-connector.service.js';
 import { emitEvent } from './notification.service.js';
-import { assertFeature, getQuota, resolvePlanForTenant } from './plan.service.js';
+import { assertFeature, resolvePlanForTenant } from './plan.service.js';
 import {
   planWorkspaceReport,
   ReportError,
   runWorkspacePlan,
   writeSummary,
 } from './report-planner.service.js';
+import { currentUsagePeriod } from './usage-period.service.js';
 import { recordUsage } from './usage.service.js';
+import { releaseOwner, trackObject } from './storage-inventory.service.js';
+import { getLimit } from './entitlement.service.js';
 
 const log = createLogger('reports');
 
@@ -42,7 +46,7 @@ const log = createLogger('reports');
  * ## What a plan limits (module 28.07)
  *
  * - **Formats** — each of PDF, Excel and PowerPoint is its own feature flag.
- * - **How many** — `monthlyReportQuota` per calendar month, counted from usage
+ * - **How many** — `monthlyReportQuota` per usage month (Phase 48.1), counted from usage
  *   records rather than from report rows, so deleting old reports does not
  *   hand the allowance back. Failed reports are not counted.
  * - **How often** — at most `MAX_IN_FLIGHT` generating at once per workspace.
@@ -199,11 +203,34 @@ export async function runReport(reportId) {
       const started = Date.now();
 
       try {
-        const generated = await generate(report);
+        const generated = await withMetering(
+          {
+            tenantId: report.tenantId,
+            agentId: report.agentId ?? undefined,
+            feature: 'REPORTS',
+            ...(report.requestedById ? { actorType: 'MEMBER', actorId: report.requestedById } : { actorType: 'SYSTEM' }),
+            resourceType: 'report',
+            resourceId: report.id,
+          },
+          () => generate(report),
+        );
 
         const key = `reports/${report.tenantId}/${report.id}.${FORMATS[report.format].extension}`;
         const stored = await storage().put(key, generated.buffer, {
           contentType: FORMATS[report.format].contentType,
+        });
+        // Phase 48.2: the generated file, in the storage inventory.
+        await trackObject({
+          tenantId: report.tenantId,
+          agentId: report.agentId ?? undefined,
+          category: 'REPORT',
+          contentClass: report.format === 'PDF' ? 'PDF' : report.format === 'XLSX' ? 'SPREADSHEET' : 'PRESENTATION',
+          bytes: generated.buffer.length,
+          ownerType: 'report',
+          ownerId: report.id,
+          name: generated.title,
+          storageKey: key,
+          ...(report.requestedById ? { createdByType: 'MEMBER', createdById: report.requestedById } : {}),
         });
 
         await prisma.report.update({
@@ -228,6 +255,12 @@ export async function runReport(reportId) {
           metric: 'REPORTS_GENERATED',
           quantity: 1,
           unit: 'report',
+          agentId: report.agentId ?? undefined,
+          feature: 'REPORTS',
+          ...(report.requestedById ? { actorType: 'MEMBER', actorId: report.requestedById } : { actorType: 'SYSTEM' }),
+          resourceType: 'report',
+          resourceId: report.id,
+          idempotencyKey: `report:${report.id}`,
           meta: { reportId: report.id, format: report.format, source: report.source },
         });
 
@@ -469,6 +502,7 @@ export async function expireReports({ limit = 200 } = {}) {
     await runAsSystem('mark a report expired', () =>
       prisma.report.update({ where: { id: report.id }, data: { fileKey: null } }),
     );
+    await releaseOwner('report', report.id);
   }
 
   return { expired: expired.length };
@@ -535,6 +569,7 @@ export async function deleteReport(tenantId, reportId) {
   }
 
   await prisma.report.delete({ where: { id: report.id } });
+  await releaseOwner('report', report.id);
 }
 
 /**
@@ -544,13 +579,13 @@ export async function deleteReport(tenantId, reportId) {
  * dangerous number to hand a client to divide by.
  */
 export async function reportQuota(tenantId) {
-  const monthStart = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1));
+  const period = await currentUsagePeriod(tenantId);
 
   const [limit, used, inFlight, plan] = await Promise.all([
-    getQuota(tenantId, 'monthlyReportQuota'),
-    runAsSystem('count reports this month', () =>
+    getLimit(tenantId, 'reports_per_period'),
+    runAsSystem('count reports this usage month', () =>
       prisma.usageRecord.aggregate({
-        where: { tenantId, metric: 'REPORTS_GENERATED', periodDate: monthStart },
+        where: { tenantId, metric: 'REPORTS_GENERATED', occurredAt: { gte: period.start, lt: period.end } },
         _sum: { quantity: true },
       }),
     ),
@@ -561,7 +596,7 @@ export async function reportQuota(tenantId) {
   const features = plan?.features ?? {};
 
   return {
-    limit: limit > 0 ? limit : null,
+    limit: limit.unlimited ? null : limit.value,
     used: used._sum.quantity ?? 0,
     inFlight,
     maxInFlight: MAX_IN_FLIGHT,

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { storage } from '../lib/storage.js';
 import { NotFoundError, ValidationError, UpstreamError } from '../lib/errors.js';
 import { env } from '../config/env.js';
+import { contentClassForMime, trackObject } from './storage-inventory.service.js';
 
 export const MEDIA_TYPES = {
   'image/jpeg': { kind: 'image', ext: 'jpg', mb: 5 },
@@ -46,8 +47,20 @@ export function validateMedia(buffer, mime) {
 
 export async function storeBotMedia(tenantId, buffer, mime, filename) {
   const type = validateMedia(buffer, mime);
-  const key = `bot-media/${tenantId}/${randomUUID()}.${type.ext}`;
+  const id = randomUUID();
+  const key = `bot-media/${tenantId}/${id}.${type.ext}`;
   await storage().put(key, buffer, { contentType: mime });
+  // Phase 48.2: bot pictures and media, in the storage inventory.
+  await trackObject({
+    tenantId,
+    category: 'BOT_MEDIA',
+    contentClass: contentClassForMime(mime),
+    bytes: buffer.length,
+    ownerType: 'bot_media',
+    ownerId: id,
+    name: filename,
+    storageKey: key,
+  });
   return {
     mediaKey: key,
     mimeType: mime,

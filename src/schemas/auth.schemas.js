@@ -144,3 +144,21 @@ export const stepUpCodeSchema = z
   .strict();
 export const challengeResendSchema = z.object({ challenge: z.string().min(20).max(2000) }).strict();
 export const staffTwoFactorResetSchema = z.object({ emailCode }).strict();
+
+/** Phase 48.7: the website sign-up form. */
+export const signupSchema = z
+  .object({
+    firstName: z.string().trim().min(1, 'Enter your first name').max(60),
+    lastName: z.string().trim().min(1, 'Enter your last name').max(60),
+    company: z.string().trim().min(2, 'Enter your company name').max(80),
+    email: z.string().trim().toLowerCase().email('Enter a valid email').max(200),
+    password: passwordSchema,
+    acceptTerms: z.literal(true, { errorMap: () => ({ message: 'Accept the terms to continue' }) }),
+  })
+  .strict();
+
+export const signupVerifySchema = z
+  .object({ signupId: z.string().uuid(), code: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code') })
+  .strict();
+
+export const signupResendSchema = z.object({ signupId: z.string().uuid() }).strict();

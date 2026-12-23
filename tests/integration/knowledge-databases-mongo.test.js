@@ -67,6 +67,8 @@ beforeAll(async () => {
     f.tenant = await prisma.tenant.create({
       data: { slug: `kdbm-${suffix}`, name: 'KDB Mongo', status: 'ACTIVE', contactEmail: `kdbm-${suffix}@test.dev`, activatedAt: new Date() },
     });
+    // No subscription means the Free limits (48.4), which include no databases.
+    await prisma.tenantLimitOverride.create({ data: { tenantId: f.tenant.id, key: 'knowledge_databases', unlimited: true, reason: 'test' } });
     f.agent = await prisma.agent.create({ data: { tenantId: f.tenant.id, name: 'Shop AI', slug: `shop-m-${suffix}` } });
     f.owner = await prisma.tenantUser.create({
       data: { tenantId: f.tenant.id, email: `kdbm-${suffix}@test.dev`, passwordHash, firstName: 'O', lastName: 'W', role: 'OWNER', status: 'ACTIVE' },

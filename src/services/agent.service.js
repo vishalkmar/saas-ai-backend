@@ -2,7 +2,8 @@ import { AppError, NotFoundError, ValidationError } from '../lib/errors.js';
 import { prisma } from '../lib/prisma.js';
 import { recordAudit } from './audit.service.js';
 import { API_SCOPES, issueApiKey } from './api-key.service.js';
-import { resolvePlanForTenant } from './plan.service.js';
+import { getLimit } from './entitlement.service.js';
+import { withLimitSlot } from './quota.service.js';
 
 /**
  * A workspace's AI agents (2026-12-07, at the owner's request).
@@ -34,9 +35,8 @@ export class AgentLimitError extends AppError {
 
 /** How many agents this workspace may have: its plan's number, capped at five. */
 export async function agentLimit(tenantId) {
-  const plan = await resolvePlanForTenant(tenantId);
-  const quota = plan?.quotas?.maxAgents;
-  return typeof quota === 'number' && quota > 0 ? Math.min(quota, MAX_AGENTS) : MAX_AGENTS;
+  const limit = await getLimit(tenantId, 'ai_agents');
+  return limit.unlimited ? MAX_AGENTS : Math.min(limit.value, MAX_AGENTS);
 }
 
 // The agent's own chat keys. Its sync key (scope `train`, 2026-12-11) is listed
@@ -173,7 +173,8 @@ export async function createAgent({ tenantId, userId, name, description }) {
 
   await assertNameFree(tenantId, name);
 
-  const agent = await prisma.agent.create({
+  // Phase 48.5: the plan's limit, held atomically while the agent is created.
+  const agent = await withLimitSlot(tenantId, 'ai_agents', async () => prisma.agent.create({
     data: {
       tenantId,
       name,
@@ -183,7 +184,7 @@ export async function createAgent({ tenantId, userId, name, description }) {
       // The first agent becomes the default — the one a key with no agent answers as.
       isDefault: count === 0,
     },
-  });
+  }));
 
   const issued = [];
   for (const type of ['TEST', 'LIVE']) {

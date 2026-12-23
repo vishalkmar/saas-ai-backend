@@ -1,6 +1,7 @@
 import { Router } from 'express';
 
 import { FEATURE_FLAGS, PLAN_QUOTAS } from '../../config/feature-flags.js';
+import { LIMITS } from '../../config/limits.js';
 import { asyncHandler } from '../../lib/async-handler.js';
 import { identify, requireAdmin } from '../../middleware/authenticate.middleware.js';
 import { requireAdminPermission as can } from '../../middleware/authorize.middleware.js';
@@ -46,7 +47,8 @@ router.get(
   '/registry',
   can('plans:read'),
   asyncHandler(async (req, res) => {
-    res.json({ features: FEATURE_FLAGS, quotas: PLAN_QUOTAS });
+    // Phase 48.6: the limit catalogue drives the plan builder's Limits step.
+    res.json({ features: FEATURE_FLAGS, quotas: PLAN_QUOTAS, limits: LIMITS.map(({ fromColumn, ...limit }) => limit) });
   }),
 );
 

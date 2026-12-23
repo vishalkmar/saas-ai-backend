@@ -1,7 +1,8 @@
-import { PLAN_QUOTAS, normaliseFeatures } from '../config/feature-flags.js';
+import { normaliseFeatures } from '../config/feature-flags.js';
 import { NotFoundError } from '../lib/errors.js';
 import { prisma } from '../lib/prisma.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
+import { versionColumns } from './plan.service.js';
 
 /**
  * Reading the customer base — the Admin Customer Directory and the 360° detail
@@ -42,6 +43,8 @@ export async function listTenants(query) {
       slug: tenant.slug,
       name: tenant.name,
       status: tenant.status,
+      // Phase 48.7: signed up on the website, or provisioned from a contract.
+      signupSource: tenant.signupSource ?? 'contract',
       contactEmail: tenant.contactEmail,
       industry: tenant.industry,
       activatedAt: tenant.activatedAt,
@@ -76,6 +79,9 @@ function buildWhere(query) {
 
   if (query.status) where.status = query.status;
   if (query.accountManagerId) where.accountManagerId = query.accountManagerId;
+  if (query.source === 'self_serve') where.signupSource = 'self_serve';
+  // Under AND: the search below sets its own OR.
+  if (query.source === 'contract') where.AND = [{ OR: [{ signupSource: null }, { signupSource: 'contract' }] }];
   if (query.planId) {
     where.subscriptions = {
       some: { planId: query.planId, status: { in: ['TRIALING', 'ACTIVE', 'PAST_DUE', 'GRACE'] } },
@@ -123,7 +129,7 @@ export async function getTenantDetail(id) {
         agents: { where: { deletedAt: null }, select: { id: true, name: true, status: true } },
         subscriptions: {
           orderBy: { createdAt: 'desc' },
-          include: { plan: true, planVersion: true },
+          include: { plan: true, planVersion: { include: { limits: true } } },
         },
         contracts: {
           orderBy: { createdAt: 'desc' },
@@ -221,7 +227,7 @@ export async function getTenantDetail(id) {
           currentPeriodStart: live.currentPeriodStart,
           currentPeriodEnd: live.currentPeriodEnd,
           features: normaliseFeatures(live.planVersion.features),
-          quotas: Object.fromEntries(PLAN_QUOTAS.map((q) => [q.key, live.planVersion[q.key]])),
+          quotas: versionColumns(live.planVersion).quotas,
         }
       : null,
     subscriptionHistory: tenant.subscriptions.map((s) => ({

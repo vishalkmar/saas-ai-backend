@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { hashPassword } from '../../src/lib/crypto.js';
 import { prisma } from '../../src/lib/prisma.js';
 import { runAsSystem } from '../../src/lib/tenant-scope.js';
+import { versionData } from '../helpers/plan-version.js';
 
 /**
  * A workspace's AI agents (`/v1/ai-agents`, 2026-12-07).
@@ -55,14 +56,14 @@ beforeAll(async () => {
       });
       cleanup.plans.push(plan.id);
       const version = await prisma.planVersion.create({
-        data: {
+        data: versionData({
           planId: plan.id,
           version: 1,
           isCurrent: true,
           monthlyPriceMinor: 100_000,
           maxAgents,
           features: {},
-        },
+        }), include: { limits: true },
       });
       const tenant = await prisma.tenant.create({
         data: {

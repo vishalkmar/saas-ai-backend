@@ -13,6 +13,8 @@ import { randomBytes, scryptSync } from 'node:crypto';
 
 import { PrismaClient } from '@prisma/client';
 
+import { LEGACY_OVERAGE, LIMITS } from '../src/config/limits.js';
+
 /**
  * Deliberately the *raw* client, not src/lib/prisma.js: the seed writes across
  * every tenant and has no request context, which the isolation extension would
@@ -225,11 +227,15 @@ async function seedPlans() {
       },
     });
 
+    // Phase 48.18: quotas and overage prices are limit rows, not version columns.
+    const { pricing: versionFields, rows } = splitLegacy(plan.version);
     const version = await prisma.planVersion.upsert({
       where: { planId_version: { planId: record.id, version: 1 } },
-      update: plan.version,
-      create: { planId: record.id, version: 1, isCurrent: true, ...plan.version },
+      update: versionFields,
+      create: { planId: record.id, version: 1, isCurrent: true, ...versionFields },
     });
+    await prisma.planLimit.deleteMany({ where: { planVersionId: version.id } });
+    await prisma.planLimit.createMany({ data: rows.map((row) => ({ ...row, planVersionId: version.id })) });
 
     result[plan.key] = { plan: record, version };
   }
@@ -660,6 +666,10 @@ async function main() {
   await seedPermissionsAndRoles();
   const staff = await seedAdminStaff();
   const plans = await seedPlans();
+  // Phase 48.6: Free, Starter and Growth limits from src/config/standard-plans.js.
+  const { syncStandardPlans } = await import('../src/services/standard-plans.service.js');
+  const standard = await syncStandardPlans({ apply: true });
+  console.log(`  ✓ standard plans: ${standard.map((row) => `${row.key} ${row.action}`).join(', ')}`);
   await seedContractTemplate();
   await seedEmailTemplates();
   await seedLeads(staff, plans);
@@ -675,3 +685,25 @@ main()
   .finally(async () => {
     await prisma.$disconnect();
   });
+
+/** Old-style quota fields of a seed plan → limit rows; the rest stays on the version. */
+function splitLegacy(fields) {
+  const legacyColumns = new Set([...LIMITS.filter((l) => l.legacyColumn).map((l) => l.legacyColumn), ...Object.values(LEGACY_OVERAGE).map((o) => o.priceColumn)]);
+  const pricing = Object.fromEntries(Object.entries(fields).filter(([key]) => !legacyColumns.has(key)));
+  const rows = [];
+  for (const limit of LIMITS) {
+    if (!limit.legacyColumn || fields[limit.legacyColumn] === undefined) continue;
+    const { value, unlimited } = limit.fromColumn(fields[limit.legacyColumn]);
+    const overage = LEGACY_OVERAGE[limit.key];
+    const price = overage ? (fields[overage.priceColumn] ?? 0) : 0;
+    rows.push({
+      key: limit.key,
+      value: BigInt(Math.round(value)),
+      unlimited,
+      mode: price > 0 ? 'OVERAGE' : 'HARD',
+      overageUnit: BigInt(overage?.unit ?? 1),
+      overagePriceMinor: price,
+    });
+  }
+  return { pricing, rows };
+}

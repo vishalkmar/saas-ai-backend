@@ -28,6 +28,10 @@ export const API_SCOPES = /** @type {const} */ ({
 
 const ALL_SCOPES = Object.values(API_SCOPES);
 
+/** Last time each key's `lastUsedAt` was written by this process. */
+const stamped = new Map();
+const STAMP_EVERY_MS = 60_000;
+
 const PREFIXES = { LIVE: 'sk_live', TEST: 'sk_test', PUBLIC_WIDGET: 'pk_web' };
 
 /**
@@ -153,10 +157,17 @@ export async function authenticateApiKey(plaintext) {
   }
 
   // Fire-and-forget: last-used is telemetry, and awaiting a write on the hot
-  // path would add a round-trip to every single API request.
-  runAsSystem('stamp api key usage', () =>
-    prisma.apiKey.updateMany({ where: { id: match.id }, data: { lastUsedAt: new Date() } }),
-  ).catch((error) => log.warn({ err: error, apiKeyId: match.id }, 'Failed to stamp lastUsedAt'));
+  // path would add a round-trip to every single API request. At most once a
+  // minute per key (48.18): under load, a write per call queued every request
+  // of a busy key behind one row lock and filled the connection pool.
+  const now = Date.now();
+  if ((stamped.get(match.id) ?? 0) < now - STAMP_EVERY_MS) {
+    if (stamped.size > 50_000) stamped.clear();
+    stamped.set(match.id, now);
+    runAsSystem('stamp api key usage', () =>
+      prisma.apiKey.updateMany({ where: { id: match.id }, data: { lastUsedAt: new Date(now) } }),
+    ).catch((error) => log.warn({ err: error, apiKeyId: match.id }, 'Failed to stamp lastUsedAt'));
+  }
 
   return match;
 }

@@ -13,6 +13,7 @@ import { assertAllowedUrl, guardedFetch, readCapped } from '../lib/url-guard.js'
 import { recordAudit } from './audit.service.js';
 import { queueIngestion } from './ingestion.service.js';
 import { withCredentials } from './integration.service.js';
+import { releaseSources } from './storage-inventory.service.js';
 
 const log = createLogger('data-sync');
 
@@ -181,6 +182,7 @@ export async function deleteRecords({ sync, ids }) {
         data: { deletedAt: new Date(), chunkCount: 0, statusMessage: 'Removed by sync.' },
       }),
     ]);
+    await releaseSources(sourceIds);
     return rows.length;
   });
 }

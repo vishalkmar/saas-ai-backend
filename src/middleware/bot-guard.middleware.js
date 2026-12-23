@@ -44,6 +44,8 @@ const SCOPES = {
   login: { soft: 6, windowMs: 10 * 60_000 },
   reset: { soft: 3, windowMs: 60 * 60_000 },
   contact: { soft: 3, windowMs: 60 * 60_000 },
+  // Phase 48.7: a sign-up creates a workspace and sends mail.
+  signup: { soft: 3, windowMs: 60 * 60_000 },
 };
 
 const CHALLENGE_TTL_MS = 2 * 60_000;
@@ -124,7 +126,7 @@ export async function verifyProof(header, { scope, ip, minDifficulty }) {
   return uses === 1;
 }
 
-/** @param {'login'|'reset'|'contact'} scope */
+/** @param {'login'|'reset'|'contact'|'signup'} scope */
 export function botGuard(scope) {
   const rule = SCOPES[scope];
   if (!rule) throw new Error(`Unknown bot-guard scope: ${scope}`);

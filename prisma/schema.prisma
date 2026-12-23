@@ -246,6 +246,34 @@ enum UsageMetric {
   DOCUMENTS_INGESTED
   REPORTS_GENERATED
   EMBEDDINGS
+  /// 2026-12-23 (Phase 48.1): metered from here on.
+  API_CALLS
+  PAGES_CRAWLED
+  MEDIA_MINUTES
+  BOT_SESSIONS
+  WEBHOOK_DELIVERIES
+  DATABASE_ROWS_READ
+}
+
+/// Which part of the product used something (Phase 48.1).
+enum UsageFeature {
+  CHAT
+  BOT
+  TRAINING
+  CALLING
+  API
+  REPORTS
+  INBOX
+  INTEGRATION
+  SYSTEM
+}
+
+/// Who used it (Phase 48.1). An end customer is never identified here.
+enum UsageActor {
+  MEMBER
+  API_KEY
+  END_USER
+  SYSTEM
 }
 
 enum ReportFormat {
@@ -796,26 +824,8 @@ model PlanVersion {
   setupFeeMinor     Int @default(0) @map("setup_fee_minor")
   trialDays         Int @default(0) @map("trial_days")
 
-  // quotas
-  maxAgents           Int @default(1) @map("max_agents")
-  maxDataSources      Int @default(25) @map("max_data_sources")
-  maxTeamMembers      Int @default(3) @map("max_team_members")
-  monthlyMessageQuota Int @default(1000) @map("monthly_message_quota")
-  monthlyCallMinutes  Int @default(0) @map("monthly_call_minutes")
-  storageMbQuota      Int @default(1024) @map("storage_mb_quota")
-  monthlyReportQuota  Int @default(10) @map("monthly_report_quota")
-
-  /// Longest single audio or video file this plan may ingest, in minutes.
-  ///
-  /// A per-file ceiling rather than a monthly budget, because transcription
-  /// cost is dominated by one person uploading a three-hour recording by
-  /// accident. Monthly usage is metered separately in Phase 29.
-  /// `0` means unlimited, as with every other quota here.
-  maxMediaMinutes Int @default(30) @map("max_media_minutes")
-
-  // overage
-  overagePer1kMessagesMinor Int @default(0) @map("overage_per_1k_messages_minor")
-  overagePerCallMinuteMinor Int @default(0) @map("overage_per_call_minute_minor")
+  // Quotas and overage prices live in `limits` (PlanLimit) since Phase 48.4;
+  // the old columns were dropped in Phase 48.18.
 
   /// Feature-flag matrix, e.g. { "whatsapp": true, "voice": false, ... }.
   /// Every key here must be documented in docs/feature-flags.md.
@@ -828,10 +838,266 @@ model PlanVersion {
 
   plan          Plan           @relation(fields: [planId], references: [id], onDelete: Cascade)
   subscriptions Subscription[]
+  limits        PlanLimit[]
 
   @@unique([planId, version])
   @@index([planId, isCurrent])
   @@map("plan_versions")
+}
+
+/// A website sign-up waiting for its email code (Phase 48.7). Platform table:
+/// it exists before any workspace does. Kept for 24 hours, then purged.
+model PendingSignup {
+  id           String    @id @default(uuid()) @db.Uuid
+  email        String    @db.Citext
+  firstName    String    @map("first_name")
+  lastName     String    @map("last_name")
+  company      String
+  passwordHash String    @map("password_hash")
+  /// The email already has a workspace: the code is never accepted, and the
+  /// person is told to sign in instead (by email, so the form reveals nothing).
+  blocked      Boolean   @default(false)
+  ipHash       String?   @map("ip_hash")
+  expiresAt    DateTime  @map("expires_at")
+  completedAt  DateTime? @map("completed_at")
+  tenantId     String?   @map("tenant_id") @db.Uuid
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  @@index([email])
+  @@index([expiresAt])
+  @@map("pending_signups")
+}
+
+/// Buying a plan (Phase 48.8). A checkout is an invoice paid through Cashfree;
+/// the plan changes only when the payment webhook says it was paid — never
+/// because a browser came back from the checkout page.
+model CheckoutSession {
+  id            String       @id @default(uuid()) @db.Uuid
+  tenantId      String       @map("tenant_id") @db.Uuid
+  /// "subscribe" (from Free, a new billing period), "upgrade" (prorated) or "addon" (48.15).
+  kind          String
+  planId        String?      @map("plan_id") @db.Uuid
+  planVersionId String?      @map("plan_version_id") @db.Uuid
+  /// For an add-on purchase (Phase 48.15).
+  addOnId       String?      @map("add_on_id") @db.Uuid
+  quantity      Int          @default(1)
+  billingCycle  BillingCycle @map("billing_cycle")
+  /// The plan's price for the cycle, which the subscription will carry.
+  priceMinor    Int          @map("price_minor")
+  /// What is charged now: the full price, or the prorated difference.
+  amountMinor   Int          @map("amount_minor")
+  currency      String       @default("INR") @db.Char(3)
+  invoiceId     String       @unique @map("invoice_id") @db.Uuid
+  orderId       String?      @map("order_id")
+  /// OPEN, PAID, EXPIRED, CANCELLED.
+  status        String       @default("OPEN")
+  expiresAt     DateTime     @map("expires_at")
+  completedAt   DateTime?    @map("completed_at")
+  createdById   String?      @map("created_by_id") @db.Uuid
+  createdAt     DateTime     @default(now()) @map("created_at")
+  updatedAt     DateTime     @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, status])
+  @@index([status, expiresAt])
+  @@map("checkout_sessions")
+}
+
+/// One request made with an API key (Phase 48.13), kept 7 days for "recent
+/// requests", error rates and latency. Counting does not depend on it: calls
+/// are metered into usage records. `route` is the route pattern, never the URL
+/// with ids or a query.
+model ApiRequestLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  apiKeyId   String?  @map("api_key_id") @db.Uuid
+  method     String
+  route      String
+  status     Int
+  durationMs Int      @map("duration_ms")
+  at         DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, at])
+  @@index([at])
+  @@map("api_request_logs")
+}
+
+/// A watch on a number (Phase 48.14): usage over an hour, a day or the month,
+/// how full a limit is, or the month's estimated charges (a budget). The
+/// evaluator moves it between OK and ALARM and says so once per change.
+model Alarm {
+  id              String    @id @default(uuid()) @db.Uuid
+  tenantId        String    @map("tenant_id") @db.Uuid
+  name            String
+  /// "metric", "limit" or "budget".
+  source          String
+  /// A meter key, for source "metric".
+  metric          String?
+  /// A limit key, for source "limit".
+  limitKey        String?   @map("limit_key")
+  agentId         String?   @map("agent_id") @db.Uuid
+  /// "HOUR", "DAY" or "PERIOD" (the usage month).
+  window          String    @default("DAY")
+  /// "ABOVE" or "BELOW".
+  comparator      String    @default("ABOVE")
+  threshold       Float
+  /// "OK", "ALARM" or "INSUFFICIENT_DATA".
+  state           String    @default("INSUFFICIENT_DATA")
+  enabled         Boolean   @default(true)
+  isDefault       Boolean   @default(false) @map("is_default")
+  lastValue       Float?    @map("last_value")
+  lastEvaluatedAt DateTime? @map("last_evaluated_at")
+  lastChangedAt   DateTime? @map("last_changed_at")
+  createdById     String?   @map("created_by_id") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+  deletedAt       DateTime? @map("deleted_at")
+
+  tenant Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  events AlarmEvent[]
+
+  @@index([tenantId, deletedAt])
+  @@index([enabled, deletedAt])
+  @@map("alarms")
+}
+
+/// An alarm changing state (Phase 48.14): the history.
+model AlarmEvent {
+  id        String   @id @default(uuid()) @db.Uuid
+  alarmId   String   @map("alarm_id") @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  fromState String   @map("from_state")
+  toState   String   @map("to_state")
+  value     Float
+  threshold Float
+  at        DateTime @default(now())
+
+  alarm  Alarm  @relation(fields: [alarmId], references: [id], onDelete: Cascade)
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, at])
+  @@map("alarm_events")
+}
+
+/// A workspace asking for a higher limit (Phase 48.16). Approval writes a
+/// `TenantLimitOverride`.
+model QuotaRequest {
+  id             String    @id @default(uuid()) @db.Uuid
+  tenantId       String    @map("tenant_id") @db.Uuid
+  key            String
+  currentValue   BigInt    @map("current_value")
+  requestedValue BigInt    @map("requested_value")
+  reason         String
+  /// PENDING, APPROVED, REJECTED, CANCELLED.
+  status         String    @default("PENDING")
+  requestedById  String?   @map("requested_by_id") @db.Uuid
+  decidedById    String?   @map("decided_by_id") @db.Uuid
+  decidedAt      DateTime? @map("decided_at")
+  decisionNote   String?   @map("decision_note")
+  grantedValue   BigInt?   @map("granted_value")
+  expiresAt      DateTime? @map("expires_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, status])
+  @@index([status, createdAt])
+  @@map("quota_requests")
+}
+
+/// What happens at a limit (Phase 48.4).
+enum LimitMode {
+  /// Stop: the action is refused until the next period or an upgrade.
+  HARD
+  /// Allow, and bill what goes over at the limit's overage price.
+  OVERAGE
+  /// Allow, and warn.
+  SOFT
+}
+
+/// One limit of one plan version (Phase 48.4). Keys are in `src/config/limits.js`.
+/// `value` 0 means none; only `unlimited` means no limit.
+model PlanLimit {
+  id                String    @id @default(uuid()) @db.Uuid
+  planVersionId     String    @map("plan_version_id") @db.Uuid
+  key               String
+  value             BigInt    @default(0)
+  unlimited         Boolean   @default(false)
+  mode              LimitMode @default(HARD)
+  /// e.g. 1000 for "per 1,000 messages"; 1 for "per minute".
+  overageUnit       BigInt    @default(1) @map("overage_unit")
+  overagePriceMinor Int       @default(0) @map("overage_price_minor")
+  alertPercents     Int[]     @default([80, 100]) @map("alert_percents")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  planVersion PlanVersion @relation(fields: [planVersionId], references: [id], onDelete: Cascade)
+
+  @@unique([planVersionId, key])
+  @@map("plan_limits")
+}
+
+/// A limit changed for one workspace, by staff (Phase 48.4; requests in 48.16).
+model TenantLimitOverride {
+  id             String    @id @default(uuid()) @db.Uuid
+  tenantId       String    @map("tenant_id") @db.Uuid
+  key            String
+  value          BigInt    @default(0)
+  unlimited      Boolean   @default(false)
+  reason         String
+  expiresAt      DateTime? @map("expires_at")
+  approvedById   String?   @map("approved_by_id") @db.Uuid
+  quotaRequestId String?   @map("quota_request_id") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, key])
+  @@map("tenant_limit_overrides")
+}
+
+/// Something extra a workspace can buy on top of its plan, e.g. +10 GB (Phase 48.4).
+model AddOn {
+  id         String       @id @default(uuid()) @db.Uuid
+  key        String       @unique
+  name       String
+  limitKey   String       @map("limit_key")
+  /// How much one unit adds to the limit, in the limit's unit.
+  amount     BigInt
+  priceMinor Int          @map("price_minor")
+  currency   String       @default("INR") @db.Char(3)
+  cycle      BillingCycle @default(MONTHLY)
+  isActive   Boolean      @default(true) @map("is_active")
+  createdAt  DateTime     @default(now()) @map("created_at")
+  updatedAt  DateTime     @updatedAt @map("updated_at")
+
+  tenantAddOns TenantAddOn[]
+
+  @@map("add_ons")
+}
+
+/// An add-on a workspace has (Phase 48.4; bought through checkout in 48.15).
+model TenantAddOn {
+  id             String    @id @default(uuid()) @db.Uuid
+  tenantId       String    @map("tenant_id") @db.Uuid
+  addOnId        String    @map("add_on_id") @db.Uuid
+  quantity       Int       @default(1)
+  startsAt       DateTime  @default(now()) @map("starts_at")
+  endsAt         DateTime? @map("ends_at")
+  subscriptionId String?   @map("subscription_id") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  addOn  AddOn  @relation(fields: [addOnId], references: [id])
+
+  @@index([tenantId])
+  @@map("tenant_add_ons")
 }
 
 model Subscription {
@@ -1029,6 +1295,8 @@ model TenantCredit {
 model Tenant {
   id                 String       @id @default(uuid()) @db.Uuid
   slug               String       @unique
+  /// How the workspace began (Phase 48.7): "self_serve" (signed up on the website) or "contract".
+  signupSource       String?      @map("signup_source")
   name               String
   legalName          String?      @map("legal_name")
   status             TenantStatus @default(PENDING)
@@ -1067,8 +1335,8 @@ model Tenant {
   accountManager AdminStaff? @relation("TenantAccountManager", fields: [accountManagerId], references: [id], onDelete: SetNull)
   sourceLead     Lead?       @relation("LeadConversion")
 
-  users              TenantUser[]        @relation("TenantMembers")
-  customRoles        Role[]              @relation("TenantRoles")
+  users              TenantUser[]          @relation("TenantMembers")
+  customRoles        Role[]                @relation("TenantRoles")
   agents             Agent[]
   dataSources        DataSource[]
   dataSyncs          DataSync[]
@@ -1085,6 +1353,17 @@ model Tenant {
   messages           Message[]
   usageRecords       UsageRecord[]
   usageRollups       UsageRollup[]
+  usageRollupsHourly UsageRollupHourly[]
+  storageObjects     StorageObject[]
+  storageSnapshots   StorageSnapshot[]
+  limitOverrides     TenantLimitOverride[]
+  addOns             TenantAddOn[]
+  usageCounters      UsageCounter[]
+  checkoutSessions   CheckoutSession[]
+  apiRequestLogs     ApiRequestLog[]
+  alarms             Alarm[]
+  alarmEvents        AlarmEvent[]
+  quotaRequests      QuotaRequest[]
   reports            Report[]
   subscriptions      Subscription[]
   invoices           Invoice[]
@@ -1730,15 +2009,191 @@ model UsageRecord {
   costMinor      Int         @default(0) @map("cost_minor")
   model          String?
   occurredAt     DateTime    @default(now()) @map("occurred_at")
+  /// The calendar month in UTC. Kept for the invoice and revenue reports
+  /// written against it; quotas use `periodStart`.
   periodDate     DateTime    @map("period_date") @db.Date
   meta           Json?
+
+  // --- Phase 48.1: dimensions -------------------------------------------------
+  feature        UsageFeature @default(SYSTEM)
+  /// widget, whatsapp, telegram, email, voice, api, playground, phone.
+  channel        String?
+  actorType      UsageActor?  @map("actor_type")
+  /// A team member or an API key. Never an end customer's details.
+  actorId        String?      @map("actor_id") @db.Uuid
+  resourceType   String?      @map("resource_type")
+  resourceId     String?      @map("resource_id") @db.Uuid
+  /// Unique per tenant: work that is retried records its usage once.
+  idempotencyKey String?      @map("idempotency_key")
+  /// Start of the usage month this counts against (monthly, anchored on the
+  /// subscription's start day; the calendar month without a subscription).
+  periodStart    DateTime?    @map("period_start")
+  /// When the row was written, which can be later than `occurredAt`. The
+  /// hourly rollup follows this, so a late row is still counted.
+  recordedAt     DateTime     @default(now()) @map("recorded_at")
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   agent  Agent? @relation(fields: [agentId], references: [id], onDelete: SetNull)
 
+  @@unique([tenantId, idempotencyKey])
   @@index([tenantId, periodDate, metric])
   @@index([tenantId, occurredAt])
+  @@index([tenantId, periodStart, metric])
+  @@index([recordedAt])
   @@map("usage_records")
+}
+
+/// What a stored thing is for (Phase 48.2).
+enum StorageCategory {
+  TRAINING_FILE
+  LEARNED_TEXT
+  VECTORS
+  PARSED_COPY
+  BOT_MEDIA
+  BOT_FLOW
+  CALL_RECORDING
+  REPORT
+  BRANDING
+  CONVERSATIONS
+}
+
+/// What kind of content it is (Phase 48.2).
+enum ContentClass {
+  PDF
+  DOCUMENT
+  SPREADSHEET
+  PRESENTATION
+  IMAGE
+  AUDIO
+  VIDEO
+  WEB_PAGE
+  TEXT
+  DATABASE
+  RECORD
+  JSON
+  OTHER
+}
+
+/// One stored thing, so every byte a workspace uses can be explained (Phase 48.2).
+///
+/// Unique on (owner, category): tracking is an upsert, so learning a file again
+/// replaces its size instead of adding to it. A delete sets `deletedAt`, which
+/// gives the space back at once and keeps the history for the timeline.
+model StorageObject {
+  id            String          @id @default(uuid()) @db.Uuid
+  tenantId      String          @map("tenant_id") @db.Uuid
+  agentId       String?         @map("agent_id") @db.Uuid
+  category      StorageCategory
+  contentClass  ContentClass    @map("content_class")
+  bytes         BigInt          @default(0)
+  /// data_source, bot, bot_media, report, call_recording, …
+  ownerType     String          @map("owner_type")
+  ownerId       String          @map("owner_id") @db.Uuid
+  name          String?
+  /// Where the blob lives, so a blob with no live row can be found (48.3).
+  storageKey    String?         @map("storage_key")
+  provider      String?
+  createdByType UsageActor?     @map("created_by_type")
+  createdById   String?         @map("created_by_id") @db.Uuid
+  createdAt     DateTime        @default(now()) @map("created_at")
+  updatedAt     DateTime        @updatedAt @map("updated_at")
+  deletedAt     DateTime?       @map("deleted_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([ownerType, ownerId, category])
+  @@index([tenantId, deletedAt])
+  @@index([tenantId, agentId])
+  @@index([tenantId, createdAt])
+  @@map("storage_objects")
+}
+
+/// What a workspace stored at the end of each day (Phase 48.3): the growth chart.
+///
+/// `agentId` is the nil UUID for storage that belongs to no agent (see
+/// `UsageRollupHourly`). `approximate` marks days rebuilt from object dates
+/// before snapshots existed: those use today's sizes.
+model StorageSnapshot {
+  snapshotDate DateTime        @map("snapshot_date") @db.Date
+  tenantId     String          @map("tenant_id") @db.Uuid
+  agentId      String          @map("agent_id") @db.Uuid
+  category     StorageCategory
+  contentClass ContentClass    @map("content_class")
+  bytes        BigInt          @default(0)
+  objects      Int             @default(0)
+  approximate  Boolean         @default(false)
+  createdAt    DateTime        @default(now()) @map("created_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@id([snapshotDate, tenantId, agentId, category, contentClass])
+  @@index([tenantId, snapshotDate])
+  @@map("storage_snapshots")
+}
+
+/// A stored file no live record accounts for (Phase 48.3). Platform table:
+/// staff review the list and confirm before anything is deleted.
+model StorageOrphan {
+  id        String    @id @default(uuid()) @db.Uuid
+  provider  String
+  key       String
+  bytes     BigInt    @default(0)
+  /// The workspace the key's path names, when it names one.
+  tenantId  String?   @map("tenant_id") @db.Uuid
+  firstSeen DateTime  @default(now()) @map("first_seen")
+  lastSeen  DateTime  @default(now()) @map("last_seen")
+  removedAt DateTime? @map("removed_at")
+
+  @@unique([provider, key])
+  @@map("storage_orphans")
+}
+
+/// Room held for work in flight (Phase 48.5), so two requests at once cannot
+/// both fit under a limit. `periodStart` is the epoch for level limits.
+/// Holds older than a few minutes are ignored: a crashed request cannot keep
+/// room forever.
+model UsageCounter {
+  tenantId    String   @map("tenant_id") @db.Uuid
+  key         String
+  periodStart DateTime @map("period_start")
+  reserved    BigInt   @default(0)
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@id([tenantId, key, periodStart])
+  @@map("usage_counters")
+}
+
+/// Hourly totals every usage dashboard reads (Phase 48.1).
+///
+/// `agentId` is the nil UUID when usage belongs to no agent: a unique index
+/// treats NULLs as different values, and the upsert would then add a second row.
+model UsageRollupHourly {
+  tenantId    String       @map("tenant_id") @db.Uuid
+  bucketStart DateTime     @map("bucket_start")
+  agentId     String       @map("agent_id") @db.Uuid
+  metric      UsageMetric
+  feature     UsageFeature
+  quantity    BigInt       @default(0)
+  costMinor   BigInt       @default(0) @map("cost_minor")
+  events      Int          @default(0)
+  updatedAt   DateTime     @default(now()) @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@id([tenantId, bucketStart, agentId, metric, feature])
+  @@index([bucketStart])
+  @@map("usage_rollups_hourly")
+}
+
+/// How far a background job has read (Phase 48.1). Platform table.
+model JobCursor {
+  name      String   @id
+  position  DateTime
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("job_cursors")
 }
 
 /// Daily rollup produced by the Phase 29 aggregation job.

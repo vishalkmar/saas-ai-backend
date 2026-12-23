@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { hashPassword } from '../../src/lib/crypto.js';
 import { prisma } from '../../src/lib/prisma.js';
 import { runAsSystem } from '../../src/lib/tenant-scope.js';
+import { versionData } from '../helpers/plan-version.js';
 
 /**
  * Phase 40.8 — adding a person in one form, on both sides.
@@ -80,7 +81,7 @@ beforeAll(async () => {
     });
     made.plans.push(plan.id);
     const version = await prisma.planVersion.create({
-      data: { planId: plan.id, version: 1, isCurrent: true, monthlyPriceMinor: 100_000, maxTeamMembers: 20 },
+      data: versionData({ planId: plan.id, version: 1, isCurrent: true, monthlyPriceMinor: 100_000, maxTeamMembers: 20 }), include: { limits: true },
     });
     tenant = await prisma.tenant.create({
       data: { slug: `setup-${suffix}`, name: 'Setup Co', status: 'ACTIVE', contactEmail: email('co') },

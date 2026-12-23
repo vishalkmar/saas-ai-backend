@@ -189,6 +189,11 @@ async function handleMessage({ integration, message, ourAddress, settings }) {
     metric: 'MESSAGES',
     quantity: 1,
     unit: 'messages',
+    channel: 'email',
+    actorType: 'END_USER',
+    resourceType: 'conversation',
+    resourceId: result.conversationId,
+    idempotencyKey: result.messageId ? `message:${result.messageId}` : undefined,
     meta: { channel: 'email', answered: result.answered, reason: result.reason },
   });
 

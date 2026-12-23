@@ -19,6 +19,7 @@ import {
 } from '../parsers/html.parser.js';
 import { DocumentBuilder } from '../parsers/parsed-document.js';
 import { exposeMessage } from '../parsers/parse-error.js';
+import { withLimitSlot } from './quota.service.js';
 
 const log = createLogger('crawl');
 
@@ -491,7 +492,7 @@ export async function addWebsite(
     );
   }
 
-  const dataSource = await runAsSystem('create a crawl source', () =>
+  const dataSource = await withLimitSlot(tenantId, 'data_sources', () => runAsSystem('create a crawl source', () =>
     prisma.dataSource.create({
       data: {
         tenantId,
@@ -511,7 +512,7 @@ export async function addWebsite(
         metadata: { crawl: { maxPages: maxPages ?? env.CRAWL_MAX_PAGES, sameHostOnly } },
       },
     }),
-  );
+  ));
 
   return dataSource;
 }
@@ -529,7 +530,7 @@ export async function addHtmlSnippet(tenantId, { agentId, title, html, uploadedB
 
   if (!String(html ?? '').trim()) throw new ValidationError({ html: '' }, 'There is no HTML here to read.');
 
-  return runAsSystem('create an html source', () =>
+  return withLimitSlot(tenantId, 'data_sources', () => runAsSystem('create an html source', () =>
     prisma.dataSource.create({
       data: {
         tenantId,
@@ -545,7 +546,7 @@ export async function addHtmlSnippet(tenantId, { agentId, title, html, uploadedB
         metadata: { html: String(html) },
       },
     }),
-  );
+  ));
 }
 
 /**

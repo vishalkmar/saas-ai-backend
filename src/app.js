@@ -10,6 +10,7 @@ import { logger } from './lib/logger.js';
 import { errorHandler, notFoundHandler } from './middleware/error-handler.middleware.js';
 import { metricsMiddleware } from './middleware/metrics.middleware.js';
 import { globalLimiter } from './middleware/rate-limit.middleware.js';
+import payRoutes from './routes/pay.routes.js';
 import { requestContext } from './middleware/request-context.middleware.js';
 import { requireHttps } from './middleware/transport-security.middleware.js';
 import v1Routes from './routes/index.js';
@@ -129,6 +130,8 @@ export function createApp() {
   // A broad ceiling under which each route group applies its own stricter
   // limit. Mounted after the body parser so the auth limiter can key on the
   // submitted email, and after logging so a throttled request is still traced.
+  // The hand-over page to Cashfree's checkout: outside /v1, with its own CSP (48.18).
+  app.use('/pay', globalLimiter, payRoutes);
   app.use('/v1', globalLimiter, v1Routes);
 
   app.use(notFoundHandler);

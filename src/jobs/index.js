@@ -31,6 +31,14 @@ import { expireReports, runReportSweep } from '../services/report.service.js';
 import { runSupportSweep } from '../services/support.service.js';
 import { runDueDelays } from '../services/bot-runtime.service.js';
 import { getPlatformUsage } from '../services/usage-monitor.service.js';
+import { findStorageOrphans, reconcileStorage, writeStorageSnapshot } from '../services/storage-reconcile.service.js';
+import { evaluateAlarms } from '../services/alarm.service.js';
+import { expireOverrides } from '../services/quota-request.service.js';
+import { applyRetention } from '../services/usage-retention.service.js';
+import { purgeApiRequestLogs } from '../services/api-metering.service.js';
+import { expireOpenCheckouts } from '../services/checkout.service.js';
+import { purgePendingSignups } from '../services/signup.service.js';
+import { runHourlyRollup } from '../services/usage-hourly.service.js';
 import { runMarginChecks, runQuotaChecks, runUsageRollup } from '../services/usage-rollup.service.js';
 
 /**
@@ -333,6 +341,88 @@ export function registerAllJobs() {
       const quotas = await runQuotaChecks({});
       return { rollup, quotas };
     },
+  });
+
+  registerJob({
+    name: 'usage:hourly',
+    /*
+     * Phase 48.1: the hourly totals every usage dashboard reads. Every 15
+     * minutes, so a chart is never more than about 20 minutes behind; each run
+     * only sums the hours new rows landed in.
+     */
+    schedule: '*/15 * * * *',
+    description: 'Sum usage by hour, agent, metric and feature for the dashboards',
+    lockTtlMs: 10 * 60_000,
+    handler: () => runHourlyRollup({}),
+  });
+
+  registerJob({
+    name: 'storage:reconcile',
+    /*
+     * Phase 48.3, nightly at 02:00 UTC: re-measure every workspace's storage
+     * from the tables that own it, release what is gone, report drift, then
+     * write the day's snapshot for the growth chart. On Sundays it also walks
+     * the stored files for ones no record accounts for.
+     */
+    schedule: '0 2 * * *',
+    description: 'Re-measure storage, snapshot it, and (Sundays) list files no record accounts for',
+    lockTtlMs: 60 * 60_000,
+    handler: async () => {
+      const reconcile = await reconcileStorage({});
+      const snapshot = await writeStorageSnapshot({});
+      const orphans = new Date().getUTCDay() === 0 ? await findStorageOrphans({}) : null;
+      return { reconcile, snapshot, orphans };
+    },
+  });
+
+  registerJob({
+    name: 'checkout:expire',
+    // Phase 48.8: unpaid checkouts close after 30 minutes and their invoices are voided.
+    schedule: '*/5 * * * *',
+    description: 'Expire checkouts that were not paid and void their invoices',
+    handler: () => expireOpenCheckouts({}),
+  });
+
+  registerJob({
+    name: 'overrides:expire',
+    // Phase 48.16: staff overrides past their end date give way to the plan's limit.
+    schedule: '10 0 * * *',
+    description: 'Remove workspace limit overrides past their end date',
+    handler: () => expireOverrides({}),
+  });
+
+  registerJob({
+    name: 'alarms:evaluate',
+    // Phase 48.14: every five minutes; notifies once per change into ALARM.
+    schedule: '*/5 * * * *',
+    description: 'Evaluate workspace alarms and budgets',
+    lockTtlMs: 4 * 60_000,
+    handler: () => evaluateAlarms({}),
+  });
+
+  registerJob({
+    name: 'api-logs:purge',
+    // Phase 48.13: request logs are kept 7 days; counts live on in usage records.
+    schedule: '40 3 * * *',
+    description: 'Remove API request logs older than 7 days',
+    handler: () => purgeApiRequestLogs({}),
+  });
+
+  registerJob({
+    name: 'usage:retention',
+    // Phase 48.18: raw usage and hourly totals 13 months, snapshots 2 years, alarm history 1 year.
+    schedule: '50 3 * * *',
+    description: 'Remove usage data past its retention period, in batches',
+    lockTtlMs: 30 * 60_000,
+    handler: () => applyRetention({}),
+  });
+
+  registerJob({
+    name: 'signup:purge',
+    // Phase 48.7: sign-ups never verified are kept a day, then removed.
+    schedule: '20 3 * * *',
+    description: 'Remove website sign-ups whose email code was never entered',
+    handler: () => purgePendingSignups({}),
   });
 
   registerJob({

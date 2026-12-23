@@ -10,7 +10,9 @@ import {
 } from './conversation.service.js';
 import { addWebsite } from './crawl.service.js';
 import { prepareUpload, receiveDirectUpload, removeDataSource } from './upload.service.js';
+import { currentUsagePeriod } from './usage-period.service.js';
 import { usageThisPeriod } from './usage.service.js';
+import { getLimit } from './entitlement.service.js';
 
 const log = createLogger('public-api');
 
@@ -466,27 +468,25 @@ function presentDocument(source) {
 /**
  * This month's usage (scope: `reports`).
  *
- * Metered usage is counted per calendar month in UTC — the same window
- * `usageThisPeriod` groups on and the same one that is invoiced — so a customer
- * building their own report gets the platform's own figures rather than a
- * second, subtly different set.
- *
- * Note this is the *calendar* month, which is not necessarily the subscription
- * period. That is stated here and in the docs rather than quietly implied,
- * because a report that silently uses a different window from the invoice is
- * worse than no report.
+ * Counted over the workspace's usage month (Phase 48.1): monthly windows from
+ * the day the subscription started, the calendar month in UTC without one. It
+ * is the window every allowance is checked over and the dashboard shows, so a
+ * customer building their own report gets the platform's own figures rather
+ * than a second, subtly different set. `periodStart`/`periodEnd` say which.
  */
 export async function publicUsage(apiKey) {
-  const [counts, plan] = await Promise.all([
-    usageThisPeriod(apiKey.tenantId),
-    resolvePlanForTenant(apiKey.tenantId),
-  ]);
-
   const now = new Date();
-  const periodStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-  const periodEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+  const [counts, plan, period] = await Promise.all([
+    usageThisPeriod(apiKey.tenantId, now),
+    resolvePlanForTenant(apiKey.tenantId),
+    currentUsagePeriod(apiKey.tenantId, now),
+  ]);
+  const periodStart = period.start;
+  const periodEnd = period.end;
 
-  const included = plan?.quotas?.monthlyMessageQuota ?? 0;
+  const messages = await getLimit(apiKey.tenantId, 'messages_per_period');
+  // `quotaLine` reads 0 as unlimited.
+  const included = messages.unlimited ? 0 : Math.max(messages.value, 1);
 
   return {
     periodStart: iso(periodStart),

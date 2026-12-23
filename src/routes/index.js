@@ -6,6 +6,9 @@ import adminEmailRoutes from './admin/emails.routes.js';
 import adminLeadRoutes from './admin/leads.routes.js';
 import adminNotificationRoutes from './admin/notifications.routes.js';
 import adminPlanRoutes from './admin/plans.routes.js';
+import adminAddOnRoutes from './admin/add-ons.routes.js';
+import adminQuotaRequestRoutes from './admin/quota-requests.routes.js';
+import adminPlatformUsageRoutes from './admin/platform-usage.routes.js';
 import adminRevenueRoutes from './admin/revenue.routes.js';
 import adminSubscriptionRoutes from './admin/subscriptions.routes.js';
 import adminConsoleRoutes from './admin/console.routes.js';
@@ -93,6 +96,9 @@ router.use('/plans', publicPlanRoutes);
 // Phase 41: the public website's settings and legal pages.
 router.use('/public/site', publicSiteRoutes);
 router.use('/admin/plans', adminPlanRoutes);
+router.use('/admin/add-ons', adminAddOnRoutes);
+router.use('/admin/quota-requests', adminQuotaRequestRoutes);
+router.use('/admin/platform-usage', adminPlatformUsageRoutes);
 
 // Phase 6 — the customer directory also owns impersonation, which is tenant-scoped.
 router.use('/admin/tenants', adminTenantRoutes);

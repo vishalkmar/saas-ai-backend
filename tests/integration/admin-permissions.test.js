@@ -94,6 +94,8 @@ const MATRIX = [
   // revenue, usage, today
   ['get', '/v1/admin/revenue/mrr', [F, SA, SU]],
   ['get', '/v1/admin/usage', [F]],
+  ['get', '/v1/admin/platform-usage', [F]],
+  ['get', '/v1/admin/platform-usage/orphans', [F]],
   ['get', '/v1/admin/today', [F, SA, SU]],
   // tickets
   ['get', '/v1/admin/tickets', [SU, F, SA]],

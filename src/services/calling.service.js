@@ -16,7 +16,7 @@ import { ConflictError, InvalidStateError, NotFoundError, ValidationError } from
 import { decryptSecret, encryptSecret } from '../lib/field-crypto.js';
 import { llmCapability } from '../lib/llm.js';
 import { createLogger } from '../lib/logger.js';
-import { withMeteringTenant } from '../lib/metering.js';
+import { withMetering } from '../lib/metering.js';
 import { prisma } from '../lib/prisma.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
 import { checkAccount, fetchRecording, hangUp } from '../lib/twilio-calls.js';
@@ -24,6 +24,8 @@ import { recordAudit } from './audit.service.js';
 import { nextTurn, reviewCall } from './calling-brain.service.js';
 import { resolvePlanForTenant } from './plan.service.js';
 import { usageThisPeriod } from './usage.service.js';
+import { getLimit } from './entitlement.service.js';
+import { withLimitSlot } from './quota.service.js';
 
 const log = createLogger('calling');
 
@@ -108,7 +110,7 @@ export async function createCallingAgent(tenantId, input, userId) {
   const id = randomUUID();
   const agentId = randomUUID();
   const voice = voiceFor(input.language, input.voice).id;
-  await runAsSystem('create a calling agent', () =>
+  await withLimitSlot(tenantId, 'calling_agents', () => runAsSystem('create a calling agent', () =>
     prisma.$transaction([
       prisma.agent.create({
         data: {
@@ -123,7 +125,7 @@ export async function createCallingAgent(tenantId, input, userId) {
       }),
       prisma.callingAgent.create({ data: { ...input, voice, id, tenantId, agentId } }),
     ]),
-  );
+  ));
   await recordAudit({
     action: 'calling.agent_created',
     entityType: 'CallingAgent',
@@ -265,10 +267,15 @@ export async function requestApproval(tenantId) {
 
 /** Minutes used and what the plan says about them. */
 export async function minutesState(tenantId, agent) {
-  const [usage, plan] = await Promise.all([usageThisPeriod(tenantId), resolvePlanForTenant(tenantId)]);
+  const [usage, plan, limit] = await Promise.all([
+    usageThisPeriod(tenantId),
+    resolvePlanForTenant(tenantId),
+    getLimit(tenantId, 'call_minutes_per_period'),
+  ]);
   const used = usage.CALL_MINUTES ?? 0;
-  const included = plan?.quotas?.monthlyCallMinutes ?? 0;
-  const pricePerExtraMinor = plan?.pricing?.overagePerCallMinuteMinor ?? 0;
+  // Phase 48.4: the effective limit. Unlimited minutes are shown as included forever.
+  const included = limit.unlimited ? Number.MAX_SAFE_INTEGER : limit.value;
+  const pricePerExtraMinor = limit.mode === 'OVERAGE' ? limit.overagePriceMinor : 0;
   const cap = agent?.monthlyMinuteCap ?? null;
   // Beyond the plan only if the plan says what a minute costs: nobody is
   // billed a price they never agreed to.
@@ -683,8 +690,17 @@ export async function review(callId) {
       return;
     }
     try {
-      const result = await withMeteringTenant(call.tenantId, () =>
-        reviewCall({ agent: call.callingAgent, campaign: call.campaign, call }),
+      const result = await withMetering(
+        {
+          tenantId: call.tenantId,
+          agentId: call.callingAgent?.agentId,
+          feature: 'CALLING',
+          channel: 'phone',
+          actorType: 'SYSTEM',
+          resourceType: 'phone_call',
+          resourceId: call.id,
+        },
+        () => reviewCall({ agent: call.callingAgent, campaign: call.campaign, call }),
       );
       await prisma.phoneCall.update({
         where: { id: callId },

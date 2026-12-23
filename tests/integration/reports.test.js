@@ -5,6 +5,7 @@ import { hashPassword } from '../../src/lib/crypto.js';
 import { prisma } from '../../src/lib/prisma.js';
 import { setStorageDriver } from '../../src/lib/storage.js';
 import { runAsSystem } from '../../src/lib/tenant-scope.js';
+import { versionData } from '../helpers/plan-version.js';
 
 /**
  * Phase 28 — the Reports Generator, end to end against a real database.
@@ -125,7 +126,7 @@ beforeAll(async () => {
     cleanup.plans.push(plan.id);
 
     planVersion = await prisma.planVersion.create({
-      data: {
+      data: versionData({
         planId: plan.id,
         version: 1,
         isCurrent: true,
@@ -133,7 +134,7 @@ beforeAll(async () => {
         monthlyReportQuota: 4,
         // PDF and Excel, but not PowerPoint, and no database connector.
         features: { reports_pdf: true, reports_excel: true },
-      },
+      }), include: { limits: true },
     });
 
     for (const key of ['A', 'B']) {

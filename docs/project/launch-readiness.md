@@ -32,6 +32,7 @@ in §5. None of it is code.
 | 30    | Security hardening                                                                     | `phase-30-security.md`, `docs/security.md`                         | Cloudflare (30.01); backup scheduling (30.11)                                                           |
 | 31    | Support tickets and SLA                                                                | `phase-31-support.md`, `docs/support-sla.md`                       | —                                                                                                       |
 | 32    | QA, load, deployment, operations                                                       | `phase-32-launch.md`, `docs/load-testing.md`, `docs/operations.md` | Staging deploy and staging load run                                                                     |
+| 48    | Usage, storage, plans, self-serve sign-up, Cashfree checkout, monitoring                | `docs/usage-platform/` (incl. `launch-readiness.md`)               | Cashfree sandbox walkthrough, plan sign-off, Neon migration (usage-platform launch-readiness §6–7)       |
 
 ## 2. Definition-of-done review (32.09)
 

@@ -10,6 +10,7 @@ import { connectDatabase, disconnectDatabase } from './lib/prisma.js';
 import { stopOcr } from './lib/media/ocr.js';
 import { startIngestionWorker, stopQueue } from './lib/queue.js';
 import { startScheduler, stopScheduler } from './lib/scheduler.js';
+import { startApiMetering, stopApiMetering } from './services/api-metering.service.js';
 import { startTelegramPoller, stopTelegramPoller } from './services/telegram-channel.service.js';
 // Registers the pipeline's stages and the queue handler as a side effect of
 // being imported, so the worker started below has something to run.
@@ -48,6 +49,8 @@ async function main() {
    */
   registerAllJobs();
   startScheduler();
+  // Phase 48.13: API call counts are written every few seconds.
+  startApiMetering();
 
   /*
    * The ingestion worker, unlike the cron timers, runs on *every* instance.
@@ -116,6 +119,8 @@ async function main() {
 
     server.close(async () => {
       try {
+        // Counted calls not yet written go in before the connection closes.
+        await stopApiMetering();
         await disconnectDatabase();
       } catch (error) {
         logger.error({ err: error }, 'Failed to close the database connection');

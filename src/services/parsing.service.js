@@ -13,7 +13,10 @@ import { recordAudit } from './audit.service.js';
 import { readTableDocument } from './knowledge-database.service.js';
 import { crawlSite } from './crawl.service.js';
 import { registerStage } from './ingestion.service.js';
-import { getQuota } from './plan.service.js';
+import { recordUsage } from './usage.service.js';
+import { trackObject } from './storage-inventory.service.js';
+import { getLimit } from './entitlement.service.js';
+import { assertLearningFits, monthlyLimitReached, monthlyRoom } from './quota.service.js';
 import { DocumentBuilder } from '../parsers/parsed-document.js';
 
 const log = createLogger('parsing');
@@ -53,18 +56,67 @@ function parsedKey(tenantId, dataSourceId) {
 //  PARSING
 // =============================================================================
 
+/**
+ * What reading a source used (Phase 48.1): web pages fetched, minutes of audio
+ * or video transcribed, database rows read. Recorded once the text is safely
+ * stored, keyed on the job, so a retried stage cannot count twice; a refresh is
+ * a new job and is real work, so it counts again.
+ */
+/** The extracted text kept for review and re-chunking (Phase 48.2). */
+function trackParsedCopy(dataSource, bytes) {
+  return trackObject({
+    tenantId: dataSource.tenantId,
+    agentId: dataSource.agentId,
+    category: 'PARSED_COPY',
+    contentClass: 'JSON',
+    bytes,
+    ownerType: 'data_source',
+    ownerId: dataSource.id,
+    name: dataSource.name,
+    storageKey: parsedKey(dataSource.tenantId, dataSource.id),
+    createdByType: 'SYSTEM',
+  });
+}
+
+async function meterParsed(job, dataSource, meta) {
+  const base = {
+    tenantId: dataSource.tenantId,
+    agentId: dataSource.agentId,
+    feature: 'TRAINING',
+    actorType: 'SYSTEM',
+    resourceType: 'data_source',
+    resourceId: dataSource.id,
+  };
+  const key = (metric) => (job?.id ? `parsed:${job.id}:${metric}` : undefined);
+
+  if (dataSource.type === 'WEBPAGE' && meta.pageCount > 0) {
+    await recordUsage({ ...base, metric: 'PAGES_CRAWLED', quantity: meta.pageCount, idempotencyKey: key('pages') });
+  }
+  if ((dataSource.type === 'AUDIO' || dataSource.type === 'VIDEO') && meta.durationSeconds > 0) {
+    await recordUsage({
+      ...base,
+      metric: 'MEDIA_MINUTES',
+      quantity: Math.ceil(meta.durationSeconds / 60),
+      idempotencyKey: key('media'),
+    });
+  }
+  if (dataSource.type === 'DATABASE_TABLE' && meta.rowsRead > 0) {
+    await recordUsage({ ...base, metric: 'DATABASE_ROWS_READ', quantity: meta.rowsRead, idempotencyKey: key('rows') });
+  }
+}
+
 registerStage('PARSING', {
   next: 'CHUNKING',
-  async run({ dataSource, reportProgress }) {
+  async run({ job, dataSource, reportProgress }) {
     const parsed = await readAndParse(dataSource, reportProgress);
 
     const cleaned = cleanDocument(parsed);
 
-    await storage().put(
-      parsedKey(dataSource.tenantId, dataSource.id),
-      Buffer.from(JSON.stringify(cleaned), 'utf8'),
-      { contentType: 'application/json' },
-    );
+    const parsedCopy = Buffer.from(JSON.stringify(cleaned), 'utf8');
+    await storage().put(parsedKey(dataSource.tenantId, dataSource.id), parsedCopy, {
+      contentType: 'application/json',
+    });
+    await trackParsedCopy(dataSource, parsedCopy.length);
 
     log.info(
       {
@@ -89,6 +141,8 @@ registerStage('PARSING', {
     if (cleaned.meta.wordCount === 0) {
       throw exposeMessage(new Error('No readable text was found in this file once headers were removed.'));
     }
+
+    await meterParsed(job, dataSource, cleaned.meta);
 
     return {
       pageCount: cleaned.meta.pageCount ?? dataSource.pageCount ?? null,
@@ -152,6 +206,9 @@ registerStage('CHUNKING', {
     if (chunks.length === 0) {
       throw exposeMessage(new Error('This file produced no passages to learn from.'));
     }
+
+    // Phase 48.5: refuse before writing a passage if storage cannot take it.
+    await assertLearningFits(dataSource, chunks);
 
     const written = await writeChunks(dataSource, chunks);
 
@@ -266,11 +323,15 @@ async function readAndParse(dataSource, reportProgress) {
   if (dataSource.type === 'WEBPAGE') {
     const settings = dataSource.metadata?.crawl ?? {};
 
+    // Phase 48.5: never read more pages than the month has left.
+    const pages = await monthlyRoom(dataSource.tenantId, 'pages_crawled_per_period');
+    if (pages.remaining <= 0) throw monthlyLimitReached('pages_crawled_per_period', pages);
+
     reportProgress?.(5, 'Starting the crawl');
     return crawlSite({
       url: dataSource.sourceUrl,
       depth: Math.min(dataSource.crawlDepth ?? 1, env.CRAWL_MAX_DEPTH),
-      maxPages: settings.maxPages,
+      maxPages: Math.min(settings.maxPages ?? env.CRAWL_MAX_PAGES, pages.remaining),
       sameHostOnly: settings.sameHostOnly !== false,
       onProgress: reportProgress,
     });
@@ -341,10 +402,10 @@ async function assertWithinDurationLimit(dataSource, buffer) {
   const seconds = await probeDuration(buffer, extension);
   if (!seconds) return;
 
-  const planMinutes = await getQuota(dataSource.tenantId, 'maxMediaMinutes');
-  // `0` is unlimited on a plan, as everywhere else; the platform ceiling still
-  // applies, because "unlimited" was never meant to include a nine-hour file.
-  const limitMinutes = planMinutes > 0 ? Math.min(planMinutes, env.MAX_MEDIA_MINUTES) : env.MAX_MEDIA_MINUTES;
+  const plan = await getLimit(dataSource.tenantId, 'max_media_minutes');
+  // The platform ceiling applies even to "unlimited": that was never meant to
+  // include a nine-hour file.
+  const limitMinutes = plan.unlimited ? env.MAX_MEDIA_MINUTES : Math.min(plan.value, env.MAX_MEDIA_MINUTES);
 
   if (seconds > limitMinutes * 60) {
     // A long file is still long on the next attempt, and the message names
@@ -476,9 +537,9 @@ export async function reviseTranscript(tenantId, dataSourceId, text, editedById)
     },
   };
 
-  await storage().put(key, Buffer.from(JSON.stringify(revised), 'utf8'), {
-    contentType: 'application/json',
-  });
+  const revisedCopy = Buffer.from(JSON.stringify(revised), 'utf8');
+  await storage().put(key, revisedCopy, { contentType: 'application/json' });
+  await trackParsedCopy(dataSource, revisedCopy.length);
 
   const chunks = chunkDocument(revised);
   await writeChunks(dataSource, chunks);

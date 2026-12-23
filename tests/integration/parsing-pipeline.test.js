@@ -9,6 +9,7 @@ import { runIngestionJob } from '../../src/services/ingestion.service.js';
 import '../../src/services/parsing.service.js';
 import '../../src/services/embedding.service.js';
 import { makeDocx, makeNotReallyOoxml, makePdf, makeXlsx } from '../helpers/fixtures.js';
+import { versionData } from '../helpers/plan-version.js';
 
 /*
  * The pipeline's last stage is EMBEDDING, so a document is not finished until
@@ -91,7 +92,7 @@ beforeAll(async () => {
     cleanup.plans.push(plan.id);
 
     planVersion = await prisma.planVersion.create({
-      data: {
+      data: versionData({
         planId: plan.id,
         version: 1,
         isCurrent: true,
@@ -99,7 +100,7 @@ beforeAll(async () => {
         maxDataSources: 100,
         storageMbQuota: 20,
         features: {},
-      },
+      }), include: { limits: true },
     });
 
     tenant = await prisma.tenant.create({

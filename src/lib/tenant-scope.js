@@ -30,6 +30,17 @@ export const TENANT_SCOPED_MODELS = new Set([
   'Message',
   'UsageRecord',
   'UsageRollup',
+  'UsageRollupHourly',
+  'StorageObject',
+  'StorageSnapshot',
+  'TenantLimitOverride',
+  'TenantAddOn',
+  'UsageCounter',
+  'CheckoutSession',
+  'ApiRequestLog',
+  'Alarm',
+  'AlarmEvent',
+  'QuotaRequest',
   'Report',
   'Subscription',
   'Invoice',
@@ -67,6 +78,10 @@ export const TENANT_SCOPED_MODELS = new Set([
 export const ADMIN_WIDE_MODELS = new Set([
   // Phase 41: the public website's settings; one row, no tenant.
   'SiteConfig',
+  // Phase 48.3: stored files no record accounts for; staff review them across workspaces.
+  'StorageOrphan',
+  // Phase 48.7: a website sign-up exists before its workspace does.
+  'PendingSignup',
   'Contract',
   'AuditLog',
   'EmailLog',

@@ -292,6 +292,21 @@ export const EMAIL_TEMPLATES = {
   },
 
   // -------------------------------------------------------------------- usage
+  // Phase 48.14: an alarm the workspace set went off.
+  'usage.alarm': {
+    name: 'Alarm',
+    category: 'lifecycle',
+    subject: 'Alarm: {{alarmName}}',
+    description: 'Sent when one of the workspace’s own alarms goes off. Once per change. Suppressible.',
+    body: [
+      h1('{{alarmName}}'),
+      p('Hi,'),
+      p('This alarm went off: the value is <strong>{{valueText}}</strong>, {{comparator}} your threshold of {{thresholdText}}.'),
+      button('{{monitoringUrl}}', 'See monitoring'),
+      muted('You will not hear about it again until it has gone back to normal and crossed again. Change or switch it off in Usage & Billing → Monitoring.'),
+    ].join('\n'),
+  },
+
   'usage.quota_warning': {
     name: 'Usage quota warning',
     category: 'lifecycle',
@@ -605,6 +620,38 @@ export const EMAIL_TEMPLATES = {
 
   // Security phase. The code is in the body only: the subject is stored in the
   // email log, and a code must never be readable anywhere but the inbox.
+  // Phase 48.7: self-serve sign-up.
+  'account.signup_welcome': {
+    name: 'Welcome — signed up on the website',
+    category: 'transactional',
+    subject: 'Welcome to {{tenantName}} on the AI Agent Platform',
+    description: 'Sent to the owner of a workspace created from the website sign-up.',
+    body: [
+      h1('Your workspace is ready'),
+      p('Hi {{firstName}},'),
+      p(
+        '{{tenantName}} is set up on the Free plan. Train your first agent with a document or your website, ' +
+          'then put it on your site with the chat widget.',
+      ),
+      button('{{appUrl}}', 'Open your workspace'),
+      muted('You can upgrade any time from Usage & Billing.'),
+    ].join('\n'),
+  },
+
+  'account.signup_existing': {
+    name: 'Sign-up with an existing account',
+    category: 'transactional',
+    subject: 'You already have an account',
+    description: 'Sent when someone tries to sign up with an email that already has a workspace. Says so only in the inbox.',
+    body: [
+      h1('You already have an account'),
+      p('Hi {{firstName}},'),
+      p('Someone, probably you, tried to create a new workspace with this email. You already have one, so sign in instead.'),
+      button('{{loginUrl}}', 'Sign in'),
+      muted('If this was not you, you can ignore this email; nothing has changed.'),
+    ].join('\n'),
+  },
+
   'account.security_code': {
     name: 'Security code',
     category: 'transactional',

@@ -6,6 +6,10 @@ import { createLogger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
 import { emitEvent } from './notification.service.js';
+import { entitlementsWithUsage } from './entitlement.service.js';
+import { versionColumns } from './plan.service.js';
+import { windowTotals } from './usage-hourly.service.js';
+import { usagePeriodFor } from './usage-period.service.js';
 
 const log = createLogger('usage-rollup');
 
@@ -138,8 +142,8 @@ export async function storageSnapshot(tenantId = null) {
     'measure storage',
     () =>
       prisma.$queryRaw`
-      SELECT tenant_id::text AS "tenantId", COALESCE(SUM(size_bytes), 0)::bigint AS "bytes"
-        FROM data_sources
+      SELECT tenant_id::text AS "tenantId", COALESCE(SUM(bytes), 0)::bigint AS "bytes"
+        FROM storage_objects -- Phase 48.2: everything stored, not only uploads
        WHERE deleted_at IS NULL
          ${tenantId ? Prisma.sql`AND tenant_id = ${tenantId}::uuid` : Prisma.empty}
        GROUP BY 1`,
@@ -157,9 +161,9 @@ export async function storageSnapshot(tenantId = null) {
 /**
  * The quotas usage is compared against, and how each is counted.
  *
- * `period: 'billing'` resets with the subscription's billing period, which is
- * what overage is invoiced on. Reports reset on the calendar month, as Phase 28
- * built them; storage is a level, not a count, and never resets.
+ * `period: 'billing'` resets with the usage month (`usage-period.service.js`):
+ * the billing period on a monthly plan, each month of a yearly one. Since Phase
+ * 48.1 reports count over the same window. Storage is a level, never resets.
  */
 export const METERS = [
   {
@@ -180,7 +184,7 @@ export const METERS = [
     overageUnit: 'minute',
     blockSize: 1,
   },
-  { metric: 'REPORTS_GENERATED', quotaKey: 'monthlyReportQuota', label: 'reports', period: 'calendar' },
+  { metric: 'REPORTS_GENERATED', quotaKey: 'monthlyReportQuota', label: 'reports', period: 'billing' },
   { metric: 'STORAGE_MB', quotaKey: 'storageMbQuota', label: 'storage', period: 'level' },
 ];
 
@@ -195,41 +199,23 @@ export const METERS = [
  * @param {Date} now
  */
 export async function usageAgainstQuotas(subscription, now = new Date()) {
-  const periodStart = subscription.currentPeriodStart ?? startOfMonth(now);
-  const monthStart = startOfMonth(now);
+  const period = usagePeriodFor(subscription.currentPeriodStart, now);
 
-  const [billing, calendar, storage] = await Promise.all([
-    runAsSystem('count usage this billing period', () =>
-      prisma.usageRecord.groupBy({
-        by: ['metric'],
-        where: {
-          tenantId: subscription.tenantId,
-          metric: { in: ['MESSAGES', 'CALL_MINUTES'] },
-          occurredAt: { gte: periodStart },
-        },
-        _sum: { quantity: true },
-      }),
-    ),
-    runAsSystem('count usage this month', () =>
-      prisma.usageRecord.aggregate({
-        where: {
-          tenantId: subscription.tenantId,
-          metric: 'REPORTS_GENERATED',
-          occurredAt: { gte: monthStart },
-        },
-        _sum: { quantity: true },
-      }),
+  const [counted, storage] = await Promise.all([
+    runAsSystem('count usage this usage month', () =>
+      windowTotals(subscription.tenantId, ['MESSAGES', 'CALL_MINUTES', 'REPORTS_GENERATED'], period.start, period.end),
     ),
     storageSnapshot(subscription.tenantId),
   ]);
 
-  const used = Object.fromEntries(billing.map((row) => [row.metric, row._sum.quantity ?? 0]));
-  used.REPORTS_GENERATED = calendar._sum.quantity ?? 0;
+  const used = { ...counted };
   used.STORAGE_MB = storage[0]?.megabytes ?? 0;
 
+  // Phase 48.18: from the version's limits, not its old columns.
+  const columns = versionColumns(subscription.planVersion);
   return METERS.map((meter) => {
-    const included = subscription.planVersion[meter.quotaKey] ?? 0;
-    const pricePerBlockMinor = meter.priceKey ? (subscription.planVersion[meter.priceKey] ?? 0) : 0;
+    const included = columns.quotas[meter.quotaKey] ?? 0;
+    const pricePerBlockMinor = meter.priceKey ? (columns[meter.priceKey] ?? 0) : 0;
     const value = used[meter.metric] ?? 0;
 
     return {
@@ -240,7 +226,7 @@ export async function usageAgainstQuotas(subscription, now = new Date()) {
       percentUsed: included > 0 ? Math.floor((value / included) * 100) : null,
       overagePriced: pricePerBlockMinor > 0,
       pricePerBlockMinor,
-      periodStart: { billing: periodStart, calendar: monthStart }[meter.period] ?? null,
+      periodStart: meter.period === 'billing' ? period.start : null,
     };
   });
 }
@@ -259,15 +245,25 @@ export async function runQuotaChecks({ now = new Date() } = {}) {
   const results = { tenants: subscriptions.length, warnings: 0, exceeded: 0 };
 
   for (const subscription of subscriptions) {
-    const meters = await usageAgainstQuotas(subscription, now);
+    // Phase 48.5: every monthly allowance and storage, at each limit's own
+    // alert levels (80% and 100% unless the plan says otherwise). Limits on how
+    // many things exist are refused at creation with a clear message instead:
+    // a one-agent plan sits at 100% for good, and saying so monthly is noise.
+    const { limits, period } = await entitlementsWithUsage(subscription.tenantId, { now });
 
-    for (const meter of meters) {
-      if (meter.unlimited || meter.percentUsed < env.QUOTA_WARNING_PCT) continue;
+    for (const limit of limits) {
+      if (limit.unlimited || limit.used === null || limit.value <= 0) continue;
+      if (limit.kind !== 'period' && limit.key !== 'storage_bytes') continue;
 
-      const exceeded = meter.used >= meter.included;
+      const percent = Math.floor((limit.used / limit.value) * 100);
+      const level = [...(limit.alertPercents ?? [80, 100])].sort((a, b) => b - a).find((step) => percent >= step);
+      if (!level) continue;
+
+      const exceeded = level >= 100;
       const type = exceeded ? 'usage.quota_exceeded' : 'usage.quota_warning';
-      const periodKey = meter.periodStart ? meter.periodStart.toISOString().slice(0, 10) : 'level';
-      const dedupeKey = `${meter.metric}:${periodKey}:${exceeded ? 100 : env.QUOTA_WARNING_PCT}`;
+      const metric = ALERT_METRICS[limit.key] ?? limit.key;
+      const periodKey = limit.kind === 'period' ? period.start.toISOString().slice(0, 10) : 'level';
+      const dedupeKey = `${metric}:${periodKey}:${level}`;
 
       if (await alreadyEmitted(type, subscription.tenantId, dedupeKey)) continue;
 
@@ -278,14 +274,15 @@ export async function runQuotaChecks({ now = new Date() } = {}) {
           tenantId: subscription.tenantId,
           tenantName: subscription.tenant.name,
           planName: subscription.plan.name,
-          metric: meter.metric,
-          metricLabel: meter.label,
-          percentUsed: Math.min(meter.percentUsed, 999),
-          used: meter.used,
-          included: meter.included,
-          overagePriced: meter.overagePriced,
-          overageRateMinor: meter.pricePerBlockMinor,
-          overageUnit: meter.overageUnit ?? null,
+          metric,
+          limitKey: limit.key,
+          metricLabel: limit.label.toLowerCase(),
+          percentUsed: Math.min(percent, 999),
+          used: limit.used,
+          included: limit.value,
+          overagePriced: limit.mode === 'OVERAGE',
+          overageRateMinor: limit.overagePriceMinor,
+          overageUnit: limit.overageUnit,
           currency: subscription.currency,
           usageUrl: `${env.APP_PUBLIC_URL}/app/usage`,
         },
@@ -299,6 +296,17 @@ export async function runQuotaChecks({ now = new Date() } = {}) {
 
   return results;
 }
+
+/** Alert names kept from before 48.5, so existing dedupe keys and webhooks still match. */
+const ALERT_METRICS = {
+  messages_per_period: 'MESSAGES',
+  call_minutes_per_period: 'CALL_MINUTES',
+  reports_per_period: 'REPORTS_GENERATED',
+  storage_bytes: 'STORAGE_MB',
+  api_calls_per_period: 'API_CALLS',
+  embedding_tokens_per_period: 'EMBEDDINGS',
+  pages_crawled_per_period: 'PAGES_CRAWLED',
+};
 
 // =============================================================================
 //  Margin (module 29.07)
@@ -355,7 +363,7 @@ export async function activeSubscriptions() {
     prisma.subscription.findMany({
       where: { status: { in: ['TRIALING', 'ACTIVE', 'PAST_DUE', 'GRACE'] }, tenant: { status: 'ACTIVE' } },
       include: {
-        planVersion: true,
+        planVersion: { include: { limits: true } },
         plan: { select: { name: true } },
         tenant: { select: { id: true, name: true } },
       },

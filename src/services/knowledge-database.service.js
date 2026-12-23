@@ -9,6 +9,8 @@ import { runAsSystem } from '../lib/tenant-scope.js';
 import { DocumentBuilder } from '../parsers/parsed-document.js';
 import { recordAudit } from './audit.service.js';
 import { queueIngestion } from './ingestion.service.js';
+import { releaseSources } from './storage-inventory.service.js';
+import { withLimitSlot } from './quota.service.js';
 
 const log = createLogger('knowledge-database');
 
@@ -318,7 +320,8 @@ export async function createDatabase(tenantId, agentId, input, actorId) {
   const values = merged({}, input);
   const { check, tables } = await probe(values);
   const chosen = new Set(input.tables ?? tables.filter((table) => !isSystemTable(table.name)).map(tableKey));
-  const row = await prisma.knowledgeDatabase.create({
+  // Phase 48.5: the plan's database limit, held while it is created.
+  const row = await withLimitSlot(tenantId, 'knowledge_databases', () => prisma.knowledgeDatabase.create({
     data: {
       ...values,
       tenantId,
@@ -334,7 +337,7 @@ export async function createDatabase(tenantId, agentId, input, actorId) {
       lastCheckedAt: new Date(),
       createdById: actorId ?? null,
     },
-  });
+  }));
   await recordAudit({
     action: 'knowledge_database.connected',
     entityType: 'KnowledgeDatabase',
@@ -394,6 +397,7 @@ export async function deleteDatabase(tenantId, id) {
       prisma.dataSource.updateMany({ where: { id: { in: ids } }, data: { deletedAt: new Date(), chunkCount: 0, statusMessage: 'Database removed.' } }),
       prisma.knowledgeDatabase.update({ where: { id }, data: { deletedAt: new Date(), password: null, sshPassword: null, sshPrivateKey: null, sshPassphrase: null } }),
     ]);
+    await releaseSources(ids);
   });
   await recordAudit({ action: 'knowledge_database.removed', entityType: 'KnowledgeDatabase', entityId: id, tenantId, before: { host: row.host, database: row.database } });
   return { id, removed: true };
@@ -449,6 +453,7 @@ export async function syncDatabase(tenantId, id, { refresh = true } = {}) {
         prisma.knowledgeChunk.deleteMany({ where: { dataSourceId: { in: gone } } }),
         prisma.dataSource.updateMany({ where: { id: { in: gone } }, data: { deletedAt: new Date(), chunkCount: 0 } }),
       ]);
+      await releaseSources(gone);
     }
 
     for (const table of enabled) {

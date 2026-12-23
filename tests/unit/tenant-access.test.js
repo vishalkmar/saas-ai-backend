@@ -84,6 +84,8 @@ const OWNER_ONLY_TENANT = new Set([
 function before({ id, method, path }) {
   if (OWNER_ONLY_TENANT.has(id)) return ['OWNER'];
   if (path.startsWith('/v1/billing')) return ['OWNER'];
+  // Phase 48.14/48.16: changing alarms and asking for higher limits are billing decisions.
+  if (path.startsWith('/v1/tenant/usage/') && method !== 'GET' && !path.endsWith('/preview')) return ['OWNER'];
   // New on 2026-12-21: everybody sees; Editors run calls; only Owners set it up.
   if (path.startsWith('/v1/calling')) {
     if (method === 'GET') return ['OWNER', 'EDITOR', 'DEVELOPER'];

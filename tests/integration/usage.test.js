@@ -7,6 +7,7 @@ import { meter, withMeteringTenant } from '../../src/lib/metering.js';
 import { prisma } from '../../src/lib/prisma.js';
 import { runWithContext } from '../../src/lib/request-context.js';
 import { runAsSystem } from '../../src/lib/tenant-scope.js';
+import { versionData } from '../helpers/plan-version.js';
 
 /**
  * Phase 29 — metering, rollups, quota warnings, enforcement and margin.
@@ -69,7 +70,7 @@ async function makeTenant(key, { messageQuota, overagePer1k = 0, amountMinor = 1
     cleanup.plans.push(plan.id);
 
     const version = await prisma.planVersion.create({
-      data: {
+      data: versionData({
         planId: plan.id,
         version: 1,
         isCurrent: true,
@@ -79,7 +80,7 @@ async function makeTenant(key, { messageQuota, overagePer1k = 0, amountMinor = 1
         monthlyReportQuota: 5,
         storageMbQuota: 100,
         features: {},
-      },
+      }), include: { limits: true },
     });
 
     const tenant = await prisma.tenant.create({
@@ -185,11 +186,13 @@ beforeAll(async () => {
 }, 120_000);
 
 afterEach(async () => {
+  vi.useRealTimers();
   await runAsSystem('reset usage', async () => {
     await prisma.usageRecord.deleteMany({ where: { tenantId: { in: cleanup.tenants } } });
     await prisma.usageRollup.deleteMany({ where: { tenantId: { in: cleanup.tenants } } });
     await prisma.notificationEvent.deleteMany({ where: { tenantId: { in: cleanup.tenants } } });
     await prisma.dataSource.deleteMany({ where: { tenantId: { in: cleanup.tenants } } });
+    await prisma.storageObject.deleteMany({ where: { tenantId: { in: cleanup.tenants } } });
     await prisma.conversation.deleteMany({ where: { tenantId: { in: cleanup.tenants } } });
   });
 });
@@ -314,13 +317,19 @@ describe('daily rollups (29.02, 29.08)', () => {
 
   it('snapshots storage for today only, and keeps yesterday’s snapshot', async () => {
     await runAsSystem('documents', async () => {
-      await prisma.dataSource.create({
+      // Since Phase 48.2 storage is the inventory: everything stored, not only files.
+      const source = await prisma.dataSource.create({
+        data: { tenantId: tenantA.id, agentId: agentA.id, type: 'PDF', name: 'a.pdf', sizeBytes: 3 * 1_048_576 + 1 },
+      });
+      await prisma.storageObject.create({
         data: {
           tenantId: tenantA.id,
           agentId: agentA.id,
-          type: 'PDF',
-          name: 'a.pdf',
-          sizeBytes: 3 * 1_048_576 + 1,
+          category: 'TRAINING_FILE',
+          contentClass: 'PDF',
+          bytes: 3n * 1_048_576n + 1n,
+          ownerType: 'data_source',
+          ownerId: source.id,
         },
       });
       await prisma.usageRollup.create({
@@ -394,6 +403,10 @@ describe('quota warnings (29.03)', () => {
 
 describe('the message allowance', () => {
   it('stops answering on a plan with no overage price once the allowance is used', async () => {
+    // Since Phase 48.1 the allowance counts over the usage month at the moment
+    // of asking, so the clock must be inside the fixture's November period.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
     await writeUsage([usage(tenantA.id, 'MESSAGES', 10, at('2026-11-10T09:00:00Z'))]);
 
     await expect(assertMessageAllowance(tenantA.id)).rejects.toMatchObject({

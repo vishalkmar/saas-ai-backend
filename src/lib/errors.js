@@ -112,12 +112,18 @@ export class FeatureNotInPlanError extends AppError {
 }
 
 export class QuotaExceededError extends AppError {
-  constructor(metric, limit, used) {
+  /**
+   * @param {string} metric  the limit key (Phase 48.5) or an old quota name
+   * @param {number|null} limit
+   * @param {number} used
+   * @param {{ message?: string, details?: object }} [extra]  what to tell the customer, and where to go
+   */
+  constructor(metric, limit, used, extra = {}) {
     super({
       code: 'QUOTA_EXCEEDED',
-      message: 'You have used your plan allowance for this billing period.',
+      message: extra.message ?? 'You have used your plan allowance for this billing period.',
       status: 402,
-      details: { metric, limit, used },
+      details: { metric, limit, used, ...(extra.details ?? {}) },
     });
   }
 }

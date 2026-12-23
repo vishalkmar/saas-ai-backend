@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { FEATURE_KEYS, QUOTA_KEYS } from '../config/feature-flags.js';
+import { LIMIT_KEYS } from '../config/limits.js';
 
 /**
  * Plan configuration request shapes.
@@ -37,6 +38,33 @@ export const quotasSchema = z.record(count).refine(
   }),
 );
 
+/**
+ * Plan limits (Phase 48.4). 0 is none; only `unlimited` is no limit. A limit
+ * billed past its value must say what going over costs.
+ */
+export const limitChangeSchema = z
+  .object({
+    key: z.enum(LIMIT_KEYS),
+    value: z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+    unlimited: z.boolean().optional(),
+    mode: z.enum(['HARD', 'OVERAGE', 'SOFT']).optional(),
+    overageUnit: z.coerce.number().int().min(1).max(1_000_000_000).optional(),
+    overagePriceMinor: z.coerce.number().int().min(0).max(100_000_000).optional(),
+    alertPercents: z.array(z.number().int().min(1).max(100)).max(5).optional(),
+  })
+  .strict()
+  .refine((limit) => limit.mode !== 'OVERAGE' || (limit.overagePriceMinor ?? 0) > 0, {
+    message: 'A limit billed when exceeded needs an overage price',
+    path: ['overagePriceMinor'],
+  });
+
+export const limitsSchema = z
+  .array(limitChangeSchema)
+  .max(50)
+  .refine((limits) => new Set(limits.map((limit) => limit.key)).size === limits.length, {
+    message: 'Each limit can appear once',
+  });
+
 export const pricingSchema = z.object({
   monthlyPriceMinor: minorAmount.optional(),
   yearlyPriceMinor: minorAmount.optional(),
@@ -63,6 +91,7 @@ export const createPlanSchema = z.object({
   pricing: pricingSchema.default({}),
   quotas: quotasSchema.default({}),
   features: featuresSchema.default({}),
+  limits: limitsSchema.default([]),
 });
 
 /** Identity only — pricing lives on its own endpoint. */
@@ -89,9 +118,10 @@ export const updatePricingSchema = z
     pricing: pricingSchema.optional(),
     quotas: quotasSchema.optional(),
     features: featuresSchema.optional(),
+    limits: limitsSchema.optional(),
   })
-  .refine((body) => body.pricing || body.quotas || body.features, {
-    message: 'Provide pricing, quotas or features to change',
+  .refine((body) => body.pricing || body.quotas || body.features || body.limits, {
+    message: 'Provide pricing, quotas, features or limits to change',
   });
 
 export const archivePlanSchema = z.object({

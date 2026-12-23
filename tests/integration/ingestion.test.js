@@ -16,6 +16,7 @@ import { storageUsage } from '../../src/services/upload.service.js';
 import '../../src/services/parsing.service.js';
 import '../../src/services/embedding.service.js';
 import { makePdf } from '../helpers/fixtures.js';
+import { versionData } from '../helpers/plan-version.js';
 
 /*
  * The pipeline's last stage is EMBEDDING, so a document is not finished until
@@ -114,7 +115,7 @@ beforeAll(async () => {
     cleanup.plans.push(plan.id);
 
     planVersion = await prisma.planVersion.create({
-      data: {
+      data: versionData({
         planId: plan.id,
         version: 1,
         isCurrent: true,
@@ -124,7 +125,7 @@ beforeAll(async () => {
         // a gigabyte to somebody's disk.
         storageMbQuota: 1,
         features: {},
-      },
+      }), include: { limits: true },
     });
 
     tenant = await prisma.tenant.create({
@@ -218,6 +219,8 @@ beforeEach(async () => {
   await runAsSystem('reset sources between tests', async () => {
     await prisma.ingestionJob.deleteMany({ where: { tenantId: { in: cleanup.tenants } } });
     await prisma.dataSource.deleteMany({ where: { tenantId: { in: cleanup.tenants } } });
+    // The inventory has no foreign key to its owners (48.2); a hard delete here leaves it.
+    await prisma.storageObject.deleteMany({ where: { tenantId: { in: cleanup.tenants } } });
   });
 });
 

@@ -5,6 +5,7 @@ import { TENANT_PERMISSIONS, tenantRolePermissions } from '../../src/config/tena
 import { hashPassword } from '../../src/lib/crypto.js';
 import { prisma } from '../../src/lib/prisma.js';
 import { runAsSystem } from '../../src/lib/tenant-scope.js';
+import { versionData } from '../helpers/plan-version.js';
 
 /**
  * Phase 40.5 — workspace routes check permissions, read fresh.
@@ -43,14 +44,14 @@ beforeAll(async () => {
     });
     cleanup.plans.push(plan.id);
     const version = await prisma.planVersion.create({
-      data: {
+      data: versionData({
         planId: plan.id,
         version: 1,
         isCurrent: true,
         monthlyPriceMinor: 100_000,
         maxTeamMembers: 10,
         features: { api_access: true, reports_pdf: true },
-      },
+      }), include: { limits: true },
     });
     const tenant = await prisma.tenant.create({
       data: { slug: `tp-co-${suffix}`, name: 'Permissions Co', status: 'ACTIVE', contactEmail: email('co') },

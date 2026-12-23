@@ -7,6 +7,7 @@ import { buildOpenApiDocument } from '../lib/openapi.js';
 import { openEventStream, sendStreamError } from '../lib/sse.js';
 import { identify, requireAuth } from '../middleware/authenticate.middleware.js';
 import { requireScope } from '../middleware/authorize.middleware.js';
+import { apiAllowance, meterApiCall } from '../middleware/api-metering.middleware.js';
 import { apiKeyLimiter } from '../middleware/rate-limit.middleware.js';
 import { validate } from '../middleware/validate.middleware.js';
 import {
@@ -88,7 +89,8 @@ const router = Router();
  * 401. Attaching it to each route instead means an unmatched path falls
  * straight through untouched.
  */
-const keyed = [identify, requireAuth, apiKeyLimiter];
+// Phase 48.13: counted, and checked against the month's API calls.
+const keyed = [identify, requireAuth, apiKeyLimiter, meterApiCall, apiAllowance];
 
 /**
  * The machine-readable description of this API (modules 27.01, 27.03).
@@ -180,6 +182,12 @@ router.post(
       metric: 'MESSAGES',
       quantity: 1,
       unit: 'messages',
+      channel: 'api',
+      actorType: 'API_KEY',
+      actorId: apiKey.id,
+      resourceType: 'conversation',
+      resourceId: result.conversationId,
+      idempotencyKey: result.messageId ? `message:${result.messageId}` : undefined,
       meta: { channel: 'api', apiKeyId: apiKey.id, answered: result.answered },
     });
 
@@ -209,6 +217,8 @@ router.post(
 
     const stream = openEventStream(req, res);
     let answered = false;
+    let streamedConversationId = null;
+    let savedMessageId = null;
 
     // Test key: the same events a live answer produces, from the fixed reply.
     if (apiKey.type === 'TEST') {
@@ -235,6 +245,8 @@ router.post(
         signal: stream.signal,
       })) {
         if (event.type === 'done') answered = true;
+        if (event.type === 'conversation') streamedConversationId = event.conversationId;
+        if (event.type === 'saved') savedMessageId = event.messageId;
         if (!stream.send(event.type, event)) break;
       }
       stream.close();
@@ -255,6 +267,13 @@ router.post(
         metric: 'MESSAGES',
         quantity: 1,
         unit: 'messages',
+        channel: 'api',
+        actorType: 'API_KEY',
+        actorId: apiKey.id,
+        resourceType: streamedConversationId ? 'conversation' : undefined,
+        resourceId: streamedConversationId ?? undefined,
+        conversationId: streamedConversationId ?? undefined,
+        idempotencyKey: savedMessageId ? `message:${savedMessageId}` : undefined,
         meta: { channel: 'api', apiKeyId: apiKey.id, streamed: true },
       }).catch((error) => log.error({ err: error }, 'Could not meter a streamed answer'));
     }

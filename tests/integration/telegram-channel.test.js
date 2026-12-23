@@ -5,6 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { hashPassword } from '../../src/lib/crypto.js';
 import { prisma } from '../../src/lib/prisma.js';
 import { runAsSystem } from '../../src/lib/tenant-scope.js';
+import { versionData } from '../helpers/plan-version.js';
 
 /**
  * Telegram as a channel (2026-11-18): connect with a token, receive updates by
@@ -124,14 +125,14 @@ beforeAll(async () => {
     const plan = await prisma.plan.create({ data: { key: `tg-${suffix}`, name: 'TG', currency: 'INR' } });
     cleanup.plans.push(plan.id);
     const version = await prisma.planVersion.create({
-      data: {
+      data: versionData({
         planId: plan.id,
         version: 1,
         isCurrent: true,
         monthlyPriceMinor: 1000,
         monthlyMessageQuota: 1000,
         features: {},
-      },
+      }), include: { limits: true },
     });
     for (const key of ['a', 'b']) {
       const tenant = await prisma.tenant.create({

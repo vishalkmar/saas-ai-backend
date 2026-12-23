@@ -2,6 +2,7 @@ import { PrismaClient } from '@prisma/client';
 
 import { env, isProduction, isTest } from '../config/env.js';
 import { createLogger } from './logger.js';
+import { subscriptionEventsExtension } from './subscription-events.js';
 import { tenantIsolationExtension } from './tenant-scope.js';
 
 const log = createLogger('prisma');
@@ -30,7 +31,7 @@ function createClient() {
     });
   }
 
-  return tenantIsolationExtension(client);
+  return subscriptionEventsExtension(tenantIsolationExtension(client));
 }
 
 /**

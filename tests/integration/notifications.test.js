@@ -511,6 +511,15 @@ describe('webhook delivery', () => {
     );
     expect(delivery.status).toBe('DELIVERED');
     expect(delivery.deliveredAt).not.toBeNull();
+
+    // Phase 48.1: metered once per delivered event, and only once on a re-run.
+    await runWebhookDeliveries({});
+    const metered = await runAsSystem('read webhook usage', () =>
+      prisma.usageRecord.findMany({ where: { metric: 'WEBHOOK_DELIVERIES', resourceId: endpoint.id } }),
+    );
+    expect(metered.map((row) => [row.tenantId, row.feature, row.quantity, row.idempotencyKey])).toEqual([
+      [tenant.id, 'INTEGRATION', 1, `webhook:${delivery.id}`],
+    ]);
   });
 
   it('schedules a retry on a 500', async () => {

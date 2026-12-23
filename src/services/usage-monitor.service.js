@@ -4,8 +4,10 @@ import { overageFor } from '../lib/billing-period.js';
 import { NotFoundError } from '../lib/errors.js';
 import { prisma } from '../lib/prisma.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
+import { PERIOD_METRICS, limitsOfVersion } from './entitlement.service.js';
 import { monthlyValueOf } from './revenue.service.js';
 import { activeSubscriptions, startOfDay, startOfMonth, usageAgainstQuotas } from './usage-rollup.service.js';
+import { usagePeriodFor } from './usage-period.service.js';
 
 const DAY_MS = 86_400_000;
 
@@ -234,7 +236,7 @@ export async function getTenantUsage(tenantId, { now = new Date(), days = 30 } =
       where: { tenantId, status: { in: ['TRIALING', 'ACTIVE', 'PAST_DUE', 'GRACE'] } },
       orderBy: { createdAt: 'desc' },
       include: {
-        planVersion: true,
+        planVersion: { include: { limits: true } },
         plan: { select: { name: true } },
         tenant: { select: { id: true, name: true } },
       },
@@ -276,7 +278,8 @@ export async function getTenantUsage(tenantId, { now = new Date(), days = 30 } =
 
   return {
     plan: { name: subscription.plan.name, currency: subscription.currency },
-    period: { start: subscription.currentPeriodStart, end: subscription.currentPeriodEnd },
+    // The usage month the meters count over (Phase 48.1).
+    period: usagePeriodFor(subscription.currentPeriodStart, now),
     meters: meters.map((m) => ({
       metric: m.metric,
       label: m.label,
@@ -315,16 +318,17 @@ function limitBehaviour(meter) {
 }
 
 function accruedOverage(subscription, quantities) {
+  // Phase 48.18: every limit the version bills past (as invoices do), from its
+  // limits rather than the two old columns.
   let total = 0;
-  for (const [metric, quotaKey, priceKey, blockSize] of [
-    ['MESSAGES', 'monthlyMessageQuota', 'overagePer1kMessagesMinor', 1000],
-    ['CALL_MINUTES', 'monthlyCallMinutes', 'overagePerCallMinuteMinor', 1],
-  ]) {
+  for (const [key, limit] of Object.entries(limitsOfVersion(subscription.planVersion))) {
+    const metric = PERIOD_METRICS[key];
+    if (!metric || limit.mode !== 'OVERAGE' || limit.unlimited || !(limit.overagePriceMinor > 0)) continue;
     total += overageFor({
       used: quantities[metric] ?? 0,
-      included: subscription.planVersion[quotaKey] ?? 0,
-      blockSize,
-      pricePerBlockMinor: subscription.planVersion[priceKey] ?? 0,
+      included: limit.value,
+      blockSize: Math.max(1, limit.overageUnit ?? 1),
+      pricePerBlockMinor: limit.overagePriceMinor,
     }).amountMinor;
   }
   return total;

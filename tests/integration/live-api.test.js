@@ -156,6 +156,8 @@ beforeAll(async () => {
       },
     });
     cleanup.tenants.push(tenant.id);
+    // No subscription means the Free limits (48.4), which include no live APIs.
+    await prisma.tenantLimitOverride.create({ data: { tenantId: tenant.id, key: 'live_apis', unlimited: true, reason: 'test' } });
     agent = await prisma.agent.create({ data: { tenantId: tenant.id, name: 'Support', slug: 'support' } });
     for (const role of ['OWNER', 'EDITOR']) {
       await prisma.tenantUser.create({

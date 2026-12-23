@@ -2,6 +2,7 @@ import { PROMPT_GUIDANCE, hintsFor } from '../config/prompt-guidance.js';
 import { CORE_RULES, buildSystemPrompt, buildUserPrompt } from '../config/prompts.js';
 import { ConflictError, NotFoundError, ValidationError } from '../lib/errors.js';
 import { createLogger } from '../lib/logger.js';
+import { withMetering } from '../lib/metering.js';
 import { prisma } from '../lib/prisma.js';
 import { runAsSystem } from '../lib/tenant-scope.js';
 import { instructionsFor } from '../config/default-instructions.js';
@@ -392,12 +393,15 @@ export async function previewPrompt({ tenantId, agentId, question, config, run =
     };
   }
 
-  const result = await answerQuestion({
-    tenantId,
-    agentId,
-    question,
-    config: { ...resolved, companyName: agent.tenant?.name },
-  });
+  // The customer testing a draft persona: the agent's chat usage, from the playground.
+  const result = await withMetering({ agentId, feature: 'CHAT', channel: 'playground' }, () =>
+    answerQuestion({
+      tenantId,
+      agentId,
+      question,
+      config: { ...resolved, companyName: agent.tenant?.name },
+    }),
+  );
 
   return {
     config: resolved,

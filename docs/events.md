@@ -58,6 +58,7 @@ internal commentary in front of a customer.
 | `contract.sent`                   | ADMIN  |   INFO   | in-app                 |   ✅   |
 | `contract.signed`                 | ADMIN  | SUCCESS  | in-app, email          |   —    |
 | `tenant.activated`                |  BOTH  | SUCCESS  | in-app, webhook        |   —    |
+| `tenant.signed_up`                | ADMIN  | INFO     | in-app                 |   —    |
 | `tenant.suspended`                |  BOTH  | CRITICAL | in-app, webhook        |   —    |
 | `billing.payment_succeeded`       |  BOTH  | SUCCESS  | in-app, webhook        |   ✅   |
 | `billing.payment_failed`          |  BOTH  | WARNING  | in-app, webhook        |   —    |
@@ -66,8 +67,12 @@ internal commentary in front of a customer.
 | `subscription.expiring`           |  BOTH  | WARNING  | in-app                 |   ✅   |
 | `subscription.cancelled`          | ADMIN  | WARNING  | in-app, email          |   —    |
 | `usage.quota_warning`             | TENANT | WARNING  | in-app, webhook        |   —    |
+| `usage.quota_requested`           | ADMIN  | INFO     | in-app                 |   —    |
+| `usage.quota_request_decided`     | TENANT | INFO     | in-app                 |   —    |
+| `usage.alarm`                     | TENANT | WARNING  | in-app, email          |   —    |
 | `usage.quota_exceeded`            |  BOTH  | CRITICAL | in-app, webhook        |   —    |
 | `usage.margin_low`                | ADMIN  | WARNING  | in-app                 |   —    |
+| `usage.storage_drift`             | ADMIN  | WARNING  | in-app                 |   —    |
 | `support.ticket_raised`           | ADMIN  |   INFO   | in-app, email          |   —    |
 | `support.ticket_updated`          | TENANT |   INFO   | in-app, email          |   —    |
 | `support.ticket_customer_replied` | ADMIN  |   INFO   | in-app                 |   —    |

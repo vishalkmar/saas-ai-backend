@@ -9,6 +9,7 @@ import { setStorageDriver } from '../../src/lib/storage.js';
 import { runWithContext } from '../../src/lib/request-context.js';
 import { runAsSystem } from '../../src/lib/tenant-scope.js';
 import { hasFeature, getQuota } from '../../src/services/plan.service.js';
+import { versionData } from '../helpers/plan-version.js';
 
 /**
  * Phase 6, modules 6.10 & 6.11 — provisioning, and the journey that produces it.
@@ -138,7 +139,7 @@ beforeAll(async () => {
     cleanup.plans.push(plan.id);
 
     planVersion = await prisma.planVersion.create({
-      data: {
+      data: versionData({
         planId: plan.id,
         version: 1,
         isCurrent: true,
@@ -148,7 +149,7 @@ beforeAll(async () => {
         maxAgents: 5,
         monthlyMessageQuota: 25_000,
         features: { website_widget: true, whatsapp: true, voice_calls: false },
-      },
+      }), include: { limits: true },
     });
 
     template = await prisma.contractTemplate.create({
@@ -504,7 +505,7 @@ describe('change plan (module 6.07)', () => {
       });
       cleanup.plans.push(p.id);
       await prisma.planVersion.create({
-        data: {
+        data: versionData({
           planId: p.id,
           version: 1,
           isCurrent: true,
@@ -512,7 +513,7 @@ describe('change plan (module 6.07)', () => {
           maxAgents: 50,
           monthlyMessageQuota: 500_000,
           features: { website_widget: true, whatsapp: true, voice_calls: true },
-        },
+        }), include: { limits: true },
       });
       return p;
     });

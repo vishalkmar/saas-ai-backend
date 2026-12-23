@@ -316,6 +316,11 @@ async function answer(integration, parsed) {
     metric: 'MESSAGES',
     quantity: 1,
     unit: 'messages',
+    channel: 'telegram',
+    actorType: 'END_USER',
+    resourceType: 'conversation',
+    resourceId: result.conversationId,
+    idempotencyKey: result.messageId ? `message:${result.messageId}` : undefined,
     meta: { channel: 'telegram', answered: result.answered, reason: result.reason },
   });
 }

@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { hashPassword } from '../../src/lib/crypto.js';
 import { prisma } from '../../src/lib/prisma.js';
 import { runAsSystem } from '../../src/lib/tenant-scope.js';
+import { versionData } from '../helpers/plan-version.js';
 
 /**
  * Phase 40.6 — a workspace's own roles.
@@ -75,14 +76,14 @@ beforeAll(async () => {
     });
     cleanup.plans.push(plan.id);
     const version = await prisma.planVersion.create({
-      data: {
+      data: versionData({
         planId: plan.id,
         version: 1,
         isCurrent: true,
         monthlyPriceMinor: 100_000,
         maxTeamMembers: 20,
         features: { reports_pdf: true },
-      },
+      }), include: { limits: true },
     });
     for (const name of ['home', 'away']) {
       tenants[name] = await prisma.tenant.create({

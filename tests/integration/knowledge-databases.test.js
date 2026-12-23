@@ -110,6 +110,8 @@ beforeAll(async () => {
       f[key] = await prisma.tenant.create({
         data: { slug: `kdb-${key}-${suffix}`, name: `KDB ${key}`, status: 'ACTIVE', contactEmail: `kdb-${key}-${suffix}@test.dev`, activatedAt: new Date() },
       });
+      // No subscription means the Free limits (48.4), which include no databases.
+      await prisma.tenantLimitOverride.create({ data: { tenantId: f[key].id, key: 'knowledge_databases', unlimited: true, reason: 'test' } });
       f[`${key}Agent`] = await prisma.agent.create({ data: { tenantId: f[key].id, name: 'Shop AI', slug: `shop-${suffix}` } });
       f[`${key}Owner`] = await prisma.tenantUser.create({
         data: { tenantId: f[key].id, email: `kdb-${key}-${suffix}@test.dev`, passwordHash, firstName: 'O', lastName: 'W', role: 'OWNER', status: 'ACTIVE' },
@@ -196,6 +198,19 @@ describe('learning a database', () => {
     expect(listed.totals).toMatchObject({ learned: 4, rowsLearned: 8 });
     const customers = listed.tables.find((table) => table.name === 'customers');
     expect(customers.learned).toMatchObject({ status: 'INDEXED', rows: 2 });
+
+    // Phase 48.1: rows read and sources learned are metered as the agent's training.
+    const usage = await runAsSystem('read training usage', () =>
+      prisma.usageRecord.groupBy({
+        by: ['metric', 'feature'],
+        where: { agentId: f.tenantAgent.id, metric: { in: ['DATABASE_ROWS_READ', 'DOCUMENTS_INGESTED'] } },
+        _sum: { quantity: true },
+      }),
+    );
+    expect(Object.fromEntries(usage.map((row) => [`${row.metric}/${row.feature}`, row._sum.quantity]))).toEqual({
+      'DATABASE_ROWS_READ/TRAINING': 8,
+      'DOCUMENTS_INGESTED/TRAINING': 4,
+    });
   });
 
   it('shows a table’s data, live, without the secret columns', async () => {

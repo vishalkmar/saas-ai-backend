@@ -522,7 +522,7 @@ export async function loginTenantSecondFactor({ challenge, code, ip, userAgent }
 }
 
 /** A session for a workspace member who has proved who they are. */
-async function completeTenantSignIn(user, { ip, userAgent, secondFactor = null }) {
+export async function completeTenantSignIn(user, { ip, userAgent, secondFactor = null }) {
   const { sessionId, refreshToken, expiresAt } = await issueRefreshToken({
     subjectType: REALM.TENANT,
     subjectId: user.id,

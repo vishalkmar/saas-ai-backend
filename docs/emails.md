@@ -56,6 +56,9 @@ password.
 | Template key                 | Fired by                                                |   Category    | To                            |
 | ---------------------------- | ------------------------------------------------------- | :-----------: | ----------------------------- |
 | `account.welcome`            | `activateTenant` (Phase 6)                              | transactional | New workspace owner           |
+| `usage.alarm`                | `evaluateAlarms` (Phase 48.14), an alarm went off       | lifecycle     | Workspace members (preferences) |
+| `account.signup_welcome`     | `verifySignup` (Phase 48.7), after a website sign-up    | transactional | New workspace owner           |
+| `account.signup_existing`    | `startSignup` (Phase 48.7) for an address that already has a workspace | transactional | That address          |
 | `account.password_reset`     | `requestPasswordReset` (Phase 2)                        | transactional | Whoever asked                 |
 | `staff.invited`              | `inviteStaff` (Phase 36)                                | transactional | The new member of staff       |
 | `account.activated`          | reserved — activation currently sends `account.welcome` | transactional | Owner                         |
